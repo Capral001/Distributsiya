@@ -20,11 +20,14 @@
 <div id="devbar" class="devbar" hidden></div>
 <header class="top">
   <div class="tb">
+    <button id="burger" class="burger" type="button" aria-label="Menyu" aria-expanded="false" aria-controls="drawer" hidden><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
     <div class="brand"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c3.6 4.4 6.5 8.1 6.5 11.6A6.5 6.5 0 0 1 5.5 14.1C5.5 10.6 8.4 6.9 12 2.5z" fill="#fff"/><path d="M9 14.5a3 3 0 0 0 3 3" stroke="#1d2bd8" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg><span id="cname">Distributsiya</span> <span class="who" id="who"></span></div>
+    <nav id="nav" aria-label="Asosiy bo'limlar"></nav>
     <div class="hdr-r"><span id="gps" class="gpsdot" hidden><i></i><span></span></span><button id="out" class="hbtn" hidden>Chiqish</button></div>
   </div>
-  <nav id="nav" class="scroll" aria-label="Bo'limlar"></nav>
 </header>
+<aside id="rail" aria-label="Bo'limlar" hidden></aside>
+<div id="drawer" hidden><nav id="dbox" aria-label="Menyu"></nav></div>
 <main id="main"><p class="load">Yuklanmoqda…</p></main>
 <div id="sheet" hidden><div id="sbox" role="dialog" aria-modal="true"></div></div>
 <div id="ask" hidden><div><p id="askT"></p><div class="r"><button class="btn" id="askN">Yo'q</button><button class="btn pri" id="askY">Ha</button></div></div></div>
