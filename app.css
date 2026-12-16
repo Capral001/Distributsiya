@@ -194,4 +194,23 @@ tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 .login{max-width:420px;margin:10vh auto;display:grid;gap:14px}
 .vrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .dist{font-variant-numeric:tabular-nums;white-space:nowrap}
-.stale{opacity:.55}
+.stale{opacity:.55}/* stage 1: visit days, bank details, price lists, import */
+.days{display:flex;flex-wrap:wrap;gap:0 14px}
+.days .chk{min-height:36px}
+details.req{border:1px solid var(--line);border-radius:12px;padding:0 14px}
+details.req summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:500}
+details.req[open]{padding-bottom:14px}
+details.req[open]>.row2+.row2{margin-top:12px}
+.pgrid{border-collapse:collapse;width:auto;min-width:100%}
+.pgrid th,.pgrid td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+.pgrid .n{text-align:right}
+.pgrid input{width:120px;text-align:right;min-height:38px}
+table.imp{border-collapse:collapse;width:100%}
+table.imp th,table.imp td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
+table.imp .n{text-align:right}
+table.imp select{min-height:36px;padding:2px 6px}
+.steps{margin:0;padding-left:20px;display:grid;gap:6px}
+
+/* stage 3: profit and loss */
+table.pnl tr.b td { font-weight: 700; border-top: 1px solid var(--line, #ccc); }
+table.pnl td:first-child { white-space: normal; }
