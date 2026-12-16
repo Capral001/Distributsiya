@@ -1459,7 +1459,7 @@ async function isSave(btn) {
   if (p.id && p.reason_kind === S.iss.rk && p.reason === S.iss.rs) { delete p.reason_kind; delete p.reason; }
   if (!p.box) return toast('Kassani tanlang', 1);
   const yellow = 'reason_kind' in p ? !!p.reason_kind : !!S.iss.rk;
-  if (!(await ask(`Kerak edi ${fm(ex)} so'm, haqiqatda ${fm(ac)} so'm. ${d < 0 ? 'Kamomad' : 'Ortiqcha'}: ${fm(Math.abs(d))} so'm. «${boxName(p.box)}» shunga tuzatiladi, farq «Kassa farqlari»da ${yellow ? 'sariq' : 'qizil'} bo'lib turadi. Saqlansinmi?`))) return;
+  if (!(await ask(`Kerak edi ${fm(ex)} so'm, haqiqatda ${fm(ac)} so'm. ${d < 0 ? 'Kamomad' : 'Ortiqcha'}: ${fm(Math.abs(d))} so'm. «${boxName(p.box)}» shunga tuzatiladi, farq «Kassa farqlari»da ${yellow ? 'sariq' : 'qizil'} bo'lib turadi.${S.role !== 'rahbar' && !p.id ? " Saqlangandan keyin uni faqat rahbar o'zgartira oladi" + (yellow ? '.' : ' (sababini siz bir marta tanlashingiz mumkin).') : ''} Saqlansinmi?`))) return;
   await busy(btn, async () => { await q(sb.rpc('cash_issue_save', { p })); closeSheet(); toast(p.id ? "O'zgartirildi" : 'Kassa farqi yozildi'); await load('iss', 'moves', 'boxrep'); render(); });
 }
 const issHead = x => `<p class="note" style="margin:0">${dFull(x.date)} · ${esc(boxName(x.cashbox_id))}: ${issDiff(x) < 0 ? 'kamomad' : 'ortiqcha'} <b>${fm(Math.abs(issDiff(x)))}</b> so'm${x.driver_id ? ` · dostavshik ${esc(sName(x.driver_id))}` : ''}${x.taker_id ? ` · qabul qildi ${esc(sName(x.taker_id))}` : ''}</p>`;
@@ -1498,7 +1498,7 @@ function issCard(x) {
   if (owner && x.status === 'explained') b.push(`<button class="btn sm pri" data-a="isOk" data-id="${esc(x.id)}">Hal qilindi (yashil)</button>`);
   if (owner) b.push(`<button class="btn sm" data-a="isFine" data-id="${esc(x.id)}">${x.fine ? "Jarimani o'zgartirish" : 'Jarima belgilash'}</button>`);
   if (owner && x.status === 'resolved') b.push(`<button class="btn sm" data-a="isReopen" data-id="${esc(x.id)}">Qayta ochish</button>`);
-  if (!shut && (x.status === 'new' || (owner && x.status === 'explained'))) b.push(`<button class="btn sm" data-a="isEdit" data-id="${esc(x.id)}">O'zgartirish</button>`);
+  if (owner && !shut && x.status !== 'resolved') b.push(`<button class="btn sm" data-a="isEdit" data-id="${esc(x.id)}">O'zgartirish</button>`);
   if (owner && !shut) b.push(delBtn('isDel', x.id));
   return `<div class="iss iss-${x.status}">
     <div class="iss-h"><b>${dFull(x.date)} · ${esc(boxName(x.cashbox_id))}${x.counted ? ' <small class="mut">· sanoq bilan</small>' : ''}</b><span class="bdg ${cls}">${col}: ${st}</span></div>
@@ -1554,21 +1554,21 @@ function issStats(base, mb, year) {
 S.f.is = { tab: 'list', st: 'wait', m: '', who: '', box: '' };
 VIEWS.farq = {
   html() {
-    const f = S.f.is, owner = S.role === 'rahbar';
+    const f = S.f.is, owner = S.role === 'rahbar', stat = owner && f.tab === 'stat';
     const months = [...new Set([today().slice(0, 7), ...D.iss.map(x => x.date.slice(0, 7))])].sort().reverse();
     const base = D.iss.filter(x => (!f.m || x.date.startsWith(f.m)) && (!f.box || x.cashbox_id === f.box) && (!f.who || [x.agent_id, x.driver_id, x.taker_id, x.fine_staff].includes(f.who)));
     const l = base.filter(x => f.st === 'all' || (f.st === 'wait' ? x.status !== 'resolved' : x.status === f.st));
     const n = s => base.filter(x => x.status === s).length;
     return `<div class="vh"><h1>Kassa farqlari</h1><button class="btn pri" data-a="isNew">+ Farq yozish</button></div>
       <p class="mut" style="margin-top:-6px">Kassada pul kam yoki ko'p chiqqan holatlar. <b class="red">Qizil</b> — sababi yozilmagan (operator yoki rahbar tanlaydi), <b style="color:var(--warn)">sariq</b> — rahbar tekshiruvini kutmoqda, <b class="grn">yashil</b> — rahbar hal qilgan. Jarimani rahbar istalgan vaqtda izoh bilan belgilaydi.</p>
-      <div class="tools"><div class="seg" role="group" aria-label="Bo'lim"><button data-a="isTab" data-id="list" class="${f.tab === 'list' ? 'on' : ''}">Holatlar</button><button data-a="isTab" data-id="stat" class="${f.tab === 'stat' ? 'on' : ''}">Statistika</button></div>
+      <div class="tools">${owner ? `<div class="seg" role="group" aria-label="Bo'lim"><button data-a="isTab" data-id="list" class="${!stat ? 'on' : ''}">Holatlar</button><button data-a="isTab" data-id="stat" class="${stat ? 'on' : ''}">Statistika</button></div>` : ''}
         <label class="fld"><span>Oy</span><select id="is_fm">${opts(months.map(m => [m, monthName(m)]), f.m, 'Hamma oylar')}</select></label>
         <label class="fld"><span>Kassa</span><select id="is_fb">${opts(D.boxes.map(b => [b.id, b.name]), f.box, 'Hammasi')}</select></label>
         <label class="fld"><span>Xodim</span><select id="is_fw2">${opts(stOpts(null, f.who), f.who, 'Hammasi')}</select></label></div>
-      ${f.tab === 'stat' ? issStats(base, D.iss.filter(x => !f.m || x.date.startsWith(f.m)), !f.m) : `
+      ${stat ? issStats(base, D.iss.filter(x => !f.m || x.date.startsWith(f.m)), !f.m) : `
       <div class="tools"><div class="seg" role="group" aria-label="Holat">${[['wait', `Hal qilinmagan (${n('new') + n('explained')})`], ['new', `Qizil (${n('new')})`], ['explained', `Sariq (${n('explained')})`], ['resolved', `Yashil (${n('resolved')})`], ['all', `Hammasi (${base.length})`]].map(([k, t]) => `<button data-a="isSt" data-id="${k}" class="${f.st === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>
       ${l.length ? l.map(issCard).join('') : `<p class="empty">${f.st === 'wait' ? "Hal qilinmagan farq yo'q" : "Bu tanlovda farq yo'q"}</p>`}`}
-      ${owner ? '' : '<p class="mut" style="font-size:13px">Siz sababni tanlaysiz; yashil qilish va jarima — faqat rahbar.</p>'}`;
+      ${owner ? '' : `<p class="mut" style="font-size:13px">Siz farqni yozasiz va sababini tanlaysiz (qizil farqda, bir marta). Yozilgan farqni o'zgartirish, o'chirish, yashil qilish, jarima va statistika — faqat rahbar.</p>`}`;
   },
 };
 // the owner's first screen: what waits for the owner (red and yellow), for the operator the red ones
@@ -2227,7 +2227,7 @@ VIEWS.hisobot = {
       ${cur ? (cur[2].length ? `<div class="scroll"><table class="stack"><thead><tr>${cur[1].map((h, i) => `<th${i && (num_(cur[2][0]?.[i]) || /%|Ulush|Ustama/.test(h)) ? ' class="n"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>
         ${cur[2].slice(0, 500).map(r => `<tr${r.cls ? ` class="${r.cls}${r.id ? ' click' : ''}"` : ''}${r.id ? ` data-a="isOpen" data-id="${esc(r.id)}" title="Ko'rish va o'zgartirish"` : ''}>${r.map((v, i) => `<td${i && (num_(v) || /%$/.test(v)) ? ' class="n"' : ''}>${i === 0 ? '<b>' : ''}${num_(v) ? fm(v) : v === 'A' || v === 'B' || v === 'C' ? `<span class="bdg ${v === 'A' ? 'ok' : v === 'C' ? 'bad' : ''}">${v}</span>` : fq && i === 1 && ISB[v] ? `<span class="bdg ${ISB[v]}">${v}</span>` : esc(v)}${i === 0 ? '</b>' : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
         ${cur[2].length > 500 ? `<p class="mut">Birinchi 500 qatori ko'rsatildi; hammasi Excel faylida.</p>` : ''}` : '<p class="empty">Ma\'lumot yo\'q</p>') : ''}
-      <p class="mut" style="font-size:13px">${{ prod: "ABC: mahsulotlar savdo bo'yicha tartiblangan; A — savdoning 80% ini beradiganlar, B — keyingi 15%, C — qolgani.", client: "ABC: A do'konlar savdoning 80% ini beradi — ularga e'tibor birinchi. Faqat shu davrda mol olgan do'konlar.", debt: "Qarz eng so'nggi yetkazishlardan qolgan deb hisoblanadi (eski yetkazishlar birinchi to'langan). 60 kundan ko'p — xavfli qarz. Davrga bog'liq emas: bugungi holat.", sleep: "Uzoq vaqt buyurtma bermagan faol do'konlar: agent borib sababini bilsin.", agent: "AKB — agent orqali mol olgan do'konlar soni. Sof savdo — qaytarishlar ayirilgan.", area: "Hudud do'kon kartasidagi «Hudud» bo'yicha.", day: "Faqat yetkazilgan buyurtmalar.", ret: "Shu davrda qabul qilingan qaytarishlar, sabab bo'yicha.", farq: "Shu davrdagi kassa farqlari. Qatorni bosing — ko'rish va o'zgartirish (sabab, jarima, hal qilish). Qizil — sababi yozilmagan, sariq — rahbar tekshiruvini kutmoqda, yashil — hal qilingan. Statistika: «Kassa farqlari» bo'limida." }[f.tab] || ''}</p>`;
+      <p class="mut" style="font-size:13px">${{ prod: "ABC: mahsulotlar savdo bo'yicha tartiblangan; A — savdoning 80% ini beradiganlar, B — keyingi 15%, C — qolgani.", client: "ABC: A do'konlar savdoning 80% ini beradi — ularga e'tibor birinchi. Faqat shu davrda mol olgan do'konlar.", debt: "Qarz eng so'nggi yetkazishlardan qolgan deb hisoblanadi (eski yetkazishlar birinchi to'langan). 60 kundan ko'p — xavfli qarz. Davrga bog'liq emas: bugungi holat.", sleep: "Uzoq vaqt buyurtma bermagan faol do'konlar: agent borib sababini bilsin.", agent: "AKB — agent orqali mol olgan do'konlar soni. Sof savdo — qaytarishlar ayirilgan.", area: "Hudud do'kon kartasidagi «Hudud» bo'yicha.", day: "Faqat yetkazilgan buyurtmalar.", ret: "Shu davrda qabul qilingan qaytarishlar, sabab bo'yicha.", farq: "Shu davrdagi kassa farqlari. Qatorni bosing — ko'rish va o'zgartirish (o'zgartirish va jarima — rahbar). Qizil — sababi yozilmagan, sariq — rahbar tekshiruvini kutmoqda, yashil — hal qilingan. Statistika: «Kassa farqlari» bo'limida." }[f.tab] || ''}</p>`;
   },
 };
 async function hXls(btn) {
@@ -2566,9 +2566,9 @@ const A = {
     if (!(await ask(`${dFull(x.date)}, ${boxName(x.cashbox_id)}: ${issDiff(x) < 0 ? 'kamomad' : 'ortiqcha'} ${fm(Math.abs(issDiff(x)))} so'm o'chirilsinmi? Kassadagi tuzatish ham o'chadi. Faqat xato yozilgan bo'lsa o'chiring.`))) return;
     await q(sb.rpc('cash_issue_delete', { iid: id })); closeSheet(); toast("O'chirildi"); await load('iss', 'moves', 'boxrep'); render(); }),
   isSt: id => { S.f.is.st = id; render(); },
-  isTab: id => { S.f.is.tab = id; render(); },
+  isTab: id => { S.f.is.tab = S.role === 'rahbar' ? id : 'list'; render(); },
   // a person in the statistics: their cases, all of them
-  isWho: id => { if (S.f.is.tab === 'stat') { S.f.is = { ...S.f.is, tab: 'list', st: 'all', who: id }; } else S.f.is.who = S.f.is.who === id ? '' : id; render(); },
+  isWho: id => { if (S.f.is.tab === 'stat' && S.role === 'rahbar') { S.f.is = { ...S.f.is, tab: 'list', st: 'all', who: id }; } else S.f.is.who = S.f.is.who === id ? '' : id; render(); },
   mvSave: (id, b) => mvSave(id, b),
   mvDel: (id, b) => busy(b, async () => { const x = D.moves.find(y => y.id === id); if (!x) return;
     if (!(await ask(`${x.from_id ? boxName(x.from_id) : 'Tashqaridan'} → ${x.to_id ? boxName(x.to_id) : 'tashqariga'}, ${fm(x.amount)} so'm: yozuv o'chirilsinmi?`))) return;
