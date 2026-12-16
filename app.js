@@ -1323,7 +1323,8 @@ function mvDiff() {
 function mvMode(mode, btn) {
   const seg = btn.closest('.seg'), old = MVM[seg.dataset.mode || 'cnt'], m = MVM[mode], note = $('#mv_note');
   seg.dataset.mode = mode; [...seg.children].forEach(b => b.classList.toggle('on', b === btn));
-  $('#mv_lbl').textContent = m.l; if (!note.value.trim() || note.value === old.n || note.value === "Boshlang'ich qoldiq") note.value = m.n;
+  const def = mode === 'cnt' && $('#mv_real').dataset.first === '1' ? "Boshlang'ich qoldiq" : m.n;
+  $('#mv_lbl').textContent = m.l; if (!note.value.trim() || note.value === old.n || note.value === "Boshlang'ich qoldiq") note.value = def;
   mvDiff(); $('#mv_real').focus();
 }
 async function moveSheet(kind, bid = '', x = null) {
@@ -1335,9 +1336,9 @@ async function moveSheet(kind, bid = '', x = null) {
     try { now = +(await q(sb.rpc('cashbox_balance', { box: bid }))); } catch (e) { return toast(e.message, 1); }
     const r = D.boxrep.get(bid); first = Math.abs(now) < 0.005 && !(r && (Math.abs(r.b0) > 0.005 || r.inc > 0.005 || r.out > 0.005));
   }
-  openSheet(`${shHead(x ? "O'zgartirish: " + MV[kind] : first ? "Kassaning boshlang'ich qoldig'i" : MV[kind])}<div class="sh-b">
-    ${kind === 'fix' ? `<p class="note" style="margin:0"><b>${esc(boxName(bid))}</b>: ${first ? "bu kassada hali pul yozilmagan. Hozir unda qancha pul borligini yozing." : `hisob bo'yicha bugun <b>${fm(now)}</b> so'm.`}</p>
-      ${first ? '' : `<div class="seg" id="mv_mode" data-mode="cnt" role="group" aria-label="Sanoq"><button data-a="mvMode" data-id="cnt" class="on">Sanadim</button><button data-a="mvMode" data-id="plus">Ortiqcha chiqdi</button><button data-a="mvMode" data-id="minus">Kamomad chiqdi</button></div>`}
+  openSheet(`${shHead(x ? "O'zgartirish: " + MV[kind] : MV[kind])}<div class="sh-b">
+    ${kind === 'fix' ? `<p class="note" style="margin:0"><b>${esc(boxName(bid))}</b>: hisob bo'yicha bugun <b>${fm(now)}</b> so'm.${first ? " Bu kassada hali pul yozilmagan: «Sanadim» bilan hozir undagi pulni yozsangiz, boshlang'ich qoldiq bo'ladi." : ''}</p>
+      <div class="seg" id="mv_mode" data-mode="cnt" role="group" aria-label="Sanoq"><button data-a="mvMode" data-id="cnt" class="on">Sanadim</button><button data-a="mvMode" data-id="plus">Ortiqcha chiqdi</button><button data-a="mvMode" data-id="minus">Kamomad chiqdi</button></div>
       <label class="fld"><span id="mv_lbl">${MVM.cnt.l}</span><input id="mv_real" inputmode="numeric" data-bal="${now}" data-first="${first ? 1 : 0}"></label>
       <p class="note" id="mv_d" style="margin:0">${MVM.cnt.h}</p>`
     : `${kind !== 'in' ? `<label class="fld"><span>Qayerdan</span><select id="mv_from">${opts(lo, x ? x.from_id || '' : bid || defBox('cash')?.id || '', 'Tanlang')}</select></label>` : ''}
