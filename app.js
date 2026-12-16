@@ -2168,8 +2168,10 @@ function panIns(F, m, ps, inc, ags, dsum) {
   }
   if (F.sales > 0.5) { const d = F.sales - (+F.ret || 0) - inc; L.push(d > F.sales * 0.1 ? ['warn', `Bu oy sof savdo (qaytarishlar ayirilgan) pul tushumidan ${fm(d)} so'm ko'p: do'konlar qarzi o'smoqda.`] : d < -0.5 ? ['ok', `Pul tushumi sof savdodan ${fm(-d)} so'm ko'p: eski qarzlar yig'ilmoqda.`] : ['', 'Sof savdo va pul tushumi deyarli teng.']); }
   if (D.aging.size) { const o = sum([...D.aging.values()], r => +r.older); if (o > 0.5) L.push(['bad', `60 kundan eski qarz: ${fm(o)} so'm (jami qarz ${fm(dsum)}) — «Hisobotlar → Qarzlar yoshi».`]); }
-  const lim = addDays(today(), -30), sl = D.clients.filter(c => c.active !== false && !c.merged_into && (!D.lastOrd.get(c.id) || D.lastOrd.get(c.id) < lim)).length; // as «Uxlab qolgan do'konlar» counts them
-  if (sl) L.push(['warn', `${sl} ta do'kon 30 kundan beri buyurtma bermagan — «Hisobotlar → Uxlab qolgan do'konlar».`]);
+  // as «Uxlab qolgan do'konlar» counts them: those that stopped ordering, and apart those that never ordered in the app
+  const lim = addDays(today(), -30), act = D.clients.filter(c => c.active !== false && !c.merged_into), sl = act.filter(c => D.lastOrd.get(c.id) && D.lastOrd.get(c.id) < lim).length, nv = act.filter(c => !D.lastOrd.get(c.id)).length;
+  if (sl) L.push(['warn', `${sl} ta do'kon ilgari buyurtma bergan, lekin 30 kundan beri bermagan — «Hisobotlar → Uxlab qolgan do'konlar».`]);
+  if (nv) L.push(['', `${nv} ta do'kon ilovada hali birorta ham buyurtma bermagan.`]);
   return L;
 }
 VIEWS.panel = {
@@ -2897,7 +2899,11 @@ function insRet(RT, R) {
 }
 function insCmp(R, P0) {
   const L = [];
-  L.push([+R.s >= +P0.s ? 'ok' : 'warn', `Savdo ${grw(+R.s, +P0.s)}, buyurtmalar ${grw(+R.n, +P0.n)}, AKB ${grw(+R.akb, +P0.akb)}, o'rtacha buyurtma ${grw(R.n ? R.s / R.n : 0, P0.n ? P0.s / P0.n : 0)}.`]);
+  if (!(+R.s) && !(+P0.s)) return [['', "Bu davrda ham, oldingi davrda ham yetkazilgan savdo yo'q."]];
+  if (!(+P0.s)) L.push(['', `Oldingi davrda savdo yo'q edi, shuning uchun foiz bilan solishtirib bo'lmaydi. Bu davrda: ${fm(+R.s)} so'm, ${fm(+R.n)} ta buyurtma.`]);
+  else if (!(+R.s)) L.push(['bad', `Bu davrda savdo yo'q (oldingi davrda ${fm(+P0.s)} so'm edi).`]);
+  else { const parts = [['Savdo', +R.s, +P0.s], ['buyurtmalar', +R.n, +P0.n], ['AKB', +R.akb, +P0.akb], ["o'rtacha buyurtma", R.n ? R.s / R.n : 0, P0.n ? P0.s / P0.n : 0]].filter(([, a, b]) => a && b);
+    L.push([+R.s >= +P0.s ? 'ok' : 'warn', parts.map(([n, a, b]) => `${n} ${grw(a, b)}`).join(', ') + '.']); }
   // sales = shops × orders per shop × average order: which of the three moved most
   const f3 = [["mol olgan do'konlar soni (AKB)", +R.akb, +P0.akb], ["har do'konning buyurtmalar soni", R.akb ? R.n / R.akb : 0, P0.akb ? P0.n / P0.akb : 0],
     ["o'rtacha buyurtma summasi", R.n ? R.s / R.n : 0, P0.n ? P0.s / P0.n : 0]].filter(([, a, b]) => a > 0 && b > 0), mx = hiOf(f3, ([, a, b]) => Math.abs(Math.log(a / b)));
@@ -2940,10 +2946,10 @@ function insDebt(rows) {
 }
 function insSleep(rows, days) {
   if (!rows.length) return [['ok', `${days} kundan beri buyurtma bermagan faol do'kon yo'q.`]];
-  const L = [], dbt = rows.filter(r => r[5] > 0.5);
-  L.push(['warn', `${rows.length} ta faol do'kon ${days} kundan beri buyurtma bermagan.`]);
+  const L = [], dbt = rows.filter(r => r[5] > 0.5), nv0 = rows.filter(r => r[4] === 'hech qachon').length;
+  if (rows.length > nv0) L.push(['warn', `${rows.length - nv0} ta faol do'kon ilgari buyurtma bergan, lekin ${days} kundan beri bermagan — agent borsin.`]);
+  if (nv0) L.push(['', `${nv0} ta faol do'kon ilovada hali birorta ham buyurtma bermagan (yangi yoki boshqa dasturdan ko'chirilgan do'konlar).`]);
   if (dbt.length) L.push(['bad', `Ulardan ${dbt.length} tasida qarz bor — ${fm(sum(dbt, r => r[5]))} so'm: mol olmay qo'ygan do'kondan pul undirish qiyinlashadi.`]);
-  const nv = rows.filter(r => r[4] === 'hech qachon').length; if (nv) L.push(['', `${nv} tasi umuman buyurtma bermagan.`]);
   const ag = cntBy(rows, r => r[2] || 'Agentsiz'); if (ag[0] && rows.length > 2) L.push(['', `Eng ko'p: ${ag[0][0]} — ${ag[0][1]} ta do'kon.`]);
   return L;
 }
@@ -3169,7 +3175,7 @@ function efTables() {
 function efIns(T) {
   const L = [];
   if (!T.sc && !T.sp) return [['', "Bu davrlarda yetkazilgan savdo yo'q."]];
-  if (!T.m) L.push(['', `Shu davrda aksiyali buyurtma bo'lmagan: savdo ${efPct(T.gr)} o'zgardi — bu aksiyaga bog'liq emas.`]);
+  if (!T.m) L.push(['', efPct(T.gr) === '—' ? "Shu davrda aksiyali buyurtma bo'lmagan." : `Shu davrda aksiyali buyurtma bo'lmagan: savdo ${efPct(T.gr)} o'zgardi — bu aksiyaga bog'liq emas.`]);
   else {
     L.push(['', `Savdo ${efPct(T.gr)} o'zgardi. Aksiyali buyurtmalar — savdoning ${efSh(T.pc, T.sc)}; aksiya xarajati ${fm(T.cost)} so'm (savdoning ${efSh(T.cost, T.sc)}).`]);
     if (T.cG < 3 || T.cN < 3) L.push(['warn', `Aksiya samarasini baholashga ma'lumot kam: ikkala davrda ham mol olgan do'konlardan aksiya olgani ${T.cG} ta, olmagani ${T.cN} ta. Uzunroq davrni tanlang.`]);
