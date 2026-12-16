@@ -1273,7 +1273,7 @@ VIEWS.kassa = {
       <section class="sec"><h2>To'lovlar · ${monthName(m)}</h2>${D.pays.length ? `<table class="stack"><thead><tr><th>Sana</th><th>Mijoz</th><th>Usul</th><th>Kim oldi / qayerga</th><th class="n">Summa</th><th></th></tr></thead><tbody>
       ${D.pays.slice(0, 300).map(p => `<tr><td>${dFull(p.date)}</td><td>${esc(cName(p.client_id))}${p.note ? `<br><small>${esc(p.note)}</small>` : ''}</td><td>${esc(PM[p.method] || p.method)}</td><td>${p.staff_id && p.method === 'cash' ? esc(sName(p.staff_id)) : D.boxes.length ? esc(boxOf(p.cashbox_id, p.method)) : p.staff_id ? esc(sName(p.staff_id)) : 'Ofis'}</td><td class="n">${fm(p.amount)}</td><td>${delBtn('kPayDel', p.id)}</td></tr>`).join('')}</tbody></table>${D.pays.length > 300 ? '<p class="mut">Oxirgi 300 tasi ko\'rsatildi.</p>' : ''}` : '<p class="empty">Bu oyda to\'lov yo\'q</p>'}</section>
       <section class="sec"><h2>Xarajatlar · ${monthName(m)}</h2>${D.exps.length ? `<table class="stack"><thead><tr><th>Sana</th><th>Turi</th><th>Izoh</th><th class="n">Summa</th><th></th></tr></thead><tbody>
-      ${D.exps.map(e => `<tr><td>${dFull(e.date)}</td><td>${esc(e.category)}${e.staff_id ? `<br><small class="mut">${esc(sName(e.staff_id))}${e.salary_month && e.salary_month !== e.date.slice(0, 7) ? ` · ${monthName(e.salary_month)} uchun` : ''}</small>` : ''}</td><td>${esc(e.note || '')}${D.boxes.length ? `<br><small class="mut">${esc(boxOf(e.cashbox_id, 'cash'))}</small>` : ''}</td><td class="n">${fm(e.amount)}</td><td>${e.staff_id && S.role !== 'rahbar' ? '' : delBtn('kExpDel', e.id)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Jami</td><td></td><td></td><td class="n">${fm(xs)}</td><td></td></tr></tfoot></table>` : '<p class="empty">Bu oyda xarajat kiritilmagan</p>'}</section>
+      ${D.exps.map(e => `<tr><td>${dFull(e.date)}</td><td>${esc(e.category)}${e.staff_id ? `<br><small class="mut">${esc(sName(e.staff_id))}${e.salary_month && e.salary_month !== e.date.slice(0, 7) ? ` · ${monthName(e.salary_month)} uchun` : ''}</small>` : ''}</td><td>${esc(e.note || '')}${D.boxes.length ? `<br><small class="mut">${esc(boxOf(e.cashbox_id, 'cash'))}</small>` : ''}</td><td class="n">${fm(e.amount)}</td><td>${e.staff_id && S.role !== 'rahbar' ? '' : `<div class="tools" style="flex-wrap:nowrap">${e.staff_id ? '' : `<button class="btn sm" data-a="kExpEdit" data-id="${esc(e.id)}">O'zgartirish</button>`}${delBtn('kExpDel', e.id)}</div>`}</td></tr>`).join('')}</tbody><tfoot><tr><td>Jami</td><td></td><td></td><td class="n">${fm(xs)}</td><td></td></tr></tfoot></table>` : '<p class="empty">Bu oyda xarajat kiritilmagan</p>'}</section>
       ${D.hands.length ? `<section class="sec"><h2>Kassaga topshirilgan naqd · ${monthName(m)}</h2><table class="stack"><thead><tr><th>Sana</th><th>Kim topshirdi</th><th>Kim qabul qildi</th><th>Izoh</th><th class="n">Summa</th><th></th></tr></thead><tbody>
       ${D.hands.map(h => `<tr><td>${dFull(h.date)}</td><td>${esc(sName(h.staff_id))}</td><td>${h.created_by ? esc(sName(h.created_by)) : '—'}${D.boxes.length ? `<br><small class="mut">${esc(boxOf(h.cashbox_id, 'cash'))}</small>` : ''}</td><td>${esc(h.note || '')}</td><td class="n">${fm(h.amount)}</td><td>${delBtn('kHandDel', h.id)}</td></tr>`).join('')}</tbody></table></section>` : ''}
       ${movesHtml()}`;
@@ -1294,36 +1294,76 @@ function boxesHtml() {
     ${rows.map(b => { const r = D.boxrep.get(b.id) || z; return `<tr><td><b>${esc(b.name)}</b>${b.def_for ? `<br><small class="mut">${esc(PM[b.def_for])} to'lovlari shu yerga</small>` : ''}</td><td class="n">${fm(r.b0)}</td><td class="n">${fm(r.inc)}</td><td class="n">${fm(r.out)}</td><td class="n"><b class="${r.b1 < -0.5 ? 'red' : ''}">${fm(r.b1)}</b></td><td>${cur ? `<button class="btn sm" data-a="mvFix" data-id="${esc(b.id)}">Sanoq</button>` : ''}</td></tr>`; }).join('')}</tbody>
     <tfoot><tr><td>Jami</td><td class="n">${fm(T('b0'))}</td><td class="n">${fm(T('inc'))}</td><td class="n">${fm(T('out'))}</td><td class="n">${fm(T('b1'))}</td><td></td></tr></tfoot></table>
     <div class="tools" style="margin-top:10px"><button class="btn" data-a="mvNew" data-id="move">Kassadan kassaga</button><button class="btn" data-a="mvNew" data-id="in">Pul kiritildi</button><button class="btn" data-a="mvNew" data-id="out">Pul olindi</button></div>
-    ${cur ? '<p class="mut" style="font-size:13px">«Sanoq»: kassadagi pulni sanab, haqiqiy summani yozing; farqi tuzatish bo\'lib yoziladi. Birinchi marta shu bilan boshlang\'ich qoldiqni kiritasiz.</p>' : ''}</section>`;
+    ${cur ? '<p class="mut" style="font-size:13px">«Sanoq»: «Sanadim» — kassadagi jami pulni yozing, ilova ortiqcha yoki kamomadni o\'zi topadi; yoki «Ortiqcha chiqdi» / «Kamomad chiqdi» — farq summasini o\'zingiz yozing. Birinchi marta shu bilan boshlang\'ich qoldiqni kiritasiz. Yozilganini pastdagi ro\'yxatda «O\'zgartirish» bilan tuzatish mumkin.</p>' : ''}</section>`;
 }
 function movesHtml() {
   if (!D.moves.length) return '';
   return `<section class="sec"><h2>Kassalar o'rtasida va boshqa pul harakatlari · ${monthName(S.month)}</h2><table class="stack"><thead><tr><th>Sana</th><th>Qayerdan</th><th>Qayerga</th><th>Izoh</th><th class="n">Summa</th><th></th></tr></thead><tbody>
-    ${D.moves.map(x => `<tr><td>${dFull(x.date)}</td><td>${x.from_id ? esc(boxName(x.from_id)) : '<span class="mut">tashqaridan</span>'}</td><td>${x.to_id ? esc(boxName(x.to_id)) : '<span class="mut">tashqariga</span>'}</td><td>${esc(x.note || '')}${x.created_by ? `<br><small class="mut">${esc(sName(x.created_by))}</small>` : ''}</td><td class="n">${fm(x.amount)}</td><td>${delBtn('mvDel', x.id)}</td></tr>`).join('')}</tbody></table></section>`;
+    ${D.moves.map(x => `<tr><td>${dFull(x.date)}</td><td>${x.from_id ? esc(boxName(x.from_id)) : '<span class="mut">tashqaridan</span>'}</td><td>${x.to_id ? esc(boxName(x.to_id)) : '<span class="mut">tashqariga</span>'}</td><td>${esc(x.note || '')}${x.created_by ? `<br><small class="mut">${esc(sName(x.created_by))}</small>` : ''}</td><td class="n">${fm(x.amount)}</td><td><div class="tools" style="flex-wrap:nowrap"><button class="btn sm" data-a="mvEdit" data-id="${esc(x.id)}">O'zgartirish</button>${delBtn('mvDel', x.id)}</div></td></tr>`).join('')}</tbody></table></section>`;
 }
 const MV = { move: "Kassadan kassaga o'tkazish", in: 'Kassaga pul kiritildi', out: 'Kassadan pul olindi', fix: 'Sanoq: kassadagi haqiqiy pul' };
-async function moveSheet(kind, bid = '') {
-  const bal = id => (D.boxrep.get(id) || { b1: 0 }).b1, lo = D.boxes.filter(b => b.active).map(b => [b.id, `${b.name} · ${fm(bal(b.id))}`]);
-  // a count is checked against the box's balance today, worked out on the server
-  let now = 0; if (kind === 'fix') { try { now = +(await q(sb.rpc('cashbox_balance', { box: bid }))); } catch (e) { return toast(e.message, 1); } }
-  openSheet(`${shHead(MV[kind])}<div class="sh-b">
-    ${kind === 'fix' ? `<p class="note" style="margin:0"><b>${esc(boxName(bid))}</b>: hisob bo'yicha bugun <b>${fm(now)}</b> so'm. Sanagan pulingizni yozing: farqi bugungi sana bilan tuzatish bo'lib yoziladi.</p>
-      <label class="fld"><span>Haqiqatda bor, so'm</span><input id="mv_real" inputmode="numeric" data-bal="${now}"></label>`
-    : `${kind !== 'in' ? `<label class="fld"><span>Qayerdan</span><select id="mv_from">${opts(lo, bid || defBox('cash')?.id || '', 'Tanlang')}</select></label>` : ''}
-      ${kind !== 'out' ? `<label class="fld"><span>Qayerga</span><select id="mv_to">${opts(lo, kind === 'in' ? bid || defBox('cash')?.id || '' : '', 'Tanlang')}</select></label>` : ''}
-      <div class="row2"><label class="fld"><span>Summa, so'm</span><input id="mv_amt" inputmode="numeric"></label><label class="fld"><span>Sana</span><input type="date" id="mv_date" value="${today()}"></label></div>`}
-    <label class="fld"><span>Izoh${kind === 'in' || kind === 'out' ? ': kim, nima uchun' : ''}</span><input id="mv_note" value="${kind === 'fix' ? "Sanoq bo'yicha tuzatish" : ''}"></label>
+// a count, three ways: the money counted (the app works out the surplus or the shortage), or the surplus or the
+// shortage itself; the first count of an unused box is its opening sum
+const MVM = {
+  cnt: { l: "Kassada haqiqatda bor, so'm", n: "Sanoq bo'yicha tuzatish", h: 'Kassadagi pulni sanab, jami summani yozing.' },
+  plus: { l: "Ortiqcha summa, so'm", n: 'Sanoqda ortiqcha chiqdi', h: "Hisobdan qancha ko'p chiqqanini yozing: kassaga kirim bo'lib yoziladi." },
+  minus: { l: "Kamomad summa, so'm", n: 'Sanoqda kamomad chiqdi', h: "Hisobdan qancha kam chiqqanini yozing: kassadan chiqim bo'lib yoziladi." },
+};
+function mvDiff() {
+  const i = $('#mv_real'), el = $('#mv_d'); if (!i || !el) return;
+  const mode = $('#mv_mode')?.dataset.mode || 'cnt', v = i.value.trim(), a = amt(v), d = Math.round((a - +i.dataset.bal) * 100) / 100, bal = +i.dataset.bal;
+  if (v === '' || !(a >= 0)) { el.className = 'note'; el.textContent = MVM[mode].h; return; }
+  if (mode === 'plus') { el.className = 'note grn'; el.textContent = `Ortiqcha: +${fm(a)} so'm. Kassada bo'ladi: ${fm(bal + a)} so'm.`; return; }
+  if (mode === 'minus') { el.className = 'note red'; el.textContent = `Kamomad: −${fm(a)} so'm. Kassada bo'ladi: ${fm(bal - a)} so'm.`; return; }
+  if (i.dataset.first === '1') { el.className = 'note grn'; el.textContent = `Boshlang'ich qoldiq: ${fm(a)} so'm. Shundan keyin ilova o'zi hisoblaydi.`; return; }
+  el.className = 'note ' + (d > 0.005 ? 'grn' : d < -0.005 ? 'red' : '');
+  el.textContent = d > 0.005 ? `Ortiqcha (hisobdan ko'p): +${fm(d)} so'm — kassaga kirim bo'lib yoziladi.`
+    : d < -0.005 ? `Kamomad (hisobdan kam): −${fm(-d)} so'm — kassadan chiqim bo'lib yoziladi.` : "Farq yo'q: hisob to'g'ri.";
+}
+function mvMode(mode, btn) {
+  const seg = btn.closest('.seg'), old = MVM[seg.dataset.mode || 'cnt'], m = MVM[mode], note = $('#mv_note');
+  seg.dataset.mode = mode; [...seg.children].forEach(b => b.classList.toggle('on', b === btn));
+  $('#mv_lbl').textContent = m.l; if (!note.value.trim() || note.value === old.n || note.value === "Boshlang'ich qoldiq") note.value = m.n;
+  mvDiff(); $('#mv_real').focus();
+}
+async function moveSheet(kind, bid = '', x = null) {
+  const bal = id => (D.boxrep.get(id) || { b1: 0 }).b1, lo = D.boxes.filter(b => b.active || b.id === x?.from_id || b.id === x?.to_id).map(b => [b.id, `${b.name} · ${fm(bal(b.id))}`]);
+  // a count is checked against the box's balance today, worked out on the server; a box with no money and nothing
+  // in or out this month or before gets its opening sum
+  let now = 0, first = false;
+  if (kind === 'fix') {
+    try { now = +(await q(sb.rpc('cashbox_balance', { box: bid }))); } catch (e) { return toast(e.message, 1); }
+    const r = D.boxrep.get(bid); first = Math.abs(now) < 0.005 && !(r && (Math.abs(r.b0) > 0.005 || r.inc > 0.005 || r.out > 0.005));
+  }
+  openSheet(`${shHead(x ? "O'zgartirish: " + MV[kind] : first ? "Kassaning boshlang'ich qoldig'i" : MV[kind])}<div class="sh-b">
+    ${kind === 'fix' ? `<p class="note" style="margin:0"><b>${esc(boxName(bid))}</b>: ${first ? "bu kassada hali pul yozilmagan. Hozir unda qancha pul borligini yozing." : `hisob bo'yicha bugun <b>${fm(now)}</b> so'm.`}</p>
+      ${first ? '' : `<div class="seg" id="mv_mode" data-mode="cnt" role="group" aria-label="Sanoq"><button data-a="mvMode" data-id="cnt" class="on">Sanadim</button><button data-a="mvMode" data-id="plus">Ortiqcha chiqdi</button><button data-a="mvMode" data-id="minus">Kamomad chiqdi</button></div>`}
+      <label class="fld"><span id="mv_lbl">${MVM.cnt.l}</span><input id="mv_real" inputmode="numeric" data-bal="${now}" data-first="${first ? 1 : 0}"></label>
+      <p class="note" id="mv_d" style="margin:0">${MVM.cnt.h}</p>`
+    : `${kind !== 'in' ? `<label class="fld"><span>Qayerdan</span><select id="mv_from">${opts(lo, x ? x.from_id || '' : bid || defBox('cash')?.id || '', 'Tanlang')}</select></label>` : ''}
+      ${kind !== 'out' ? `<label class="fld"><span>Qayerga</span><select id="mv_to">${opts(lo, x ? x.to_id || '' : kind === 'in' ? bid || defBox('cash')?.id || '' : '', 'Tanlang')}</select></label>` : ''}
+      <div class="row2"><label class="fld"><span>Summa, so'm</span><input id="mv_amt" inputmode="numeric" value="${x ? esc(String(+x.amount)) : ''}"></label><label class="fld"><span>Sana</span><input type="date" id="mv_date" value="${esc(x?.date || today())}"></label></div>`}
+    <label class="fld"><span>Izoh${kind === 'in' || kind === 'out' ? ': kim, nima uchun' : ''}</span><input id="mv_note" value="${esc(x ? x.note || '' : kind === 'fix' ? (first ? "Boshlang'ich qoldiq" : "Sanoq bo'yicha tuzatish") : '')}"></label>
     ${kind === 'out' ? '<p class="mut" style="margin:0;font-size:13px">Xarajat bo\'lsa, «+ Xarajat» bilan yozing: u foyda hisobiga kiradi. Bu yerda: rahbar olgan pul, qarzni qaytarish va shu kabilar.</p>' : ''}
     ${kind === 'in' ? '<p class="mut" style="margin:0;font-size:13px">Do\'kon to\'lovi bo\'lsa, «+ To\'lov» bilan yozing: u do\'kon qarzini kamaytiradi. Bu yerda: rahbar kiritgan pul, olingan qarz va shu kabilar.</p>' : ''}
-    </div><div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="mvSave" data-id="${kind}|${esc(bid)}">Saqlash</button></div>`);
+    </div><div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="mvSave" data-id="${kind}|${esc(bid)}|${esc(x?.id || '')}">Saqlash</button></div>`);
 }
+// a money move's kind follows its boxes: both — between boxes, only "to" — money put in, only "from" — taken out
+const mvKind = x => x.from_id && x.to_id ? 'move' : x.to_id ? 'in' : 'out';
 async function mvSave(key, btn) {
-  const [kind, bid] = key.split('|'); let row;
+  const [kind, bid, eid] = key.split('|'); let row;
+  if (kind === 'fix' && ($('#mv_mode')?.dataset.mode || 'cnt') !== 'cnt') { // the surplus or the shortage itself
+    const plus = $('#mv_mode').dataset.mode === 'plus', a = amt($('#mv_real').value), note = $('#mv_note').value.trim() || MVM[plus ? 'plus' : 'minus'].n;
+    if (!(a > 0)) return toast('Summani kiriting', 1);
+    if (!(await ask(`${boxName(bid)}: ${plus ? 'ortiqcha' : 'kamomad'} ${fm(a)} so'm. Yozilsinmi?`))) return;
+    return busy(btn, async () => { await q(sb.from('cash_moves').insert({ amount: a, date: today(), note, ...(plus ? { to_id: bid } : { from_id: bid }) })); closeSheet(); toast('Saqlandi'); await load('moves', 'boxrep'); render(); });
+  }
   if (kind === 'fix') {
     const real = amt($('#mv_real').value); if (!(real >= 0)) return toast("Summani to'g'ri yozing", 1);
-    const diff = Math.round((real - +$('#mv_real').dataset.bal) * 100) / 100, note = $('#mv_note').value.trim();
+    const diff = Math.round((real - +$('#mv_real').dataset.bal) * 100) / 100, note = $('#mv_note').value.trim(), first = $('#mv_real').dataset.first === '1';
     if (diff === 0) { closeSheet(); return toast("Farq yo'q: hisob to'g'ri"); }
-    if (!(await ask(`${boxName(bid)}: ${diff > 0 ? `${fm(diff)} so'm ortiqcha` : `${fm(-diff)} so'm kam`} chiqdi. Tuzatish yozilsinmi?`))) return;
+    if (!(await ask(first ? `${boxName(bid)}: boshlang'ich qoldiq ${fm(real)} so'm. Saqlansinmi?`
+      : `${boxName(bid)}: ${diff > 0 ? `ortiqcha (hisobdan ko'p) ${fm(diff)} so'm` : `kamomad (hisobdan kam) ${fm(-diff)} so'm`}. Yozilsinmi?`))) return;
     // the server checks the balance again and writes the difference (refused if the balance changed meanwhile)
     return busy(btn, async () => { await q(sb.rpc('cash_count', { box: bid, counted: real, seen: diff, note: note || null })); closeSheet(); toast('Saqlandi'); await load('moves', 'boxrep'); render(); });
   } else {
@@ -1334,7 +1374,7 @@ async function mvSave(key, btn) {
     if (row.from_id && row.from_id === row.to_id) return toast("Kassaning o'ziga o'tkazib bo'lmaydi", 1);
     if (kind !== 'move' && !row.note) return toast('Izohga kim va nima uchun ekanini yozing', 1);
   }
-  await busy(btn, async () => { await q(sb.from('cash_moves').insert(row)); closeSheet(); toast('Saqlandi'); await load('moves', 'boxrep'); render(); });
+  await busy(btn, async () => { await q(eid ? sb.from('cash_moves').update(row).eq('id', eid) : sb.from('cash_moves').insert(row)); closeSheet(); toast(eid ? "O'zgartirildi" : 'Saqlandi'); await load('moves', 'boxrep'); render(); });
 }
 
 /* a shop's reconciliation act: its debt at the start, what it took, paid and gave back, its debt at the end */
@@ -1469,19 +1509,21 @@ async function paySave(btn) {
     closeSheet(); toast(`To'lov saqlandi: ${cName(cid)}, ${fm(amt)} so'm`); await load('pays', 'debts', 'cash', 'boxrep'); render();
   });
 }
-function expSheet() {
+function expSheet(e = null) {
   // the office's list of expense types (Ma'lumotnomalar); the built-in list until the database update is run
   const cats = D.ecats.length ? D.ecats.filter(c => c.active).map(c => c.name) : EXP;
-  openSheet(`${shHead("Xarajat qo'shish")}<div class="sh-b"><div class="row2"><label class="fld"><span>Turi</span><select id="e_cat">${opts(cats.map(x => [x, x]), cats[0])}</select></label><label class="fld"><span>Sana</span><input type="date" id="e_date" value="${today()}"></label></div>
-    <div class="row2"><label class="fld"><span>Summa, so'm</span><input id="e_amt" inputmode="numeric"></label>${D.boxes.length ? `<label class="fld"><span>Qaysi kassadan</span><select id="e_box">${boxOpts('', `${defBox('cash')?.name || 'Asosiy kassa'}`)}</select></label>` : ''}</div>
-    <label class="fld"><span>Izoh</span><input id="e_note"></label></div>
-    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="kExpSave">Saqlash</button></div>`);
+  if (e && !cats.includes(e.category)) cats.unshift(e.category); // an expense of a type switched off keeps its type
+  openSheet(`${shHead(e ? "Xarajatni o'zgartirish" : "Xarajat qo'shish")}<div class="sh-b"><div class="row2"><label class="fld"><span>Turi</span><select id="e_cat">${opts(cats.map(x => [x, x]), e ? e.category : cats[0])}</select></label><label class="fld"><span>Sana</span><input type="date" id="e_date" value="${esc(e?.date || today())}"></label></div>
+    <div class="row2"><label class="fld"><span>Summa, so'm</span><input id="e_amt" inputmode="numeric" value="${e ? esc(String(+e.amount)) : ''}"></label>${D.boxes.length ? `<label class="fld"><span>Qaysi kassadan</span><select id="e_box">${boxOpts(e?.cashbox_id || '', `${defBox('cash')?.name || 'Asosiy kassa'}`)}</select></label>` : ''}</div>
+    <label class="fld"><span>Izoh</span><input id="e_note" value="${esc(e?.note || '')}"></label></div>
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="kExpSave" data-id="${esc(e?.id || '')}">Saqlash</button></div>`);
 }
-async function expSave(btn) {
+async function expSave(btn, id = '') {
   const amt = num($('#e_amt').value); if (!(amt > 0)) return toast('Summani kiriting', 1);
   if (!$('#e_cat').value) return toast('Xarajat turini tanlang', 1);
-  await busy(btn, async () => { await q(sb.from('expenses').insert({ category: $('#e_cat').value, date: $('#e_date').value || today(), amount: amt, note: $('#e_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#e_box').value || null } : {}) }));
-    closeSheet(); toast('Xarajat saqlandi'); await load('exps', 'boxrep', 'rep', 'pnl'); render(); });
+  const row = { category: $('#e_cat').value, date: $('#e_date').value || today(), amount: amt, note: $('#e_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#e_box').value || null } : {}) };
+  await busy(btn, async () => { await q(id ? sb.from('expenses').update(row).eq('id', id) : sb.from('expenses').insert(row));
+    closeSheet(); toast(id ? "Xarajat o'zgartirildi" : 'Xarajat saqlandi'); await load('exps', 'boxrep', 'rep', 'pnl'); render(); });
 }
 function handSheet(sid = '') {
   const l = D.staff.filter(s => (s.active && (s.role === 'driver' || s.role === 'agent')) || (s.id === sid && onHand(s.id) > 0.5)).sort((a, b) => onHand(b.id) - onHand(a.id));
@@ -2270,7 +2312,8 @@ const A = {
   kPay: id => paySheet(id),
   kPaySave: (id, b) => paySave(b),
   kExp: () => expSheet(),
-  kExpSave: (id, b) => expSave(b),
+  kExpEdit: id => { const e = D.exps.find(x => x.id === id); if (e) expSheet(e); },
+  kExpSave: (id, b) => expSave(b, id),
   kHand: id => handSheet(id),
   kHandSave: (id, b) => handSave(b),
   kPayDel: (id, b) => busy(b, async () => { const p = D.pays.find(x => x.id === id), o = p.order_id && D.orders.find(x => x.id === p.order_id);
@@ -2281,6 +2324,8 @@ const A = {
   // cashboxes and money moves
   mvNew: id => moveSheet(id),
   mvFix: id => moveSheet('fix', id),
+  mvEdit: id => { const x = D.moves.find(y => y.id === id); if (x) moveSheet(mvKind(x), '', x); },
+  mvMode: (id, b) => mvMode(id, b),
   mvSave: (id, b) => mvSave(id, b),
   mvDel: (id, b) => busy(b, async () => { const x = D.moves.find(y => y.id === id); if (!x) return;
     if (!(await ask(`${x.from_id ? boxName(x.from_id) : 'Tashqaridan'} → ${x.to_id ? boxName(x.to_id) : 'tashqariga'}, ${fm(x.amount)} so'm: yozuv o'chirilsinmi?`))) return;
@@ -2482,6 +2527,7 @@ document.addEventListener('input', e => {
     const el = $('.cd', t.closest('.it')), v = t.value.trim(), d = v === '' ? 0 : amt(v) - +t.dataset.h;
     el.className = 'cd ' + (d < 0 ? 'red' : d > 0 ? 'grn' : ''); el.textContent = v === '' || !Number.isFinite(d) ? '' : Math.abs(d) < 0.001 ? '· farq yo\'q' : `· ${d > 0 ? '+' : '−'}${fm(Math.abs(d))}`;
   }
+  else if (t.id === 'mv_real') mvDiff();
   else if (t.matches('.it .q, .it .pr, #pc, #pt, #pk')) $('#pl_tot') ? planTot() : recalc();
   else if (t.id === 't_cq') { // a task's shop: pick from the shops whose name or address match
     const s = t.value.trim().toLowerCase(), sel = $('#t_c'), cur = sel.value;
