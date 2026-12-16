@@ -1,6 +1,6 @@
 // Opens instantly and survives a weak signal: the app's own files come from the network when it answers
 // within 3 seconds, otherwise from the copy saved on the phone. Data requests to the server are never cached.
-const CACHE = 'dist-v6';
+const CACHE = 'dist-v7';
 const SHELL = ['./', 'index.html', 'app.js', 'xlsx.js', 'xlsxread.js', 'sdimport.js', 'app.css', 'config.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

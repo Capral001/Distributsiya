@@ -214,3 +214,17 @@ table.imp select{min-height:36px;padding:2px 6px}
 /* stage 3: profit and loss */
 table.pnl tr.b td { font-weight: 700; border-top: 1px solid var(--line, #ccc); }
 table.pnl td:first-child { white-space: normal; }
+
+/* stage 7: cash differences — red: no reason yet, yellow: waits for the owner, green: decided */
+.cnt.bad{background:var(--bad);color:#fff}
+#askT{white-space:pre-line}
+.iss{border:1px solid var(--line);border-left:6px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px;display:grid;gap:4px;font-size:15px}
+.iss-new{border-left-color:var(--bad);background:var(--badbg)}
+.iss-explained{border-left-color:var(--warn);background:var(--warnbg)}
+.iss-resolved{border-left-color:var(--ok);background:var(--okbg)}
+.iss-h{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center}
+.iss-w{display:flex;flex-wrap:wrap;gap:2px 16px}
+.iss-al{display:block;text-decoration:none;color:inherit;border:1px solid var(--line);border-left:6px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+.iss-al.iss-new{border-left-color:var(--bad)}.iss-al.iss-explained{border-left-color:var(--warn)}
+tr.iss-new td:first-child{box-shadow:inset 5px 0 var(--bad)}tr.iss-explained td:first-child{box-shadow:inset 5px 0 var(--warn)}tr.iss-resolved td:first-child{box-shadow:inset 5px 0 var(--ok)}
+tr.click.on td{background:rgba(120,130,255,.14)}
