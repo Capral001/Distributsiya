@@ -79,14 +79,14 @@ let sb = null;
 const S = { uid: null, me: null, role: null, view: null, pos: null, month: today().slice(0, 7), urls: new Map(), maps: [], ck: null, ph: null, od: null, dl: null, sel: new Set(), onClose: null, dev: { gps: 'near', cam: 'test' },
   f: { v: { date: today(), st: '', q: '' }, c: { q: '', dist: '', map: false, cat: '', ag: '', day: '', loc: '', who: 'mine' }, o: { r: 'today', from: today(), to: today(), st: '', ag: '', dr: '', q: '' }, t: { st: 'open', who: '' }, a: { date: today() }, d: { tab: 'act', map: false }, r: { dr: '' }, q: { m: today().slice(0, 7), st: '' } } };
 const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs: [], orders: [], debt: new Map(), lastOrd: new Map(),
-  pays: [], exps: [], hands: [], cash: new Map(), stock: new Map(), receipts: [], costs: new Map(), plan: null, prevPlan: null, target: 0, rep: null, routes: [], closed: new Set(), arch: null, tg: new Map(),
+  pays: [], exps: [], hands: [], cash: new Map(), stock: new Map(), receipts: [], costs: new Map(), plan: null, prevPlan: null, target: 0, rep: null, routes: [], pins: [], closed: new Set(), arch: null, tg: new Map(),
   terr: [], cats: [], ptypes: [], pp: new Map(), rets: [], reasons: [], boxes: [], ecats: [], boxrep: new Map(), moves: [], pnl: null,
   sups: [], sdebt: new Map(), spays: [], woffs: [], counts: [], tasks: [], tshops: new Map(), kpi: [], sal: [], srules: [], sadj: [], reqs: [], shopTg: new Map(), aging: new Map(), iss: [], equip: [], s30: null,
   promos: [], grants: [], watch: null, chains: [] };
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v21';
+const VER = 'dist-v22';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -330,6 +330,13 @@ const LOAD = {
   receipts: async () => { if (!isBoss()) return; D.receipts = await q(sb.from('receipts').select('*, receipt_items(*)').order('date', { ascending: false }).order('created_at', { ascending: false }).limit(100)); },
   costs: async () => { if (!isBoss()) return; D.costs = new Map((await q(sb.from('product_costs').select('*'))).map(r => [r.product_id, +r.cost])); },
   routes: async () => { if (S.role === 'agent') return; D.routes = await q(sb.from('routes').select('*').eq('date', today())); },
+  // the office's times for today's shops («17:00 dan keyin»); a driver gets those of his own shops
+  pins: async () => {
+    if (S.role === 'agent') return;
+    try { D.pins = await q(sb.from('stop_times').select('*').eq('date', today())); HAS.pin = true; }
+    // no table (the database update is not run): no times; no internet: the times as they were
+    catch (e) { console.warn('pins', e); if (/bazani yangilash/.test(e.message)) { D.pins = []; HAS.pin = false; } }
+  },
   // closed months are read-only; sizes and per-month counts only for the owner, and only on the Settings screen
   closed: async () => { D.closed = new Set((await q(sb.from('closed_months').select('month'))).map(r => r.month)); },
   arch: async () => { if (S.role !== 'rahbar') return; D.arch = await q(sb.rpc('archive_info')); },
@@ -475,7 +482,7 @@ const LOAD = {
 };
 async function load(...keys) { await Promise.all(keys.map(k => LOAD[k]())); }
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
-  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch', 'alog', 'chains'];
+  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch', 'alog', 'chains', 'pins'];
 const pending = new Set(); let pTimer = null;
 // the database has no driver's list yet (before stage 17, or after its way back): q() turns that into «bazani yangilash»
 const DSHOP_OLD = /driver_shops|PGRST202|does not exist|schema cache|bazani yangilash/i;
@@ -504,7 +511,7 @@ function subscribe() {
   };
   mk('live', (on, ch) => {
     for (const t of ['clients', 'staff']) on(t, t, ...(isBoss() ? ['alog'] : []));   // a taking off brings its reason
-    if (S.role === 'driver') on('orders', 'clients'); // an order given to a driver brings its shop to him at once
+    if (S.role === 'driver') on('orders', 'clients', ...(HAS.pin !== false ? ['pins'] : [])); // an order given to a driver brings its shop (and its time for the day) to him at once
     on('visits', 'visits', ...(HAS.kpi ? ['kpi'] : []));
     on('orders', 'orders', 'debts', 'stock', 'rep', ...(HAS.task ? ['kpi', 'sal'] : []), ...(HAS.aging ? ['aging'] : []), ...(HAS.rep6 ? ['hrep'] : [])); on('order_items', 'orders', 'debts', 'stock', 'rep');
     on('payments', 'debts', 'pays', 'cash', 'rep', 'boxrep', ...(HAS.aging ? ['aging'] : []), ...(HAS.rep6 ? ['hrep'] : [])); on('handovers', 'hands', 'cash', 'boxrep'); on('expenses', 'exps', 'rep', 'boxrep', 'pnl', 'sal', ...(HAS.road ? ['hrep'] : [])); on('plans', 'plan');
@@ -520,7 +527,7 @@ function subscribe() {
   if (HAS.ref) mk('live-ref', on => { for (const t of ['territories', 'client_categories', 'price_types', 'product_prices']) on(t, 'ref'); });
   if (HAS.ret) mk('live-ret', on => {
     on('returns', 'rets', 'debts', 'stock', 'rep', ...(HAS.task ? ['kpi', 'sal'] : []), ...(HAS.aging ? ['aging'] : []), ...(HAS.rep6 ? ['hrep'] : [])); on('return_items', 'rets', 'stock'); on('reasons', 'reasons');
-    if (S.role === 'driver') on('returns', 'clients'); // a return given to a driver brings its shop into the driver's list (and a week later takes it away)
+    if (S.role === 'driver') on('returns', 'clients', ...(HAS.pin !== false ? ['pins'] : [])); // a return given to a driver brings its shop (and its time for the day) into the driver's list (and a week later takes it away)
   });
   if (HAS.box) mk('live-box', on => { on('cashboxes', 'boxes', 'boxrep'); on('cash_moves', 'moves', 'boxrep'); on('expense_categories', 'boxes'); });
   if (HAS.shop) mk('live-shop', on => { on('shop_requests', 'reqs'); });
@@ -531,6 +538,7 @@ function subscribe() {
   if (HAS.sal && S.role === 'rahbar') mk('live-sal', on => { on('salary_rules', 'sal'); on('salary_adj', 'sal'); });
   if (HAS.watch) mk('live-watch', on => on('deleted_docs', 'watch'));
   if (HAS.chain !== false) mk('live-chain', on => on('chains', 'chains'));   // also when the first loading had no internet
+  if (HAS.pin !== false && S.role !== 'agent') mk('live-pin', on => on('stop_times', 'pins'));
   if (HAS.sup) mk('live-sup', on => { on('suppliers', 'sup'); on('supplier_payments', 'sup', 'spays', 'boxrep'); on('write_offs', 'woffs', 'stock', 'rep', 'pnl'); on('stock_counts', 'counts', 'stock', 'rep', 'pnl'); });
 }
 
@@ -928,18 +936,37 @@ VIEWS.yetkazish = {
     const l = act ? pendingOf(me).sort((a, b) => (stopNo(me, a.client_id) ?? 1e4) - (stopNo(me, b.client_id) ?? 1e4) || String(M.clients.get(a.client_id)?.district || '').localeCompare(M.clients.get(b.client_id)?.district || '') || a.date.localeCompare(b.date))
       : D.orders.filter(o => o.driver_id === me && o.status === 'delivered' && new Date(o.delivered_at) >= t0);
     const goods = {}; for (const o of l) for (const i of itemsOf(o)) goods[i.product_id] = (goods[i.product_id] || 0) + +i.qty + +(i.bonus || 0);
+    // the goods to take back are stops of the same route: at one shop, the order and the return come one after the other
+    const rl = act ? retsOf(me) : [], sn = id => stopNo(me, id) ?? 1e4;
+    const jobs = [...l.map((x, i) => ({ k: 'o', x, i })), ...rl.map((x, i) => ({ k: 'r', x, i: 1e5 + i }))];
+    if (act) jobs.sort((a, b) => sn(a.x.client_id) - sn(b.x.client_id) || a.i - b.i);
     return `<div class="vh"><h1>Yetkazish</h1></div><div class="tools"><div class="seg" role="group"><button data-a="dTab" data-id="act" class="${act ? 'on' : ''}">Yetkazilishi kerak</button><button data-a="dTab" data-id="done" class="${act ? '' : 'on'}">Bugun yetkazilgan</button></div></div>
-      <p class="sumline"><span>Buyurtmalar: <b>${l.length}</b></span><span>Summa: <b>${fm(sum(l, o => o.total))}</b> so'm</span>${act ? `<span>Mahsulot: <b>${esc(Object.entries(goods).map(([p, n]) => pShort(p) + ' × ' + fm(n)).join(', ') || '—')}</b></span>` : ''}</p>
-      ${(n => n ? `<p class="note" style="margin-bottom:12px"><a href="#qaytarish">Do'konlardan qaytarib olish kerak: <b>${n}</b> ta</a></p>` : '')(D.rets.filter(x => x.driver_id === me && x.status === 'new').length)}
-      ${act && l.length ? routeHtml(me, true) : ''}
-      ${l.length ? `<div class="cards" style="margin-top:14px">${l.map(o => oCard(o, act ? `<div class="acts">${o.status === 'confirmed' ? `<button class="btn" data-a="oOnway" data-id="${esc(o.id)}">Yo'lga chiqdim</button>` : ''}<button class="btn pri" data-a="dOpen" data-id="${esc(o.id)}">Yetkazildi</button></div>` : '', act && r ? stopNo(me, o.client_id) || 0 : null)).join('')}</div>`
-      : `<p class="empty">${act ? "Sizga biriktirilgan faol buyurtma yo'q" : "Bugun hali yetkazilmagan"}</p>`}`;
+      <p class="sumline"><span>Buyurtmalar: <b>${l.length}</b></span><span>Summa: <b>${fm(sum(l, o => o.total))}</b> so'm</span>${act ? `<span>Mahsulot: <b>${esc(Object.entries(goods).map(([p, n]) => pShort(p) + ' × ' + fm(n)).join(', ') || '—')}</b></span>` : ''}${rl.length ? `<span>Qaytarib olish: <b>${rl.length}</b></span>` : ''}</p>
+      ${act && jobs.length ? routeHtml(me, true) : ''}
+      ${jobs.length ? `<div class="cards" style="margin-top:14px">${jobs.map(({ k, x: o }) => k === 'r' ? drvRetCard(o, r ? stopNo(me, o.client_id) || 0 : null)
+        : oCard(o, act ? `${pinLine(o.client_id)}<div class="acts">${o.status === 'confirmed' ? `<button class="btn" data-a="oOnway" data-id="${esc(o.id)}">Yo'lga chiqdim</button>` : ''}<button class="btn pri" data-a="dOpen" data-id="${esc(o.id)}">Yetkazildi</button></div>` : '', act && r ? stopNo(me, o.client_id) || 0 : null)).join('')}</div>`
+      : `<p class="empty">${act ? "Sizga biriktirilgan faol buyurtma yoki qaytarish yo'q" : "Bugun hali yetkazilmagan"}</p>`}`;
   },
   after() { if (S.f.d.tab === 'act' && S.f.d.map) routeMap(S.me.id); },
 };
 
 /* ---------- routes: the order a driver visits today's shops in ---------- */
 const pendingOf = did => D.orders.filter(o => o.driver_id === did && (o.status === 'confirmed' || o.status === 'onway'));
+// the goods a driver is to take back (a return or an exchange), and every shop he has a job at
+const retsOf = did => D.rets.filter(x => x.driver_id === did && x.status === 'new');
+const jobCids = did => [...new Set([...pendingOf(did).map(o => o.client_id), ...retsOf(did).map(x => x.client_id)])];
+// the office's time for a shop today: «… gacha» goes first (0), «… dan keyin» last (2), the rest between (1)
+const pinOf = cid => D.pins.find(p => p.client_id === cid && p.date === today());
+const pinTxt = p => p ? `${String(p.at).slice(0, 5)} ${p.mode === 'after' ? 'dan keyin' : 'gacha'}` : '';
+const pinGrp = cid => ({ before: 0, after: 2 })[pinOf(cid)?.mode] ?? 1;
+// two stops can change places by hand when neither has a time, or both have the same one
+const pinSame = (a, b) => pinGrp(a) === pinGrp(b) && (pinGrp(a) === 1 || String(pinOf(a)?.at) === String(pinOf(b)?.at));
+const pinLine = cid => { const p = pinOf(cid); return p ? `<div class="m"><span class="bdg warn">${esc(pinTxt(p))}</span>${p.note ? ' ' + esc(p.note) : ''}</div>` : ''; };
+const jobsTxt = s => [...s.orders.map(o => o.no), ...s.rets.map(x => (x.kind === 'exchange' ? 'Almashtirish ' : 'Qaytarish ') + x.no)].join(', ');
+const drvRetCard = (x, n) => { const c = M.clients.get(x.client_id); return `<div class="card" style="cursor:default"><div class="t"><span class="nm">${n != null ? `<span class="num${n ? '' : ' x'}" title="${n ? 'Marshrutdagi tartib raqami' : 'Marshrutga kirmagan'}">${n || '+'}</span>` : ''}<b>${esc(c?.name || '—')}</b></span><span class="bdg warn">${x.kind === 'exchange' ? 'Almashtirish' : 'Qaytarish'}</span></div>
+  <div class="m">${esc(cAddr(c))} · ${esc(x.no)}</div>${c?.phone ? `<div class="m">Tel: ${telA(c.phone)}${c.contact ? ' · ' + esc(c.contact) : ''}</div>` : ''}
+  <div class="m">${esc(rItems(x))}${x.reason ? ' · ' + esc(x.reason) : ''}</div>${x.note ? `<div class="m">Izoh: ${esc(x.note)}</div>` : ''}<div class="links" style="margin-top:6px">${navLinks(c)}</div>
+  ${pinLine(x.client_id)}<div class="acts"><button class="btn pri" data-a="rtOpen" data-id="${esc(x.id)}">Mollarni olish</button></div></div>`; };
 const routeOf = did => D.routes.find(r => r.driver_id === did && r.date === today());
 const stopNo = (did, cid) => { const i = routeOf(did)?.stops.indexOf(cid) ?? -1; return i < 0 ? null : i + 1; };
 const llOf = c => [+c.lat, +c.lng];
@@ -966,32 +993,71 @@ function tsp(start, pts) {
   return rt.slice(1).map(i => pts[i - 1]);
 }
 // distance is along straight lines times 1.3 for the streets, so it is only an estimate
-function makeRoute(did) {
-  const cids = [...new Set(pendingOf(did).map(o => o.client_id))], pts = cids.filter(id => hasLL(M.clients.get(id))).map(id => ({ id, ll: llOf(M.clients.get(id)) }));
-  const no = cids.filter(id => !hasLL(M.clients.get(id))), st = depot(), ord = tsp(st, pts);
-  let k = 0, prev = st; for (const p of ord) { k += km(prev, p.ll); prev = p.ll; }
-  return { date: today(), driver_id: did, stops: ord.map(p => p.id).concat(no), km: Math.round(k * roadK() * 10) / 10, noLoc: no.length };
+const stopsKm = stops => { let k = 0, prev = depot(); for (const id of stops) { const c = M.clients.get(id); if (hasLL(c)) { k += km(prev, llOf(c)); prev = llOf(c); } } return Math.round(k * roadK() * 10) / 10; };
+// every shop the driver has a job at. A shop the office put at a time goes first («… gacha») or last («… dan keyin»),
+// in the order of the times. keep: the order the office set by hand (the route's stops) — the other shops keep it,
+// a new one is put in where the way gets the least longer; without it the way is made shortest
+function makeRoute(did, keep = null) {
+  const pos = new Map((keep || []).map((id, i) => [id, i])), at = id => String(pinOf(id)?.at || ''), kp = id => pos.get(id) ?? 1e9;
+  const byT = (a, b) => at(a).localeCompare(at(b)) || kp(a) - kp(b), ll = id => hasLL(M.clients.get(id)) ? llOf(M.clients.get(id)) : null;
+  const cids = jobCids(did), B = cids.filter(id => pinGrp(id) === 0).sort(byT), A = cids.filter(id => pinGrp(id) === 2).sort(byT), F = cids.filter(id => pinGrp(id) === 1);
+  const from = [...B].reverse().map(ll).find(Boolean) || depot(), to = A.map(ll).find(Boolean);
+  let mid;
+  if (keep) {
+    mid = F.filter(id => pos.has(id)).sort((a, b) => kp(a) - kp(b));
+    for (const id of F.filter(id => !pos.has(id) && ll(id))) {
+      const p = ll(id); let bi = mid.length, bc = Infinity;
+      for (let i = 0; i <= mid.length; i++) {
+        const a = mid.slice(0, i).reverse().map(ll).find(Boolean) || from, b = mid.slice(i).map(ll).find(Boolean) || to, c = km(a, p) + (b ? km(p, b) - km(a, b) : 0);
+        if (c < bc - 1e-9) { bc = c; bi = i; }
+      }
+      mid.splice(bi, 0, id);
+    }
+    mid.push(...F.filter(id => !pos.has(id) && !ll(id)));
+  } else mid = tsp(from, F.filter(ll).map(id => ({ id, ll: ll(id) }))).map(p => p.id).concat(F.filter(id => !ll(id)));
+  const stops = [...B, ...mid, ...A];
+  return { date: today(), driver_id: did, stops, km: stopsKm(stops), noLoc: cids.filter(id => !ll(id)).length };
 }
-async function saveRoute(did, quiet = false) {
-  const r = makeRoute(did); if (!r.stops.length) { if (!quiet) toast(`${sName(did)}: faol buyurtma yo'q`); return false; }
-  await q(sb.from('routes').upsert({ date: r.date, driver_id: did, stops: r.stops, km: r.km }, { onConflict: 'date,driver_id' }));
-  if (!quiet) toast(`${S.role === 'driver' ? 'Marshrut' : sName(did) + ': marshrut'} tuzildi · ${r.stops.length} ta do'kon · taxminan ${kmTxt(r.km)} km${r.noLoc ? ` · ${r.noLoc} ta do'kon joylashuvsiz, oxirida` : ''}`);
-  return true;
+// fresh: the office lets go of its order by hand and makes the way shortest again; hold: keep today's order (a shop's
+// time was just set: only that shop moves, new ones are put in) without marking it as set by hand.
+// Every saving says which version of the route it changes (rev): when another phone changed it meanwhile, the route is
+// loaded again and made once more from what is saved
+async function saveRoute(did, quiet = false, fresh = false, hold = false) {
+  for (let n = 0; ; n++) {
+    await load('routes', 'pins');   // the office may have just set the order or a time on another phone: start from what is saved
+    const r0 = routeOf(did), man = !fresh && !!r0?.manual, keep = man || (hold && r0) ? r0.stops : null, r = makeRoute(did, keep);
+    if (!r.stops.length) { if (!quiet) toast(`${sName(did)}: faol buyurtma yoki qaytarish yo'q`); return false; }
+    try {
+      await q(sb.from('routes').upsert({ date: r.date, driver_id: did, stops: r.stops, km: r.km, ...(HAS.pin !== false ? { rev: (r0?.rev ?? 0) + 1, ...(isBoss() ? { manual: man } : {}) } : {}) }, { onConflict: 'date,driver_id' }));
+    } catch (e) { if (n < 2 && routeRace(e)) continue; throw e; }
+    if (!quiet) toast(`${S.role === 'driver' ? 'Marshrut' : sName(did) + ': marshrut'} tuzildi · ${r.stops.length} ta do'kon · taxminan ${kmTxt(r.km)} km${r.noLoc ? ` · ${r.noLoc} ta do'kon joylashuvsiz` : ''}`);
+    return true;
+  }
 }
-// shops of the driver's active orders in route order; shops added after the route was made come last, without a number
+const routeRace = e => /boshqa telefonda o'zgardi/.test(e?.message || '');
+// shops of the driver's jobs (orders to take, goods to take back) in route order; several jobs at one shop are one
+// stop; shops added after the route was made come last, without a number
 function routeStops(did) {
-  const byC = new Map(); for (const o of pendingOf(did)) { if (!byC.has(o.client_id)) byC.set(o.client_id, []); byC.get(o.client_id).push(o); }
+  const byC = new Map(), add = (cid, k, x) => { if (!byC.has(cid)) byC.set(cid, { orders: [], rets: [] }); byC.get(cid)[k].push(x); };
+  for (const o of pendingOf(did)) add(o.client_id, 'orders', o);
+  for (const x of retsOf(did)) add(x.client_id, 'rets', x);
   const r = routeOf(did), ids = r ? r.stops.filter(id => byC.has(id)).concat([...byC.keys()].filter(id => !r.stops.includes(id))) : [...byC.keys()];
-  return ids.map(id => ({ id, c: M.clients.get(id), n: stopNo(did, id), orders: byC.get(id) }));
+  return ids.map(id => ({ id, c: M.clients.get(id), n: stopNo(did, id), pin: pinOf(id), ...byC.get(id) }));
+}
+// the route no longer fits: a shop came after it was made ('new'), or a shop's time does not fit its place ('time')
+function routeStale(did) {
+  const st = routeStops(did); if (st.some(s => !s.n)) return 'new';
+  const g = st.map(s => [pinGrp(s.id), String(s.pin?.at || '')]);
+  return g.some((x, i) => i && (x[0] < g[i - 1][0] || (x[0] === g[i - 1][0] && x[0] !== 1 && x[1] < g[i - 1][1]))) ? 'time' : '';
 }
 function routeHtml(did, driver) {
   const stops = routeStops(did), r = routeOf(did);
-  if (!stops.length) return `<p class="empty">${driver ? 'Sizga' : esc(sName(did)) + 'ga'} biriktirilgan faol buyurtma yo'q</p>`;
+  if (!stops.length) return `<p class="empty">${driver ? 'Sizga' : esc(sName(did)) + 'ga'} biriktirilgan faol buyurtma yoki qaytarish yo'q</p>`;
   if (!r) return `<button class="btn pri big" data-a="rtMake" data-id="${esc(did)}">Eng qisqa marshrutni tuzish (${stops.length} ta do'kon)</button>`;
   const geo = stops.filter(s => hasLL(s.c)), chunks = []; for (let i = 0; i < geo.length; i += 10) chunks.push(geo.slice(i, i + 10));
-  const stale = stops.some(s => !s.n);
-  return `<div class="rbar"><span><b>Marshrut:</b> ${r.stops.length} ta do'kon · taxminan ${kmTxt(+r.km)} km · ${hm(r.created_at)} da${r.created_by && r.created_by !== S.me.id ? ` ${esc(sName(r.created_by))}` : ''} tuzilgan${stale ? ' · <span class="red">yangi buyurtmalar qo\'shilgan, yangilang</span>' : ''}</span>
-    <button class="btn sm${stale ? ' pri' : ''}" data-a="rtMake" data-id="${esc(did)}">Yangilash</button>${driver ? `<button class="btn sm" data-a="rtMap">${S.f.d.map ? 'Xaritani yopish' : 'Xaritada'}</button>` : ''}</div>
+  const stale = routeStale(did);
+  return `<div class="rbar"><span><b>Marshrut:</b> ${r.stops.length} ta do'kon · taxminan ${kmTxt(+r.km)} km · ${hm(r.created_at)} da${r.created_by && r.created_by !== S.me.id ? ` ${esc(sName(r.created_by))}` : ''} tuzilgan${r.manual ? " · tartibni ofis qo'lda belgilagan" : ''}${stale ? ` · <span class="red">${stale === 'new' ? "yangi buyurtma yoki qaytarish qo'shilgan" : "do'kon vaqti o'zgargan"}, yangilang</span>` : ''}</span>
+    <button class="btn sm${stale ? ' pri' : ''}" data-a="rtMake" data-id="${esc(did)}">Yangilash</button>${!driver && r.manual && isBoss() ? `<button class="btn sm" data-a="rtFresh" data-id="${esc(did)}">Qo'lda tartibsiz, eng qisqa</button>` : ''}${driver ? `<button class="btn sm" data-a="rtMap">${S.f.d.map ? 'Xaritani yopish' : 'Xaritada'}</button>` : ''}</div>
     ${chunks.length ? `<div class="links" style="margin-bottom:12px"><span>Navigatorda ochish (Yandex):</span>${chunks.map((c, i) => `<a href="${esc(ynav(c.map(s => llOf(s.c)), driver ? null : depot()))}" target="_blank" rel="noopener">${c[0].n ?? i * 10 + 1}–${c[c.length - 1].n ?? i * 10 + c.length}</a>`).join('')}</div>` : ''}
     ${!driver || S.f.d.map ? `<div id="rt_map" class="lmap"></div><p class="mut" style="font-size:13px;margin:6px 0 0">O: ${hasDepot() ? 'ombor' : 'Toshkent markazi (ombor joylashuvini Sozlamalarda kiriting)'}. Raqamlar: borish tartibi. Chiziq to'g'ri yo'nalishni ko'rsatadi; ko'chalar bo'yicha yo'lni navigator havolasi beradi.</p>` : ''}`;
 }
@@ -999,23 +1065,62 @@ function routeMap(did) {
   const stops = routeStops(did).filter(s => hasLL(s.c)), st = depot(), m = lmap('rt_map', [st, ...stops.map(s => llOf(s.c))]); if (!m) return;
   L.polyline([st, ...stops.filter(s => s.n).map(s => llOf(s.c))], { color: '#1d2bd8', weight: 3, opacity: .75, dashArray: '6 6' }).addTo(m);
   pin(st, 'O', 'st', 'Ombor').addTo(m);
-  for (const s of stops) pin(llOf(s.c), s.n || '+', s.n ? '' : 'mut', `${s.n ? s.n + '. ' : ''}${s.c.name}`).bindPopup(`<b>${s.n ? s.n + '. ' : ''}${esc(s.c.name)}</b><br>${esc(cAddr(s.c))}<br>${s.orders.map(o => esc(o.no)).join(', ')} · ${fm(sum(s.orders, o => o.total))} so'm`).addTo(m);
+  for (const s of stops) pin(llOf(s.c), s.n || '+', s.n ? '' : 'mut', `${s.n ? s.n + '. ' : ''}${s.c.name}`).bindPopup(`<b>${s.n ? s.n + '. ' : ''}${esc(s.c.name)}</b>${s.pin ? ` · ${esc(pinTxt(s.pin))}` : ''}<br>${esc(cAddr(s.c))}<br>${esc(jobsTxt(s))}${s.orders.length ? ` · ${fm(sum(s.orders, o => o.total))} so'm` : ''}`).addTo(m);
 }
-const routeList = did => `<div class="rlist">${routeStops(did).map(s => `<div><span class="num${s.n ? '' : ' x'}">${s.n ?? '+'}</span><span><b>${esc(s.c?.name || '—')}</b><br><small>${[esc(cAddr(s.c)), hasLL(s.c) ? '' : '<span class="red">joylashuvsiz</span>', s.orders.map(o => esc(o.no)).join(', ')].filter(Boolean).join(' · ')}</small></span><span class="n">${fm(sum(s.orders, o => o.total))}</span></div>`).join('')}</div>`;
+// the office's list of stops: every job at the shop, its time, and the buttons to move it (among the stops of its kind:
+// a shop with a time stands by its time) or to set its time
+const routeList = did => {
+  const st = routeStops(did), num = st.filter(s => s.n), ed = isBoss() && HAS.pin, key = s => esc(did + '|' + s.id);
+  return `<div class="rlist">${st.map(s => {
+    const i = num.indexOf(s), up = ed && i > 0 && pinSame(num[i - 1].id, s.id), dn = ed && i >= 0 && i < num.length - 1 && pinSame(num[i + 1].id, s.id);
+    return `<div><span class="num${s.n ? '' : ' x'}">${s.n ?? '+'}</span><span><b>${esc(s.c?.name || '—')}</b>${s.pin ? ` <span class="bdg warn">${esc(pinTxt(s.pin))}</span>` : ''}<br><small>${[esc(cAddr(s.c)), hasLL(s.c) ? '' : '<span class="red">joylashuvsiz</span>', esc(jobsTxt(s))].filter(Boolean).join(' · ')}</small>${s.pin?.note ? `<br><small>«${esc(s.pin.note)}»</small>` : ''}</span>
+    <span class="n">${s.orders.length ? fm(sum(s.orders, o => o.total)) : ''}${ed ? `<span class="rmv">${up ? `<button class="btn sm" data-a="rtUp" data-id="${key(s)}" aria-label="Yuqoriga" title="Yuqoriga">↑</button>` : ''}${dn ? `<button class="btn sm" data-a="rtDown" data-id="${key(s)}" aria-label="Pastga" title="Pastga">↓</button>` : ''}<button class="btn sm" data-a="rtPin" data-id="${key(s)}">Vaqt</button></span>` : ''}</span></div>`; }).join('')}</div>`;
+};
+// the office moves a stop one place up or down among the numbered stops of its kind (and hour); the route keeps that
+// order. A route changed meanwhile on another phone is shown again, not overwritten
+async function rtMove(key, dir) {
+  const [did, cid] = key.split('|'); await load('routes', 'pins'); const r = routeOf(did); if (!r) return render();
+  const num = routeStops(did).filter(s => s.n), i = num.findIndex(s => s.id === cid), j = i + dir;
+  if (i < 0 || j < 0 || j >= num.length) return render();
+  if (!pinSame(num[j].id, cid)) { render(); return toast("Vaqti belgilangan do'kon vaqti bo'yicha turadi: uni «Vaqt» bilan o'zgartiring"); }
+  const st = r.stops.slice(), a = st.indexOf(cid), b = st.indexOf(num[j].id); [st[a], st[b]] = [st[b], st[a]];
+  try { await q(sb.from('routes').update({ stops: st, km: stopsKm(st), manual: true, rev: (r.rev ?? 0) + 1 }).eq('date', r.date).eq('driver_id', did)); }
+  catch (e) { if (routeRace(e)) { await load('routes'); render(); } throw e; }
+  await load('routes'); render();
+}
+function pinSheet(key) {
+  const [, cid] = key.split('|'), p = pinOf(cid), c = M.clients.get(cid);
+  openSheet(`${shHead('Vaqt · ' + (c?.name || ''))}<div class="sh-b">
+    <p class="mut" style="margin:0">Bugun shu do'konga qachon borish kerak. «… dan keyin» — marshrut oxiriga, «… gacha» — boshiga qo'yiladi (bir nechtasi bo'lsa, soat tartibida). Marshrut qayta tuzilganda ham joyida qoladi, izoh dostavshikka ko'rinadi.</p>
+    <div class="row2"><label class="fld"><span>Qachon</span><select id="pn_m">${opts([['', "Vaqt yo'q"], ['after', '… dan keyin'], ['before', '… gacha']], p?.mode || '')}</select></label>
+    <label class="fld"><span>Soat</span><input id="pn_t" type="time" value="${esc(String(p?.at || '').slice(0, 5))}"></label></div>
+    <label class="fld"><span>Dostavshikka izoh</span><input id="pn_n" maxlength="200" value="${esc(p?.note || '')}" placeholder="Mas'ul kechqurun bo'ladi"></label></div>
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="rtPinSave" data-id="${esc(key)}">Saqlash</button></div>`);
+}
+async function pinSave(key) {
+  const [did, cid] = key.split('|'), m = $('#pn_m').value, t = $('#pn_t').value, n = $('#pn_n').value.trim();
+  if (m && !/^\d\d:\d\d/.test(t)) { $('#pn_t').focus(); return toast('Soatni yozing', 1); }
+  if (m) await q(sb.from('stop_times').upsert({ date: today(), client_id: cid, mode: m, at: t, note: n || null }, { onConflict: 'date,client_id' }));
+  else await q(sb.from('stop_times').delete().eq('date', today()).eq('client_id', cid));
+  closeSheet(); await load('pins', 'routes');
+  for (const d of staffBy('driver').filter(d => (d.id === did || routeOf(d.id)) && jobCids(d.id).includes(cid))) await saveRoute(d.id, true, false, true);
+  await load('routes'); render();
+  toast(m ? 'Vaqt saqlandi, marshrut yangilandi' : 'Vaqt olib tashlandi, marshrut yangilandi');
+}
 
 VIEWS.marshrut = {
   html() {
-    const drs = staffBy('driver'), un = D.orders.filter(o => o.status === 'new' && !o.driver_id), sel = drs.some(d => d.id === S.f.r.dr) ? S.f.r.dr : drs.find(d => pendingOf(d.id).length)?.id || '';
+    const drs = staffBy('driver'), un = D.orders.filter(o => o.status === 'new' && !o.driver_id), sel = drs.some(d => d.id === S.f.r.dr) ? S.f.r.dr : drs.find(d => jobCids(d.id).length)?.id || '';
     S.f.r.dr = sel;
     return `<div class="vh"><h1>Marshrutlar</h1><button class="btn" data-a="rtSplit">Yangi buyurtmalarni bo'lish</button><button class="btn pri" data-a="rtAll">Hammasi uchun marshrut tuzish</button></div>
-      <p class="note">Marshrut ${hasDepot() ? 'ombordan' : 'Toshkent markazidan (ombor joylashuvini <a href="#sozlama">Sozlamalar</a>da kiriting)'} boshlanib, do'konlar orasidagi eng qisqa tartibda tuziladi. Masofa to'g'ri chiziq bo'yicha hisoblanib, ko'chalar uchun 1,3 ga ko'paytiriladi, shuning uchun taxminiy. Dostavshik shu tartibni o'z telefonida «Yetkazish» bo'limida ko'radi.</p>
+      <p class="note">Marshrut ${hasDepot() ? 'ombordan' : 'Toshkent markazidan (ombor joylashuvini <a href="#sozlama">Sozlamalar</a>da kiriting)'} boshlanib, do'konlar orasidagi eng qisqa tartibda tuziladi: yetkaziladigan buyurtmalar va qaytarib olinadigan mollar birga, bitta do'kondagi ishlar — bitta to'xtash. Masofa to'g'ri chiziq bo'yicha hisoblanib, ko'chalar uchun 1,3 ga ko'paytiriladi, shuning uchun taxminiy. Do'konni ↑ ↓ bilan suring yoki «Vaqt» bilan soatini belgilang (masalan, «17:00 dan keyin» — marshrut oxiriga): marshrut yangilanganda ham shunday qoladi. Dostavshik shu tartibni o'z telefonida «Yetkazish» bo'limida ko'radi.</p>
       ${un.length ? `<p class="note"><b>${un.length} ta yangi buyurtma</b> hali dostavshikka biriktirilmagan. «Yangi buyurtmalarni bo'lish» ularni hududlar bo'yicha teng taqsimlaydi.</p>` : ''}
-      ${drs.length ? `<table class="stack"><thead><tr><th>Dostavshik</th><th class="n">Buyurtmalar</th><th class="n">Do'konlar</th><th class="n">Summa</th><th>Marshrut</th><th></th></tr></thead><tbody>
-      ${drs.map(d => { const os = pendingOf(d.id), r = routeOf(d.id), nc = new Set(os.map(o => o.client_id)).size, stale = r && os.some(o => !r.stops.includes(o.client_id));
-        return `<tr class="click" data-a="rtShow" data-id="${esc(d.id)}"${sel === d.id ? ' style="background:var(--soft)"' : ''}><td><b>${esc(d.name)}</b></td><td class="n">${os.length}</td><td class="n">${nc}</td><td class="n">${fm(sum(os, o => o.total))}</td>
-        <td>${r ? `<span class="bdg ${stale ? 'warn' : 'ok'}">~${kmTxt(+r.km)} km</span> <small>${hm(r.created_at)}${stale ? ' · eskirgan' : ''}</small>` : os.length ? '<span class="mut">Tuzilmagan</span>' : ''}</td>
-        <td>${os.length ? `<button class="btn sm" data-a="rtMake" data-id="${esc(d.id)}">${r ? 'Yangilash' : 'Tuzish'}</button>` : ''}</td></tr>`; }).join('')}</tbody></table>
-      ${sel ? `<section class="sec" style="margin-top:24px"><h2>${esc(sName(sel))} marshruti</h2>${routeHtml(sel, false)}${routeOf(sel) ? routeList(sel) : ''}</section>` : '<p class="mut" style="margin-top:14px">Dostavshiklarda faol buyurtma yo\'q.</p>'}`
+      ${drs.length ? `<table class="stack"><thead><tr><th>Dostavshik</th><th class="n">Buyurtmalar</th><th class="n">Qaytarish</th><th class="n">Do'konlar</th><th class="n">Summa</th><th>Marshrut</th><th></th></tr></thead><tbody>
+      ${drs.map(d => { const os = pendingOf(d.id), rs = retsOf(d.id), r = routeOf(d.id), nc = jobCids(d.id).length, stale = r && routeStale(d.id);
+        return `<tr class="click" data-a="rtShow" data-id="${esc(d.id)}"${sel === d.id ? ' style="background:var(--soft)"' : ''}><td><b>${esc(d.name)}</b></td><td class="n">${os.length}</td><td class="n">${rs.length}</td><td class="n">${nc}</td><td class="n">${fm(sum(os, o => o.total))}</td>
+        <td>${r ? `<span class="bdg ${stale ? 'warn' : 'ok'}">~${kmTxt(+r.km)} km</span> <small>${hm(r.created_at)}${stale ? ' · eskirgan' : ''}${r.manual ? " · qo'lda" : ''}</small>` : nc ? '<span class="mut">Tuzilmagan</span>' : ''}</td>
+        <td>${nc ? `<button class="btn sm" data-a="rtMake" data-id="${esc(d.id)}">${r ? 'Yangilash' : 'Tuzish'}</button>` : ''}</td></tr>`; }).join('')}</tbody></table>
+      ${sel ? `<section class="sec" style="margin-top:24px"><h2>${esc(sName(sel))} marshruti</h2>${routeHtml(sel, false)}${routeOf(sel) ? routeList(sel) : ''}</section>` : '<p class="mut" style="margin-top:14px">Dostavshiklarda faol buyurtma yoki qaytarish yo\'q.</p>'}`
       : '<p class="empty">Dostavshiklar qo\'shilmagan. <a href="#xodim">Xodimlar</a></p>'}`;
   },
   after() { if (S.f.r.dr && routeOf(S.f.r.dr)) routeMap(S.f.r.dr); },
@@ -4310,9 +4415,14 @@ const A = {
     const n = await q(sb.rpc('photos_forgotten', { m })); toast(`${fm(n)} ta rasm o'chirildi`); await archFill(true); }),
   // routes
   rtMake: (id, b) => busy(b, async () => { if (await saveRoute(id)) { await load('routes'); if (S.role === 'driver') S.f.d.map = true; render(); } }),
-  rtAll: (id, b) => busy(b, async () => { const drs = staffBy('driver').filter(d => pendingOf(d.id).length); if (!drs.length) return toast("Dostavshiklarda faol buyurtma yo'q");
+  rtAll: (id, b) => busy(b, async () => { const drs = staffBy('driver').filter(d => jobCids(d.id).length); if (!drs.length) return toast("Dostavshiklarda faol buyurtma yoki qaytarish yo'q");
     for (const d of drs) await saveRoute(d.id, true); await load('routes'); toast(`${drs.length} ta dostavshik uchun marshrut tuzildi`); render(); }),
   rtShow(id) { S.f.r.dr = id; render(); $('#rt_map')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); },
+  rtUp: (id, b) => busy(b, () => rtMove(id, -1)),
+  rtDown: (id, b) => busy(b, () => rtMove(id, 1)),
+  rtPin: id => pinSheet(id),
+  rtPinSave: (id, b) => busy(b, () => pinSave(id)),
+  rtFresh: (id, b) => busy(b, async () => { if (await saveRoute(id, false, true)) { await load('routes'); render(); } }),
   rtMap() { S.f.d.map = !S.f.d.map; render(); },
   rtSplit: () => splitSheet(),
   rtSplitSave: (id, b) => splitSave(b),
