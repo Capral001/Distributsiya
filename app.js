@@ -85,7 +85,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v17';
+const VER = 'dist-v18';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -119,6 +119,8 @@ const sName = id => M.staff.get(id)?.name || '—';
 const cName = id => M.clients.get(id)?.name || '—';
 const isMine = c => !!c && !!S.me && (c.agent_id === S.me.id || c.agent2_id === S.me.id);
 // a shop's visit days: for one agent only theirs (first or second agent), for the office both
+// a shop's address as people read it: district, street, and the landmark («mo'ljal») that helps find it
+const cAddr = c => [[c?.district, c?.address].filter(Boolean).join(', '), c?.landmark ? "mo'ljal: " + c.landmark : ''].filter(Boolean).join(' · ');
 const cDays = (c, who = null) => [...new Set([...(!who || c.agent_id === who ? c.visit_days || [] : []), ...(!who || c.agent2_id === who ? c.visit_days2 || [] : [])].map(Number))].sort((a, b) => a - b);
 // territories in use; the shop's own value stays listed even if it was switched off
 const terrNames = (keep = '') => { const l = D.terr.filter(t => t.active).map(t => t.name); const r = l.length ? l : DIST.slice(); if (keep && !r.includes(keep)) r.push(keep); return r; };
@@ -334,7 +336,14 @@ const LOAD = {
       D.prevPlan = await q(sb.from('plans').select('*').lt('month', S.month).order('month', { ascending: false }).limit(1).maybeSingle());
     } else if (S.role === 'agent') D.target = +(await q(sb.rpc('my_target', { m: S.month }))) || 0;
   },
-  clients: async () => { D.clients = await all(() => sb.from('clients').select('*').order('name')); M.clients = new Map(D.clients.map(c => [c.id, c])); },
+  // a driver gets his shops from the server's list: his usual ones, those he serves now and for a week after, with
+  // what the road needs only (a database before stage 17 still gives him the shop table)
+  clients: async () => {
+    if (S.role === 'driver') try { D.clients = await all(() => sb.rpc('driver_shops').order('name').order('id')); }
+      catch (e) { if (!DSHOP_OLD.test(`${e.code || ''} ${e.message || ''}`)) throw e; console.warn('driver_shops', e); D.clients = await all(() => sb.from('clients').select('*').order('name')); }
+    else D.clients = await all(() => sb.from('clients').select('*').order('name'));
+    M.clients = new Map(D.clients.map(c => [c.id, c]));
+  },
   settings: async () => { D.settings = (await q(sb.from('settings').select('*').eq('id', 1).maybeSingle())) || {}; HAS.road = 'road_k' in D.settings; },
   // reference lists: territories, shop categories, price types and their prices
   // (until the database update is run these tables do not exist: the app then works as before, without them)
@@ -449,7 +458,15 @@ async function load(...keys) { await Promise.all(keys.map(k => LOAD[k]())); }
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
   'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch'];
 const pending = new Set(); let pTimer = null;
+// the database has no driver's list yet (before stage 17, or after its way back): q() turns that into «bazani yangilash»
+const DSHOP_OLD = /driver_shops|PGRST202|does not exist|schema cache|bazani yangilash/i;
 function reloadSoon(k) { pending.add(k); clearTimeout(pTimer); pTimer = setTimeout(async () => { const ks = [...pending]; pending.clear(); try { await load(...ks); if (sheet.hidden) render(); } catch (e) { } }, 400); }
+async function drvTick() {
+  if (S.role !== 'driver' || document.hidden) return;
+  const was = JSON.stringify([D.clients, [...(D.debt || new Map())]]);
+  try { await load('clients', 'debts'); } catch (e) { return; }
+  if (JSON.stringify([D.clients, [...D.debt]]) !== was && sheet.hidden) render();
+}
 // Live updates. The tables every database has share one channel; the tables of each later database update get a channel
 // of their own, opened only when they loaded: a channel that names a missing table stops all its live updates.
 const LIVE = { bad: new Set(), t: null, r: null };
@@ -468,6 +485,7 @@ function subscribe() {
   };
   mk('live', (on, ch) => {
     for (const t of ['clients', 'staff']) on(t, t);
+    if (S.role === 'driver') on('orders', 'clients'); // an order given to a driver brings its shop to him at once
     on('visits', 'visits', ...(HAS.kpi ? ['kpi'] : []));
     on('orders', 'orders', 'debts', 'stock', 'rep', ...(HAS.task ? ['kpi', 'sal'] : []), ...(HAS.aging ? ['aging'] : []), ...(HAS.rep6 ? ['hrep'] : [])); on('order_items', 'orders', 'debts', 'stock', 'rep');
     on('payments', 'debts', 'pays', 'cash', 'rep', 'boxrep', ...(HAS.aging ? ['aging'] : []), ...(HAS.rep6 ? ['hrep'] : [])); on('handovers', 'hands', 'cash', 'boxrep'); on('expenses', 'exps', 'rep', 'boxrep', 'pnl', 'sal', ...(HAS.road ? ['hrep'] : [])); on('plans', 'plan');
@@ -483,7 +501,7 @@ function subscribe() {
   if (HAS.ref) mk('live-ref', on => { for (const t of ['territories', 'client_categories', 'price_types', 'product_prices']) on(t, 'ref'); });
   if (HAS.ret) mk('live-ret', on => {
     on('returns', 'rets', 'debts', 'stock', 'rep', ...(HAS.task ? ['kpi', 'sal'] : []), ...(HAS.aging ? ['aging'] : []), ...(HAS.rep6 ? ['hrep'] : [])); on('return_items', 'rets', 'stock'); on('reasons', 'reasons');
-    if (S.role === 'driver') on('returns', 'clients'); // a return given to a driver brings its shop into the driver's list
+    if (S.role === 'driver') on('returns', 'clients'); // a return given to a driver brings its shop into the driver's list (and a week later takes it away)
   });
   if (HAS.box) mk('live-box', on => { on('cashboxes', 'boxes', 'boxrep'); on('cash_moves', 'moves', 'boxrep'); on('expense_categories', 'boxes'); });
   if (HAS.shop) mk('live-shop', on => { on('shop_requests', 'reqs'); });
@@ -538,6 +556,8 @@ async function start(user) {
   if (D.settings.company) $('#cname').textContent = D.settings.company;
   subscribe();
   if (S.role === 'agent' || S.role === 'driver') track.start();
+  // the office's changes to his shops (his usual ones, a new location or phone) and the 7-day end reach a driver this way
+  if (S.role === 'driver' && !S.dt) { S.dt = setInterval(drvTick, 3e5); document.addEventListener('visibilitychange', drvTick); }
   if (S.role === 'rahbar' && !S.wt) { S.wt = setInterval(watchTick, 6e5); document.addEventListener('visibilitychange', () => { if (!document.hidden) watchTick(); }); }
   const want = location.hash.slice(1);
   S.view = navOf(S.role).some(([k]) => k === want) ? want : navOf(S.role)[0][0];
@@ -685,7 +705,7 @@ function ckRender() {
     ckGps(); ckList(); return;
   }
   openSheet(`${shHead('Keldim')}<div class="sh-b">
-    <div class="chip"><div><b>${esc(c.name)}</b><small>${esc([c.district, c.address].filter(Boolean).join(', '))}</small></div><button class="btn sm" data-a="ckPick" data-id="">O'zgartirish</button></div>
+    <div class="chip"><div><b>${esc(c.name)}</b><small>${esc(cAddr(c))}</small></div><button class="btn sm" data-a="ckPick" data-id="">O'zgartirish</button></div>
     <div id="ck_gps"></div>
     <div class="fld"><span>Rasm — faqat kamerada shu zahoti</span><div class="cam" id="ph_cam"></div></div>
     <label class="fld"><span>Natija</span><select id="ck_res">${opts(rsn('visit').map(x => [x, x]), k.res || rsn('visit')[0])}</select></label>
@@ -714,7 +734,7 @@ function ckList() {
   const qq = k.q.toLowerCase(); let list = D.clients.filter(c => c.active !== false && (!qq || c.name.toLowerCase().includes(qq)));
   const d = c => k.pos && hasLL(c) ? distM(k.pos, c) : Infinity;
   list = list.map(c => [c, d(c)]).sort((a, b) => a[1] - b[1] || a[0].name.localeCompare(b[0].name)).slice(0, 60);
-  el.innerHTML = list.length ? list.map(([c, dd]) => `<button data-a="ckPick" data-id="${esc(c.id)}"><span><b>${esc(c.name)}</b><br><small>${esc([c.district, c.address].filter(Boolean).join(', ') || '—')}</small></span><span class="dist ${dd <= radius() + 20 ? 'grn' : 'mut'}">${dd < Infinity ? fmDist(dd) : hasLL(c) ? '' : 'joylashuvsiz'}</span></button>`).join('')
+  el.innerHTML = list.length ? list.map(([c, dd]) => `<button data-a="ckPick" data-id="${esc(c.id)}"><span><b>${esc(c.name)}</b><br><small>${esc(cAddr(c) || '—')}</small></span><span class="dist ${dd <= radius() + 20 ? 'grn' : 'mut'}">${dd < Infinity ? fmDist(dd) : hasLL(c) ? '' : 'joylashuvsiz'}</span></button>`).join('')
     : '<p class="empty">Do\'kon topilmadi</p>';
 }
 async function ckSave(btn) {
@@ -755,7 +775,7 @@ function ordersF() {
     .sort((a, b) => b.date.localeCompare(a.date) || String(b.no).localeCompare(String(a.no), undefined, { numeric: true }));
 }
 const oCard = (o, acts = '', n = null) => { const c = M.clients.get(o.client_id), dv = debtOf(o.client_id); return `<div class="card" ${acts ? 'style="cursor:default"' : `data-a="oOpen" data-id="${esc(o.id)}"`}><div class="t"><span class="nm">${n != null ? `<span class="num${n ? '' : ' x'}" title="${n ? 'Marshrutdagi tartib raqami' : "Marshrutga kirmagan"}">${n || '+'}</span>` : ''}<b>${esc(c?.name || '—')}</b></span>${badge(o.status)}</div>
-  <div class="m">${esc([c?.district, c?.address].filter(Boolean).join(', '))} · ${esc(o.no)}</div>${acts && c?.phone ? `<div class="m">Tel: ${telA(c.phone)}${c.contact ? ' · ' + esc(c.contact) : ''}</div>` : ''}
+  <div class="m">${esc(cAddr(c))} · ${esc(o.no)}</div>${acts && c?.phone ? `<div class="m">Tel: ${telA(c.phone)}${c.contact ? ' · ' + esc(c.contact) : ''}</div>` : ''}
   <div class="m">${esc(itemsLine(o))}${mMark(o)}</div>${o.note ? `<div class="m">Izoh: ${esc(o.note)}</div>` : ''}${acts ? `<div class="links" style="margin-top:6px">${navLinks(c)}</div>` : ''}
   <div class="s"><b>${fm(o.total)} so'm</b>${dv > 0.5 ? `<small class="red">Qarz: ${fm(dv)}</small>` : o.driver_id && !acts ? `<small>${esc(sName(o.driver_id))}</small>` : ''}</div>${acts}</div>`; };
 
@@ -875,9 +895,9 @@ function routeMap(did) {
   const stops = routeStops(did).filter(s => hasLL(s.c)), st = depot(), m = lmap('rt_map', [st, ...stops.map(s => llOf(s.c))]); if (!m) return;
   L.polyline([st, ...stops.filter(s => s.n).map(s => llOf(s.c))], { color: '#1d2bd8', weight: 3, opacity: .75, dashArray: '6 6' }).addTo(m);
   pin(st, 'O', 'st', 'Ombor').addTo(m);
-  for (const s of stops) pin(llOf(s.c), s.n || '+', s.n ? '' : 'mut', `${s.n ? s.n + '. ' : ''}${s.c.name}`).bindPopup(`<b>${s.n ? s.n + '. ' : ''}${esc(s.c.name)}</b><br>${esc([s.c.district, s.c.address].filter(Boolean).join(', '))}<br>${s.orders.map(o => esc(o.no)).join(', ')} · ${fm(sum(s.orders, o => o.total))} so'm`).addTo(m);
+  for (const s of stops) pin(llOf(s.c), s.n || '+', s.n ? '' : 'mut', `${s.n ? s.n + '. ' : ''}${s.c.name}`).bindPopup(`<b>${s.n ? s.n + '. ' : ''}${esc(s.c.name)}</b><br>${esc(cAddr(s.c))}<br>${s.orders.map(o => esc(o.no)).join(', ')} · ${fm(sum(s.orders, o => o.total))} so'm`).addTo(m);
 }
-const routeList = did => `<div class="rlist">${routeStops(did).map(s => `<div><span class="num${s.n ? '' : ' x'}">${s.n ?? '+'}</span><span><b>${esc(s.c?.name || '—')}</b><br><small>${esc([s.c?.district, s.c?.address].filter(Boolean).join(', '))}${hasLL(s.c) ? '' : ' · <span class="red">joylashuvsiz</span>'} · ${s.orders.map(o => esc(o.no)).join(', ')}</small></span><span class="n">${fm(sum(s.orders, o => o.total))}</span></div>`).join('')}</div>`;
+const routeList = did => `<div class="rlist">${routeStops(did).map(s => `<div><span class="num${s.n ? '' : ' x'}">${s.n ?? '+'}</span><span><b>${esc(s.c?.name || '—')}</b><br><small>${[esc(cAddr(s.c)), hasLL(s.c) ? '' : '<span class="red">joylashuvsiz</span>', s.orders.map(o => esc(o.no)).join(', ')].filter(Boolean).join(' · ')}</small></span><span class="n">${fm(sum(s.orders, o => o.total))}</span></div>`).join('')}</div>`;
 
 VIEWS.marshrut = {
   html() {
@@ -923,8 +943,8 @@ async function splitSave(btn) {
 /* order editor */
 function pickHtml() {
   const d = S.od;
-  if (d.client_id) { const c = M.clients.get(d.client_id), dv = debtOf(d.client_id), pt = ptOf(c), over = c?.debt_limit != null && dv > +c.debt_limit + 0.5;
-    return `<div class="chip"><div><b>${esc(c?.name || '—')}</b><small>${esc([c?.district, c?.address, c?.landmark].filter(Boolean).join(', '))}${c?.phone ? ' · ' + esc(c.phone) : ''}</small>${pt ? `<small>Narx turi: ${esc(pt.name)}</small>` : ''}
+  if (d.client_id) { const c = M.clients.get(d.client_id), dv = debtOf(d.client_id), pt = S.role === 'driver' ? null : ptOf(c), over = c?.debt_limit != null && dv > +c.debt_limit + 0.5;
+    return `<div class="chip"><div><b>${esc(c?.name || '—')}</b><small>${esc(cAddr(c))}${c?.phone ? ' · ' + esc(c.phone) : ''}</small>${pt ? `<small>Narx turi: ${esc(pt.name)}</small>` : ''}
       ${dv > 0.5 ? `<small class="red">Qarzi: ${fm(dv)} so'm${c?.debt_limit != null ? ` · limit ${fm(c.debt_limit)}` : ''}</small>` : ''}${over && !d.ret ?`<small class="red"><b>Qarz limitdan oshgan${S.role === 'agent' ? ": buyurtma qabul qilinmaydi, avval qarzni undiring" : ''}</b></small>` : ''}</div>${d.ro ? '' : '<button class="btn sm" type="button" data-a="oPick" data-id="">O\'zgartirish</button>'}</div>`; }
   return `<input type="search" id="o_cq" placeholder="Do'kon nomi, telefon yoki manzil" value="${esc(d.pick)}" autocomplete="off" aria-label="Mijozni qidirish"><div class="plist" id="o_clist">${clistHtml()}</div>`;
 }
@@ -936,7 +956,7 @@ function clistHtml() {
   const plan = c => ag && cDays(c, S.me?.id).includes(day), far = c => pos && hasLL(c) ? distM(pos, c) : Infinity;
   if (ag || pos) l = l.map((c, i) => [c, isMine(c), plan(c), far(c), i]).sort((a, b) => b[1] - a[1] || b[2] - a[2] || a[3] - b[3] || a[4] - b[4]).map(x => x[0]);
   const km1 = m => m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
-  const html = l.slice(0, MAX).map(c => { const dv = debtOf(c.id), m = far(c); return `<button type="button" data-a="oPick" data-id="${esc(c.id)}"><span><b>${esc(c.name)}</b>${plan(c) ? ' <span class="tag">Bugun</span>' : ''}<br><small>${[esc([c.district, c.address, c.landmark].filter(Boolean).join(', ')), m < Infinity ? km1(m) : ''].filter(Boolean).join(' · ')}</small></span>${dv > 0.5 ? `<small class="red">${fm(dv)}</small>` : ''}</button>`; }).join('');
+  const html = l.slice(0, MAX).map(c => { const dv = debtOf(c.id), m = far(c); return `<button type="button" data-a="oPick" data-id="${esc(c.id)}"><span><b>${esc(c.name)}</b>${plan(c) ? ' <span class="tag">Bugun</span>' : ''}<br><small>${[esc(cAddr(c)), m < Infinity ? km1(m) : ''].filter(Boolean).join(' · ')}</small></span>${dv > 0.5 ? `<small class="red">${fm(dv)}</small>` : ''}</button>`; }).join('');
   return html ? html + (l.length > MAX ? `<p class="mut" style="padding:10px 12px;margin:0">Yana ${l.length - MAX} ta: nomini yozing</p>` : '')
     : '<p class="mut" style="padding:10px 12px;margin:0">Topilmadi. Yangi do\'konni «Mijozlar» bo\'limida qo\'shing.</p>';
 }
@@ -1030,7 +1050,7 @@ function deliverSheet(id) {
   S.ph = { live: false, photo: null, lines: () => [`${c?.name || ''} · ${tm(Date.now())}`, `${S.me.name} · ${o.no}${gpsLine(S.dl?.pos)}`] };
   S.onClose = () => { geo.clear(S.dl?.h); cam.close(); S.dl = null; S.ph = null; };
   openSheet(`${shHead('Yetkazish · ' + o.no)}<div class="sh-b">
-    <div class="chip"><div><b>${esc(c?.name || '—')}</b><small>${esc([c?.district, c?.address].filter(Boolean).join(', '))}</small>${c?.phone ? `<small>Tel: ${telA(c.phone)}</small>` : ''}${dv > 0.5 ? `<small class="red">Oldingi qarzi: ${fm(dv)} so'm</small>` : ''}</div></div>
+    <div class="chip"><div><b>${esc(c?.name || '—')}</b><small>${esc(cAddr(c))}</small>${c?.phone ? `<small>Tel: ${telA(c.phone)}</small>` : ''}${dv > 0.5 ? `<small class="red">Oldingi qarzi: ${fm(dv)} so'm</small>` : ''}</div></div>
     <div class="fld"><span>${need ? 'Topshirish rasmi (majburiy)' : 'Topshirish rasmi'} — faqat kamerada shu zahoti</span><div class="cam" id="ph_cam"></div></div>
     <div class="fld"><span>Topshirilgan miqdor (o'zgargan bo'lsa tuzating)</span>${itemsHtml(itemsOf(o), { only: true, notes: savedNotes(o) })}</div>
     ${HAS.promo ? `<div id="o_promo" class="promo" aria-live="polite"></div>${o.manual ? `<p class="mut" style="margin:0;font-size:13px">${savedPromo(o)}</p>` : ''}` : ''}
@@ -1090,7 +1110,7 @@ const rCard = r => `<button class="card${r.status === 'cancelled' ? ' stale' : '
 VIEWS.qaytarish = {
   html() {
     const f = S.f.q, boss = isBoss(), drv = S.role === 'driver';
-    const l = D.rets.filter(r => (!f.st || r.status === f.st) && (!drv || r.driver_id === S.me.id));
+    const l = D.rets.filter(r => (!f.st || r.status === f.st) && (!drv || (r.driver_id === S.me.id && (r.status === 'new' || M.clients.has(r.client_id)))));
     const credit = sum(l.filter(r => r.status === 'done'), r => r.total);
     return `<div class="vh"><h1>${drv ? 'Qaytarishlar' : 'Qaytarish va almashtirish'}</h1>${drv ? '' : '<button class="btn pri" data-a="rtNew">+ Qaytarish</button>'}</div>
       <div class="tools">${boss ? `<select id="q_m" aria-label="Oy">${monthOpts(f.m)}</select>` : ''}
@@ -1269,7 +1289,7 @@ function eqOfShop(cid, give) {
 function mergeSheet(id) {
   const c = M.clients.get(id); if (!c) return;
   openSheet(`${shHead("Do'konlarni birlashtirish")}<div class="sh-b">
-    <p style="margin:0">Qoladigan do'kon: <b>${esc(c.name)}</b>${c.address ? ` · ${esc(c.address)}` : ''}${c.phone ? ` · ${esc(c.phone)}` : ''}</p>
+    <p style="margin:0">Qoladigan do'kon: <b>${esc(c.name)}</b>${cAddr(c) ? ` · ${esc(cAddr(c))}` : ''}${c.phone ? ` · ${esc(c.phone)}` : ''}</p>
     <div class="fld"><span>Shunga qo'shiladigan takror karta</span><input id="mg_q" placeholder="Nomi, manzil yoki telefon bo'yicha qidirish" data-not="${esc(id)}"><select id="mg_c">${opts([], '', 'Avval qidiring')}</select></div>
     <p class="note" style="margin:0">Ikkinchi kartaning buyurtmalari, to'lovlari, qaytarishlari, tashriflari, vazifalari, Telegram ulanishi, jihozlari va eski qarzi «${esc(c.name)}»ga o'tadi; bo'sh maydonlari (telefon, manzil, joylashuv) ikkinchisidan olinadi. Ikkinchi karta faol emas bo'lib qoladi. Buni ortga qaytarib bo'lmaydi.</p></div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="mgSave" data-id="${esc(id)}">Birlashtirish</button></div>`);
@@ -1280,7 +1300,7 @@ function shopPick(inp, sel, none, extra = []) {
   const s = inp.value.trim().toLowerCase(), cur = sel.value, not = inp.dataset.not;
   const l = s.length < 2 ? [] : D.clients.filter(c => c.id !== not && !c.merged_into && `${c.name} ${c.firm || ''} ${c.address || ''} ${c.phone || ''}`.toLowerCase().includes(s)).slice(0, 40);
   const keep = cur && !extra.some(([k]) => k === cur) && !l.some(c => c.id === cur) && M.clients.get(cur) ? [M.clients.get(cur)] : [];
-  sel.innerHTML = opts([...extra, ...[...keep, ...l].map(c => [c.id, `${c.name}${c.active === false ? ' (faol emas)' : ''}${c.address ? ' · ' + c.address : ''}${c.phone ? ' · ' + c.phone : ''}`])], cur, l.length && !cur ? `Topildi: ${l.length} ta — tanlang` : none);
+  sel.innerHTML = opts([...extra, ...[...keep, ...l].map(c => [c.id, `${c.name}${c.active === false ? ' (faol emas)' : ''}${cAddr(c) ? ' · ' + cAddr(c) : ''}${c.phone ? ' · ' + c.phone : ''}`])], cur, l.length && !cur ? `Topildi: ${l.length} ta — tanlang` : none);
 }
 function clientsF() {
   const f = S.f.c, qq = f.q.trim().toLowerCase(), ag = S.role === 'agent', day = ag && f.who === 'today' ? isoDay() : +f.day || 0;
@@ -1291,9 +1311,9 @@ function clientsF() {
       : f.ag.startsWith('sd2:') ? !c.agent2_id && c.sd_agent2 === f.ag.slice(4) : c.agent_id === f.ag || c.agent2_id === f.ag))
     && (!f.loc || (f.loc === 'yes') === hasLL(c)) && (!f.st || (f.st === 'new' ? c.approved === false : (f.st === 'off') === (c.active === false))));
 }
-const cCard = (c, vis, ord) => { const dv = debtOf(c.id), days = cDays(c, S.role === 'agent' ? S.me.id : null), cat = M.cats.get(c.category_id)?.name;
-  return `<button class="card${c.active === false ? ' stale' : ''}" data-a="cEdit" data-id="${esc(c.id)}"><div class="t"><b>${esc(c.name)}</b><span>${c.ctype ? `<span class="tag">${esc(c.ctype)}</span> ` : ''}${vis.has(c.id) ? '<span class="bdg ok">Borildi</span> ' : ''}${ord.has(c.id) ? '<span class="bdg ok">Buyurtma</span> ' : ''}${hasLL(c) ? '' : '<span class="bdg warn">Joylashuvsiz</span>'}${c.approved === false ? ' <span class="bdg warn">Tasdiqlanmagan</span>' : ''}${c.merged_into ? ' <span class="bdg">Birlashtirilgan</span>' : ''}${c.active === false ? ' <span class="bdg bad">Faol emas</span>' : ''}</span></div>
-    ${c.firm ? `<div class="m">${esc(c.firm)}</div>` : ''}<div class="m">${esc([c.district, c.address].filter(Boolean).join(', ') || '—')}${c.landmark ? ' · ' + esc(c.landmark) : ''}</div>
+const cCard = (c, vis, ord) => { const dv = debtOf(c.id), days = cDays(c, S.role === 'agent' ? S.me.id : null), cat = S.role === 'driver' ? '' : M.cats.get(c.category_id)?.name;
+  return `<button class="card${c.active === false ? ' stale' : ''}" data-a="cEdit" data-id="${esc(c.id)}"><div class="t"><b>${esc(c.name)}</b><span>${c.ctype ? `<span class="tag">${esc(c.ctype)}</span> ` : ''}${vis.has(c.id) ? '<span class="bdg ok">Borildi</span> ' : ''}${ord.has(c.id) ? '<span class="bdg ok">Buyurtma</span> ' : ''}${c.kind === 'active' ? '<span class="tag">Yetkazish</span> ' : c.kind === 'fixed' ? '<span class="tag">Doimiy</span> ' : ''}${hasLL(c) ? '' : '<span class="bdg warn">Joylashuvsiz</span>'}${c.approved === false ? ' <span class="bdg warn">Tasdiqlanmagan</span>' : ''}${c.merged_into ? ' <span class="bdg">Birlashtirilgan</span>' : ''}${c.active === false ? ' <span class="bdg bad">Faol emas</span>' : ''}</span></div>
+    ${c.firm ? `<div class="m">${esc(c.firm)}</div>` : ''}<div class="m">${esc(cAddr(c) || '—')}</div>
     <div class="m">${esc([cat, c.contact, c.phone].filter(Boolean).join(' · '))}${isBoss() ? (c.agent_id ? ' · Agent: ' + esc(sName(c.agent_id)) : c.sd_agent ? ' · SD: ' + esc(c.sd_agent) : '') : ''}${days.length ? ' · Kunlar: ' + daysTxt(days) : ''}</div>
     ${dv > 0.5 ? `<div class="s"><small class="red">Qarz: ${fm(dv)} so'm${c.debt_limit != null ? ` · limit ${fm(c.debt_limit)}` : ''}</small></div>` : ''}</button>`; };
 VIEWS.mijoz = {
@@ -1308,9 +1328,10 @@ VIEWS.mijoz = {
     return `<div class="vh"><h1>${ag ? 'Mijozlarim' : 'Mijozlar'}</h1>${canAdd ? '<button class="btn pri" data-a="cNew">+ Yangi mijoz</button>' : ''}${boss ? `<button class="btn" data-a="cImp">Sales Doctor'dan yuklash</button><button class="btn" data-a="cXls">Excel'ga</button>` : ''}</div>
       ${ag ? `<div class="tools"><div class="seg" role="group" aria-label="Qaysi do'konlar">${[['mine', 'Meniki'], ['today', `Bugungi reja (${plan.length})`]].map(([k, t]) => `<button data-a="cWho" data-id="${k}" class="${f.who === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>
         ${f.who === 'today' ? `<p class="note">${DAYN[isoDay() - 1]}: rejada <b>${plan.length}</b> ta do'kon · borildi <b>${plan.filter(c => vis.has(c.id)).length}</b> · buyurtma olindi <b>${plan.filter(c => ord.has(c.id)).length}</b></p>` : ''}` : ''}
-      <div class="tools"><input type="search" id="c_q" placeholder="Nomi, firma, telefon, manzil, INN" aria-label="Qidirish" value="${esc(f.q)}">
+      ${S.role === 'driver' ? `<p class="note">Sizga biriktirilgan do'konlar, yetkazish va qaytarishingiz bor do'konlar, hamda oxirgi 7 kunda borgan do'konlaringiz.</p>` : ''}
+      <div class="tools"><input type="search" id="c_q" placeholder="${S.role === 'driver' ? 'Nomi, telefon, manzil' : 'Nomi, firma, telefon, manzil, INN'}" aria-label="Qidirish" value="${esc(f.q)}">
       <select id="c_dist" aria-label="Hudud">${opts(terrNames(f.dist).map(d => [d, d]), f.dist, 'Barcha hududlar')}</select>
-      ${D.cats.length ? `<select id="c_cat" aria-label="Toifa">${opts([['-', 'Toifasiz'], ...D.cats.map(c => [c.id, c.name])], f.cat, 'Barcha toifalar')}</select>` : ''}
+      ${D.cats.length && S.role !== 'driver' ? `<select id="c_cat" aria-label="Toifa">${opts([['-', 'Toifasiz'], ...D.cats.map(c => [c.id, c.name])], f.cat, 'Barcha toifalar')}</select>` : ''}
       ${boss ? `<select id="c_ag" aria-label="Agent">${opts([['-', 'Agentsiz'], ...staffBy('agent').map(s => [s.id, s.name]), ...sdAg.map(n => ['sd:' + n, 'Sales Doctor: ' + n]), ...sdAg2.map(n => ['sd2:' + n, 'Sales Doctor, 2-agent: ' + n])], f.ag, 'Barcha agentlar')}</select>
         <select id="c_day" aria-label="Tashrif kuni">${opts(DAYN.map((d, i) => [String(i + 1), d]), f.day, 'Har qanday kun')}</select>
         <select id="c_st" aria-label="Holat">${opts([['on', 'Faol'], ['off', 'Faol emas'], ...(HAS.eq ? [['new', 'Tasdiqlanmagan (yangi)']] : [])], f.st || '', 'Faol va faol emas')}</select>` : ''}
@@ -1326,10 +1347,21 @@ VIEWS.mijoz = {
     const list = clientsF().filter(hasLL), m = lmap('c_map', list.map(c => [+c.lat, +c.lng])); if (!m) return;
     const r = L.canvas({ padding: .3 }); // a canvas keeps a map of thousands of shops smooth
     for (const c of list) L.circleMarker([+c.lat, +c.lng], { renderer: r, radius: 6, color: '#fff', weight: 1.5, fillColor: c.active === false ? '#8a8f98' : '#1d2bd8', fillOpacity: 1 })
-      .bindPopup(`<b>${esc(c.name)}</b><br>${esc([c.address, c.landmark].filter(Boolean).join(', '))}${isBoss() && c.agent_id ? '<br>Agent: ' + esc(sName(c.agent_id)) : ''}`).addTo(m);
+      .bindPopup(`<b>${esc(c.name)}</b><br>${esc(cAddr(c))}${isBoss() && c.agent_id ? '<br>Agent: ' + esc(sName(c.agent_id)) : ''}`).addTo(m);
   },
 };
+// the driver's card of a shop: why he sees it, the address with its landmark, the phone, the way there and the debt
+function drvCard(id) {
+  const c = M.clients.get(id); if (!c) return;
+  const dv = debtOf(c.id), why = c.kind === 'active' ? "Sizga shu do'konga yetkazish yoki qaytarish berilgan" : c.kind === 'fixed' ? "Doimiy do'koningiz" : c.until ? `${dFull(String(c.until).slice(0, 10))} gacha ko'rinadi (oxirgi borganingizdan 7 kun)` : '';
+  openSheet(`${shHead(c.name)}<div class="sh-b">
+    ${why ? `<p class="note">${esc(why)}</p>` : ''}
+    <div class="chip"><div><b>${esc(c.name)}</b><small>${esc(cAddr(c) || '—')}</small>${c.phone ? `<small>Tel: ${telA(c.phone)}${c.contact ? ' · ' + esc(c.contact) : ''}</small>` : c.contact ? `<small>${esc(c.contact)}</small>` : ''}${dv > 0.5 ? `<small class="red">Qarzi: ${fm(dv)} so'm</small>` : ''}</div></div>
+    ${hasLL(c) ? `<div class="tools"><a class="btn" href="${esc(ymap(llOf(c)))}" target="_blank" rel="noopener">Xaritada</a><a class="btn pri" href="${esc(ynav([llOf(c)]))}" target="_blank" rel="noopener">Navigator</a></div>` : '<p class="mut">Joylashuvi belgilanmagan: ofisga ayting.</p>'}
+    </div><div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Yopish</button></div>`);
+}
 function clientSheet(id) {
+  if (id && S.role === 'driver') return drvCard(id);
   const c = id ? M.clients.get(id) : { name: '', agent_id: S.role === 'agent' ? S.me.id : '', visit_days: [], visit_days2: [], req: {} }, boss = isBoss(), locked = !boss && id && (hasLL(c) || !myShop(c));
   const agents = D.staff.filter(s => s.role === 'agent' && (s.active || s.id === c.agent_id || s.id === c.agent2_id)), drivers = D.staff.filter(s => s.role === 'driver' && (s.active || s.id === c.driver_id));
   const rq = c.req || {}, rf = (k, t, v = rq[k]) => `<label class="fld"><span>${t}</span><input id="c_r_${k}" value="${esc(v || '')}"></label>`;
@@ -2402,7 +2434,7 @@ VIEWS.natija = {
 
 /* ---------- tasks ---------- */
 const TST = { open: 'Bajarilmagan', done: 'Bajarildi', cancelled: 'Bekor qilingan' };
-const taskShop = t => t.client_id ? (D.tshops.get(t.id) || M.clients.get(t.client_id) || null) : null;
+const taskShop = t => t.client_id ? (M.clients.get(t.client_id) || D.tshops.get(t.id) || null) : null;
 const overdue = t => t.status === 'open' && t.due && t.due < today();
 VIEWS.vazifa = {
   html() {
@@ -2429,7 +2461,7 @@ function myTasksHtml() {
       ${s && +s.total ? `<div class="kpi"><span>Ish haqim (taxminiy)</span><b class="acc">${fm(s.total)}</b><small>To'langan ${fm(s.paid)}</small></div>` : ''}</section>` : ''}
     ${open.length ? open.map(t => { const c = taskShop(t), ll = c && c.lat != null ? [c.lat, c.lng] : null; return `<section class="sec task${overdue(t) ? ' late' : ''}"><h2 style="margin:0 0 4px">${esc(t.title)}</h2>
       ${t.due ? `<p class="${overdue(t) ? 'red' : 'mut'}" style="margin:0">Muddat: ${dFull(t.due)}${overdue(t) ? ' (o\'tib ketdi)' : ''}</p>` : ''}
-      ${c ? `<p style="margin:6px 0 0"><b>${esc(c.name)}</b>${c.address ? `<br><small>${esc(c.address)}</small>` : ''}${c.phone ? `<br><a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : ''}</p>` : ''}
+      ${c ? `<p style="margin:6px 0 0"><b>${esc(c.name)}</b>${(c.id ? cAddr(c) : c.address) ? `<br><small>${esc(c.id ? cAddr(c) : c.address)}</small>` : ''}${c.phone ? `<br><a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : ''}</p>` : ''}
       ${t.note ? `<p class="mut" style="margin:6px 0 0">${esc(t.note)}</p>` : ''}
       <div class="tools" style="margin-top:10px"><button class="btn pri" data-a="tDone" data-id="${esc(t.id)}">Bajarildi</button>${ll ? `<a class="btn" href="${esc(ymap(ll))}" target="_blank" rel="noopener">Xaritada</a>` : ''}</div></section>`; }).join('')
       : '<p class="empty">Bajarilmagan vazifa yo\'q</p>'}
@@ -4232,7 +4264,7 @@ document.addEventListener('input', e => {
     const s = t.value.trim().toLowerCase(), sel = $('#t_c'), cur = sel.value;
     const l = s.length < 2 ? [] : D.clients.filter(c => c.active !== false && `${c.name} ${c.address || ''} ${c.phone || ''}`.toLowerCase().includes(s)).slice(0, 40);
     const keep = cur && !l.some(c => c.id === cur) && M.clients.get(cur) ? [M.clients.get(cur)] : [];
-    sel.innerHTML = opts([...keep, ...l].map(c => [c.id, `${c.name}${c.address ? ' · ' + c.address : ''}`]), cur, l.length && !cur ? `Topildi: ${l.length} ta — tanlang` : "Do'konsiz");
+    sel.innerHTML = opts([...keep, ...l].map(c => [c.id, `${c.name}${cAddr(c) ? ' · ' + cAddr(c) : ''}`]), cur, l.length && !cur ? `Topildi: ${l.length} ta — tanlang` : "Do'konsiz");
   }
   else if (t.id === 'o_q') { S.f.o.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { render(); const i = $('#o_q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); }
   else if (t.id === 'mg_q') shopPick(t, $('#mg_c'), 'Avval qidiring');
