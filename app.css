@@ -285,3 +285,5 @@ tr.tot td{font-weight:700;border-top:2px solid var(--line)}
 .xul ul{margin:0;padding-left:20px}.xul li{margin:3px 0}.xul li::marker{font-size:1.2em}.xul li.x-ok::marker{color:var(--ok)}.xul li.x-warn::marker{color:var(--warn)}.xul li.x-bad::marker{color:var(--bad)}
 .xul li.x-bad{color:var(--bad)}
 .pmw{color:var(--warn);font-weight:600}.phint{margin-top:4px;font-size:13px;color:var(--ok)}
+/* stage 20: a chain's line in «Tarmoqlar» stands out over its branches */
+tr.grp td{font-weight:600;background:var(--soft)}

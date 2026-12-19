@@ -82,11 +82,11 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
   pays: [], exps: [], hands: [], cash: new Map(), stock: new Map(), receipts: [], costs: new Map(), plan: null, prevPlan: null, target: 0, rep: null, routes: [], closed: new Set(), arch: null, tg: new Map(),
   terr: [], cats: [], ptypes: [], pp: new Map(), rets: [], reasons: [], boxes: [], ecats: [], boxrep: new Map(), moves: [], pnl: null,
   sups: [], sdebt: new Map(), spays: [], woffs: [], counts: [], tasks: [], tshops: new Map(), kpi: [], sal: [], srules: [], sadj: [], reqs: [], shopTg: new Map(), aging: new Map(), iss: [], equip: [], s30: null,
-  promos: [], grants: [], watch: null };
+  promos: [], grants: [], watch: null, chains: [] };
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v20';
+const VER = 'dist-v21';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -104,7 +104,7 @@ window.addEventListener('unhandledrejection', ev => logErr(ev.reason));
 const NOREP = { sales: 0, n: 0, gross: null, exp: null, days: {}, prod: {}, ag: {}, ap: {}, pay: { cash: 0, transfer: 0, click: 0 }, paydays: {}, ret: 0, retn: 0, ret_ag: {} };
 const rsn = k => { const l = D.reasons.filter(r => r.kind === k && r.active).map(r => r.name); return l.length ? l : RSN0[k]; };
 D.rep = NOREP;
-const M = { staff: new Map(), clients: new Map(), products: new Map(), cats: new Map() };
+const M = { staff: new Map(), clients: new Map(), products: new Map(), cats: new Map(), chains: new Map() };
 // a page from before the left menu (an old copy kept by a phone) gets the menu's places here
 if (!$('#rail')) {
   const tb = $('.tb'), hr = $('.hdr-r'), n = $('#nav');
@@ -144,6 +144,7 @@ function errText(e) {
   if (/banned/i.test(m)) return "Akkauntingiz o'chirilgan. Rahbarga murojaat qiling.";
   if (/row-level security|permission denied/i.test(m)) return "Bu amalga ruxsatingiz yo'q";
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return "Internet aloqasi yo'q. Qayta urinib ko'ring.";
+  if (/chains_name_uq/.test(m)) return "Bunday nomli tarmoq bor: ro'yxatdan tanlang";
   if (/Could not find the (function|table)|schema cache|does not exist/i.test(m)) return "Bu imkoniyat uchun bazani yangilash kerak: Supabase'da yangi SQL fayllarni tartib bilan ishga tushiring (README, 2.4-qadam).";
   return m;
 }
@@ -417,6 +418,13 @@ const LOAD = {
     catch (e) { console.warn('alog', e); D.alog = []; HAS.alog = false; }
     M.alog = new Map(); for (const r of D.alog) if (!M.alog.has(r.obj_id)) M.alog.set(r.obj_id, r);
   },
+  // chains of shops («Tarmoq»): everybody working reads their names (until the database update is run there are none)
+  chains: async () => {
+    try { D.chains = await q(sb.from('chains').select('*').order('sort').order('name')); HAS.chain = true; }
+    // no table (the database update is not run): no chains; no internet: the list as it was
+    catch (e) { console.warn('chains', e); if (/bazani yangilash/.test(e.message)) { D.chains = []; HAS.chain = false; } }
+    M.chains = new Map(D.chains.map(x => [x.id, x]));
+  },
   watch: async () => { if (S.role !== 'rahbar') return; try { D.watch = await q(sb.rpc('watch_info')); HAS.watch = !!D.watch; } catch (e) { console.warn('watch', e); D.watch = null; HAS.watch = false; } },
   iss: async () => { if (!isBoss()) return; try { D.iss = await all(() => sb.from('cash_issues').select('*').order('date', { ascending: false }).order('created_at', { ascending: false })); HAS.iss = true; }
     catch (e) { console.warn('iss', e); if (!HAS.iss || /42P01|PGRST20\d|does not exist|schema cache|bazani yangilash/i.test(`${e.code || ''} ${e.message || ''}`)) { D.iss = []; HAS.iss = false; } } },
@@ -467,7 +475,7 @@ const LOAD = {
 };
 async function load(...keys) { await Promise.all(keys.map(k => LOAD[k]())); }
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
-  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch', 'alog'];
+  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch', 'alog', 'chains'];
 const pending = new Set(); let pTimer = null;
 // the database has no driver's list yet (before stage 17, or after its way back): q() turns that into «bazani yangilash»
 const DSHOP_OLD = /driver_shops|PGRST202|does not exist|schema cache|bazani yangilash/i;
@@ -522,6 +530,7 @@ function subscribe() {
   if (HAS.task) mk('live-task', on => on('tasks', 'tasks', 'kpi'));
   if (HAS.sal && S.role === 'rahbar') mk('live-sal', on => { on('salary_rules', 'sal'); on('salary_adj', 'sal'); });
   if (HAS.watch) mk('live-watch', on => on('deleted_docs', 'watch'));
+  if (HAS.chain !== false) mk('live-chain', on => on('chains', 'chains'));   // also when the first loading had no internet
   if (HAS.sup) mk('live-sup', on => { on('suppliers', 'sup'); on('supplier_payments', 'sup', 'spays', 'boxrep'); on('write_offs', 'woffs', 'stock', 'rep', 'pnl'); on('stock_counts', 'counts', 'stock', 'rep', 'pnl'); });
 }
 
@@ -1399,7 +1408,7 @@ function shopPick(inp, sel, none, extra = []) {
 }
 function clientsF() {
   const f = S.f.c, qq = f.q.trim().toLowerCase(), ag = S.role === 'agent', day = ag && f.who === 'today' ? isoDay() : +f.day || 0;
-  return D.clients.filter(c => (!qq || [c.name, c.firm, c.contact, c.phone, c.phone2, c.address, c.landmark, c.inn, c.ext_id].join(' ').toLowerCase().includes(qq))
+  return D.clients.filter(c => (!qq || [c.name, c.firm, c.contact, c.phone, c.phone2, c.address, c.landmark, c.inn, c.ext_id, chName(c)].join(' ').toLowerCase().includes(qq))
     && (!f.dist || c.district === f.dist) && (!f.cat || (f.cat === '-' ? !c.category_id : c.category_id === f.cat))
     && (!ag || f.who === 'all' || isMine(c)) && (!day || cDays(c, ag ? S.me.id : null).includes(day))
     && (ag || !f.ag || (f.ag === '-' ? !c.agent_id : f.ag.startsWith('sd:') ? !c.agent_id && c.sd_agent === f.ag.slice(3)
@@ -1408,10 +1417,34 @@ function clientsF() {
     && (isBoss() ? f.st === 'all' || (f.st === 'new' ? c.approved === false && c.active !== false : (f.st === 'off') === (c.active === false))
       : c.active !== false || (S.role === 'driver' && c.kind === 'active')));   // a driver still sees a shop he delivers to
 }
+// the chains to pick from: those on, and the shop's own even if it is off
+// (a chain made on another phone that has not come here yet stays picked, not dropped on saving)
+const chOpts = cur => opts([...D.chains.filter(x => x.active || x.id === cur).map(x => [x.id, x.name]), ...(cur && !M.chains.has(cur) ? [[cur, 'Tarmoq (yangilanmoqda…)']] : [])], cur || '', "Yo'q");
+// a chain's name as kept: no spaces at the ends, one space between words (as the database compares them)
+const chNorm = s => s.trim().replace(/\s+/g, ' ');
+// a chain's branches (office): each with its own person in charge, phone, debt and last order; a branch opens its own card or act
+function chainSheet(id) {
+  const ch = M.chains.get(id); if (!ch) return;
+  const l = D.clients.filter(c => c.chain_id === id && !c.merged_into).sort((a, b) => (a.active === false) - (b.active === false) || a.name.localeCompare(b.name));
+  const tot = sum(l, c => Math.max(0, debtOf(c.id))), miss = l.filter(c => !c.contact || !c.phone).length;
+  openSheet(`${shHead('Tarmoq: ' + ch.name)}<div class="sh-b">
+    <p class="mut" style="margin:0">${l.length} ta filial · qarz jami <b class="${tot > 0.5 ? 'red' : ''}">${fm(tot)}</b> so'm. Har filialning qarzi va hisobi alohida.</p>
+    ${miss ? `<p class="note" style="margin:0">${miss} ta filialda mas'ul shaxs yoki telefon yozilmagan: kartasini ochib yozing.</p>` : ''}
+    ${l.length ? l.map(c => { const lo = D.lastOrd.get(c.id), dv = debtOf(c.id);
+      return `<div class="card"><div class="t"><b>${esc(c.name)}</b><span>${c.active === false ? '<span class="bdg bad">Arxivda</span>' : ''}</span></div>
+        <div class="m">${esc(cAddr(c) || '—')}</div>
+        <div class="m">Mas'ul: ${c.contact ? esc(c.contact) : `<span class="red">yozilmagan</span>`} · ${c.phone ? telA(c.phone) : `<span class="red">telefon yo'q</span>`}</div>
+        <div class="m">${dv > 0.5 ? `<span class="red">Qarz: ${fm(dv)} so'm</span>` : dv < -0.5 ? `Avans: ${fm(-dv)} so'm` : "Qarzi yo'q"}${lo ? ' · oxirgi buyurtma ' + dFull(lo) : ''}</div>
+        <div class="tools" style="margin:6px 0 0"><button class="btn sm" data-a="cEdit" data-id="${esc(c.id)}">Kartasi</button><button class="btn sm" data-a="chAct" data-id="${esc(c.id)}">Tarixi (solishtirma dalolatnoma)</button></div></div>`; }).join('')
+      : `<p class="empty">Hali filial yo'q: do'kon kartasida «Tarmoq»ni tanlang.</p>`}
+  </div><div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Yopish</button></div>`);
+}
+// a shop's chain («Tarmoq»), by name ('' when it has none)
+const chName = c => (c?.chain_id && M.chains.get(c.chain_id)?.name) || '';
 const cCard = (c, vis, ord) => { const dv = debtOf(c.id), days = cDays(c, S.role === 'agent' ? S.me.id : null), cat = S.role === 'driver' ? '' : M.cats.get(c.category_id)?.name;
   return `<button class="card${c.active === false ? ' stale' : ''}" data-a="cEdit" data-id="${esc(c.id)}"><div class="t"><b>${esc(c.name)}</b><span>${c.active === false && !c.merged_into ? '<span class="bdg bad">Arxivda</span> ' : ''}${c.ctype ? `<span class="tag">${esc(c.ctype)}</span> ` : ''}${vis.has(c.id) ? '<span class="bdg ok">Borildi</span> ' : ''}${ord.has(c.id) ? '<span class="bdg ok">Buyurtma</span> ' : ''}${c.kind === 'active' ? '<span class="tag">Yetkazish</span> ' : c.kind === 'fixed' ? '<span class="tag">Doimiy</span> ' : ''}${hasLL(c) ? '' : '<span class="bdg warn">Joylashuvsiz</span>'}${c.approved === false ? ' <span class="bdg warn">Tasdiqlanmagan</span>' : ''}${c.merged_into ? ' <span class="bdg">Birlashtirilgan</span>' : ''}</span></div>
     ${c.firm ? `<div class="m">${esc(c.firm)}</div>` : ''}<div class="m">${esc(cAddr(c) || '—')}</div>
-    <div class="m">${esc([cat, c.contact, c.phone].filter(Boolean).join(' · '))}${isBoss() ? (c.agent_id ? ' · Agent: ' + esc(sName(c.agent_id)) : c.sd_agent ? ' · SD: ' + esc(c.sd_agent) : '') : ''}${days.length ? ' · Kunlar: ' + daysTxt(days) : ''}</div>
+    <div class="m">${esc([cat, chName(c) && 'Tarmoq: ' + chName(c), c.contact, c.phone].filter(Boolean).join(' · '))}${isBoss() ? (c.agent_id ? ' · Agent: ' + esc(sName(c.agent_id)) : c.sd_agent ? ' · SD: ' + esc(c.sd_agent) : '') : ''}${days.length ? ' · Kunlar: ' + daysTxt(days) : ''}</div>
     ${isBoss() && c.active === false ? `<div class="m">${c.merged_into ? `Birlashtirilgan: «${esc(cName(c.merged_into))}»` : esc(archLine(c.id))}</div>` : ''}
     ${dv > 0.5 ? `<div class="s"><small class="red">Qarz: ${fm(dv)} so'm${c.debt_limit != null ? ` · limit ${fm(c.debt_limit)}` : ''}</small></div>` : ''}</button>`; };
 VIEWS.mijoz = {
@@ -1475,6 +1508,10 @@ function clientSheet(id) {
     ${ro ? `<p class="note" style="margin:0">Do'kon ma'lumotini faqat ofis o'zgartiradi: xato bo'lsa, ofisga ayting.${locked ? '' : " Joylashuvi yo'q: do'kon ichida turib «Hozirgi joyim»ni bosing va saqlang."}</p>` : ''}
     <label class="fld"><span>${R("Do'kon nomi")}</span><input id="c_name" value="${esc(c.name)}" required></label>
     <div class="row2"><label class="fld"><span>Firma (yuridik nomi)</span><input id="c_firm" value="${esc(c.firm || '')}"></label><label class="fld"><span>${R('Toifa')}</span><select id="c_cat2">${opts(D.cats.filter(x => x.active || x.id === c.category_id).map(x => [x.id, x.name]), c.category_id || '', '—')}</select></label></div>
+    ${HAS.chain && boss ? `<div class="row2"><label class="fld"><span>Tarmoq (bir nechta filiali bo'lsa)</span><select id="c_chain">${chOpts(c.chain_id)}</select></label>
+      <div class="fld"><span>Yangi tarmoq</span><div class="tools" style="margin:0"><input id="c_chn" maxlength="100" placeholder="Masalan: Buka fitness" aria-label="Yangi tarmoq nomi"><button class="btn" data-a="chNew">Qo'shish</button></div></div></div>
+      <p class="mut" style="margin:0;font-size:13px">Tarmoq filialida mas'ul shaxs ismi va telefoni majburiy: har filialda o'z odami bor. Qarz va hisob har filialda alohida.</p>`
+      : chName(c) ? `<p class="mut" style="margin:0">Tarmoq: <b>${esc(chName(c))}</b></p>` : ''}
     <div class="row2"><label class="fld"><span>${R("Sotuvchi (mas'ul shaxs)")}</span><input id="c_contact" value="${esc(c.contact || '')}"></label><label class="fld"><span>${R('Savdo turi')}</span><select id="c_tk">${opts([['ulgurji', 'Ulgurji (optom)'], ['nuqta', 'Oddiy nuqta']], c.trade_kind || '', '—')}</select></label></div>
     <div class="row2"><label class="fld"><span>${R('Telefon')}</span><input id="c_phone" type="tel" value="${esc(c.phone || '')}"></label><label class="fld"><span>Ikkinchi telefon</span><input id="c_phone2" type="tel" value="${esc(c.phone2 || '')}"></label></div>
     <div class="row2"><label class="fld"><span>${R('Hudud')}</span><select id="c_district">${opts(terrNames(c.district).map(d => [d, d]), c.district || '', '—')}</select></label><label class="fld"><span>${R('Manzil')}</span><input id="c_address" value="${esc(c.address || '')}"></label></div>
@@ -1592,10 +1629,10 @@ async function bulkGo(btn) {
 // the shops on screen as an Excel list
 async function clientsXls(btn) {
   await busy(btn, async () => {
-    const l = clientsF(), rows = [['Nomi', 'Firma', 'Toifa', 'Sinfi', 'Hudud', 'Manzil', 'Oriyentir', 'Telefon', "Mas'ul shaxs", 'Agent', 'Ikkinchi agent', 'Tashrif kunlari', 'Dostavshik', 'Narx turi', "Qarz limiti", "Qarz, so'm", 'Kenglik', 'Uzunlik', 'INN', 'Holat', 'Sales Doctor ID', 'Ikkinchi telefon', 'Savdo turi', 'Arxiv sababi'],
+    const l = clientsF(), rows = [['Nomi', 'Firma', 'Toifa', 'Sinfi', 'Hudud', 'Manzil', 'Oriyentir', 'Telefon', "Mas'ul shaxs", 'Agent', 'Ikkinchi agent', 'Tashrif kunlari', 'Dostavshik', 'Narx turi', "Qarz limiti", "Qarz, so'm", 'Kenglik', 'Uzunlik', 'INN', 'Holat', 'Sales Doctor ID', 'Ikkinchi telefon', 'Savdo turi', 'Arxiv sababi', 'Tarmoq'],
       ...l.map(c => [c.name, c.firm || '', M.cats.get(c.category_id)?.name || '', c.ctype || '', c.district || '', c.address || '', c.landmark || '', c.phone || '', c.contact || '',
         c.agent_id ? sName(c.agent_id) : c.sd_agent ? 'SD: ' + c.sd_agent : '', c.agent2_id ? sName(c.agent2_id) : '', daysTxt(cDays(c)), c.driver_id ? sName(c.driver_id) : '', ptOf(c)?.name || '',
-        c.debt_limit != null ? Math.round(+c.debt_limit) : '', Math.round(debtOf(c.id)), hasLL(c) ? +c.lat : '', hasLL(c) ? +c.lng : '', c.inn || '', c.active === false ? 'Arxivda' : 'Faol', c.ext_id || '', c.phone2 || '', { ulgurji: 'Ulgurji', nuqta: 'Nuqta' }[c.trade_kind] || '', c.active === false ? (c.merged_into ? 'Birlashtirilgan' : archLine(c.id)) : ''])];
+        c.debt_limit != null ? Math.round(+c.debt_limit) : '', Math.round(debtOf(c.id)), hasLL(c) ? +c.lat : '', hasLL(c) ? +c.lng : '', c.inn || '', c.active === false ? 'Arxivda' : 'Faol', c.ext_id || '', c.phone2 || '', { ulgurji: 'Ulgurji', nuqta: 'Nuqta' }[c.trade_kind] || '', c.active === false ? (c.merged_into ? 'Birlashtirilgan' : archLine(c.id)) : '', chName(c)])];
     const { xlsx } = await import('./xlsx.js');
     fileSheet(await xlsx([{ name: 'Mijozlar', rows }]), `Mijozlar_${today()}.xlsx`);
   });
@@ -1614,9 +1651,10 @@ const REF = {
   r_cash: { tbl: 'reasons', kind: 'cash', t: 'Kassa farqi sababi', rows: () => D.reasons.filter(x => x.kind === 'cash') },
   exp_cats: { tbl: 'expense_categories', t: 'Xarajat turi', rows: () => D.ecats },
   boxes: { tbl: 'cashboxes', t: 'Kassa', rows: () => D.boxes },
+  chains: { tbl: 'chains', t: 'Tarmoq', rows: () => D.chains, use: r => D.clients.filter(c => c.chain_id === r.id && !c.merged_into).length },
 };
 const refUse = (k, r) => REF[k].use ? REF[k].use(r) : null;
-const refLoad = k => ({ reasons: ['reasons'], expense_categories: ['boxes', 'exps', 'pnl'], cashboxes: ['boxes', 'boxrep'] })[REF[k].tbl] || ['ref', 'clients'];
+const refLoad = k => ({ reasons: ['reasons'], expense_categories: ['boxes', 'exps', 'pnl'], cashboxes: ['boxes', 'boxrep'], chains: ['chains'] })[REF[k].tbl] || ['ref', 'clients'];
 function refList(k) {
   const R = REF[k], rows = R.rows(), shops = !!R.use;
   return `<table class="stack"><thead><tr><th>Nomi</th>${shops ? '<th class="n">Do\'konlar</th>' : ''}<th>Holat</th><th></th></tr></thead><tbody>
@@ -1637,6 +1675,7 @@ VIEWS.malumot = {
       <div class="grid2"><section class="sec"><h2>Hududlar</h2><p class="sub">Do'konlar shu ro'yxatdan tanlanadi. Nomini o'zgartirsangiz, do'konlarda ham o'zgaradi.</p>${refList('territories')}</section>
       <section class="sec"><h2>Mijoz toifalari</h2><p class="sub">Chakana, supermarket, HoReCa va hokazo: hisobotlarda shu bo'yicha ajratiladi.</p>${refList('client_categories')}</section></div>
       <section class="sec"><h2>Narx turlari</h2><p class="sub">Har xil do'konlarga har xil narx: do'kon kartasida narx turini tanlaysiz (yoki «Mijozlar»da birdan ko'p do'konga). Narx turi yo'q do'kon asosiy narxni to'laydi.</p>${refList('price_types')}${priceGrid()}</section>
+      ${HAS.chain ? `<section class="sec"><h2>Tarmoqlar</h2><p class="sub">Bir nechta filiali bor do'konlar (masalan, «Buka fitness»): do'kon kartasida tarmog'ini tanlaysiz. Har filialning qarzi, hisobi, mas'ul shaxsi va telefoni alohida; «Hisobotlar → Tarmoqlar»da — tarmoq bo'yicha jami va har filial.</p>${refList('chains')}</section>` : ''}
       <section class="sec"><h2>Sabablar</h2><p class="sub">Agent va dostavshik ro'yxatdan tanlaydi. Avval yozilganlar o'zgarmaydi: nomni o'zgartirsangiz, yangisi keyingi yozuvlarga qo'llanadi.</p>
       <div class="grid2"><div><h3>Tashrif natijasi («Keldim»)</h3>${refList('r_visit')}</div><div><h3>Buyurtmani bekor qilish</h3>${refList('r_cancel')}</div><div><h3>Qaytarish sababi</h3>${refList('r_return')}</div>${HAS.sup ? `<div><h3>Hisobdan chiqarish sababi</h3>${refList('r_writeoff')}</div>` : ''}${HAS.iss ? `<div><h3>Kassa farqi sababi</h3>${refList('r_cash')}</div>` : ''}</div></section>
       ${D.boxes.length ? `<section class="sec"><h2>Pul</h2><p class="sub">Kassalar: pul turadigan joylar (naqd kassa, bank hisobi, Click, seyf). Xarajat turlari foyda hisobotida alohida qator bo'ladi; nomini o'zgartirsangiz, ochiq oylardagi xarajatlarda ham o'zgaradi.</p>
@@ -3150,10 +3189,10 @@ async function hLoad() {
 const abc = (l, k = 's') => { const t = sum(l, x => x[k]) || 1; let c = 0; return [...l].sort((a, b) => b[k] - a[k]).map(x => { const before = c; c += +x[k]; return { ...x, sh: +x[k] / t, cls: before / t < 0.8 ? 'A' : before / t < 0.95 ? 'B' : 'C' }; }); };
 const pc1 = v => (v * 100).toFixed(1) + '%';
 const H_TABS0 = [['prod', 'Mahsulotlar'], ['agent', 'Agentlar'], ['client', "Do'konlar (ABC)"], ['area', 'Hududlar'], ['day', 'Kunlar'], ['cmp', 'Solishtirish'], ['rfm', "RFM (do'kon segmentlari)"],
-  ['turn', "Do'konlar aylanmasi"], ['debt', 'Qarzlar yoshi'], ['sleep', "Uxlab qolgan do'konlar"], ['ret', 'Qaytarishlar'], ['refuse', 'Buyurtmasiz tashriflar'], ['driver', 'Dostavshiklar'], ['road', "Yo'l va yoqilg'i"],
+  ['turn', "Do'konlar aylanmasi"], ['chain', 'Tarmoqlar'], ['debt', 'Qarzlar yoshi'], ['sleep', "Uxlab qolgan do'konlar"], ['ret', 'Qaytarishlar'], ['refuse', 'Buyurtmasiz tashriflar'], ['driver', 'Dostavshiklar'], ['road', "Yo'l va yoqilg'i"],
   ['move', 'Ombor harakati'], ['sup', 'Yetkazib beruvchilar'], ['equip', 'Jihozlar'], ['eff', 'Aksiya samarasi'], ['bonus', 'Aksiya va bonuslar'], ['perm', 'Ruxsat bilan berilganlar'], ['farq', 'Kassa farqlari']];
 // tabs that need a database update show once it is run: cash differences (0008), the rest (0009)
-const H_NEED = { farq: 'iss', turn: 'eq', refuse: 'eq', driver: 'eq', move: 'eq', sup: 'eq', equip: 'eq', bonus: 'promo', perm: 'promo', eff: 'promo', road: 'road' };
+const H_NEED = { chain: 'chain', farq: 'iss', turn: 'eq', refuse: 'eq', driver: 'eq', move: 'eq', sup: 'eq', equip: 'eq', bonus: 'promo', perm: 'promo', eff: 'promo', road: 'road' };
 const hTabSet = id => { const f = S.f.h; if ((f.tab === 'refuse') !== (id === 'refuse')) f.ag = ''; f.tab = id; };
 const hTabs = () => H_TABS0.filter(([k]) => (!H_NEED[k] || HAS[H_NEED[k]]) && (k !== 'sup' || HAS.sup));
 // the period to compare with: for a ready period the same days a month (a year) before, else the days just before
@@ -3177,6 +3216,26 @@ const hiOf = (l, f) => l.reduce((m, x) => m == null || f(x) > f(m) ? x : m, null
 const nmList = (l, n = 3) => l.slice(0, n).join(', ') + (l.length > n ? ` va yana ${l.length - n} ta` : '');
 const cntBy = (l, f) => { const m = new Map(); for (const x of l) { const k = f(x); if (k) m.set(k, (m.get(k) || 0) + 1); } return [...m].sort((a, b) => b[1] - a[1]); };
 // [tone, text]: '' plain, ok green, warn amber, bad red
+// «Tarmoqlar»: every chain that has branches, its line first (the branches added up; its debt counts the branches in debt
+// only, an advance of one branch does not pay another's debt), then each branch on its own line
+function chainTable(turn) {
+  const tm = new Map(turn.map(t => [t.id, t])), G = [];
+  for (const ch of D.chains) {
+    const br = D.clients.filter(c => c.chain_id === ch.id && !c.merged_into).map(c => { const t = tm.get(c.id) || { op: 0, s: 0, r: 0, p: 0 };
+      return { c, s: +t.s, r: +t.r, p: +t.p, d: +t.op + +t.s - +t.r - +t.p, lo: D.lastOrd.get(c.id) || '' }; }).sort((a, b) => b.s - a.s || b.d - a.d || a.c.name.localeCompare(b.c.name));
+    if (!br.length) continue;
+    const lo = br.reduce((m, x) => x.lo > m ? x.lo : m, '');
+    G.push([Object.assign([`${ch.name} · ${br.length} filial${ch.active ? '' : ' (nofaol)'}`, '', '', sum(br, x => x.s), sum(br, x => x.r), sum(br, x => x.p), sum(br, x => Math.max(0, x.d)), lo ? dFull(lo) : '—'], { id: ch.id, a: 'chOpen', cls: 'grp' }),
+      ...br.map(x => Object.assign([`— ${x.c.name}${x.c.active === false ? ' (arxivda)' : ''}`, x.c.contact || '—', x.c.phone || '—', x.s, x.r, x.p, x.d, x.lo ? dFull(x.lo) : '—'], { id: x.c.id, a: 'hAct' }))]);
+  }
+  G.sort((a, b) => b[0][3] - a[0][3] || b[0][6] - a[0][6]);
+  const T = ['Tarmoqlar', ['Tarmoq / filial', "Mas'ul shaxs", 'Telefon', 'Sotuv (yetkazilgan)', 'Qaytarish', "To'lov", 'Davr oxiridagi qarz', 'Oxirgi buyurtma'], G.flat()];
+  const br = G.flatMap(g => g.slice(1)), miss = br.filter(r => r[1] === '—' || r[2] === '—').length, top = [...br].sort((a, b) => b[6] - a[6])[0];
+  T.x = !G.length ? [['', "Hali tarmoq yo'q: «Ma'lumotnomalar → Tarmoqlar»da qo'shing va do'kon kartasida tanlang."]]
+    : [['', `${G.length} ta tarmoq, ${br.length} ta filial.`], ...(top && top[6] > 0.5 ? [['warn', `Eng ko'p qarz: ${top[0].slice(2)} — ${fm(top[6])} so'm.`]] : []),
+       ...(miss ? [['bad', `${miss} ta filialda mas'ul shaxs yoki telefon yozilmagan.`]] : [])];
+  return T;
+}
 const xulBox = l => l?.length ? `<div class="xul"><b>Xulosa</b><ul>${l.map(([c, t]) => `<li${c ? ` class="x-${c}"` : ''}>${esc(t)}</li>`).join('')}</ul></div>` : '';
 // a growth or change cell is green when it goes the good way: dir 1 — up is good, −1 — down is good (a row may turn it: .neg)
 const sgnOf = v => typeof v === 'number' ? Math.sign(Math.round(v)) : /^\+\d/.test(v) ? 1 : /^[−-]\d/.test(v) ? -1 : 0;
@@ -3414,6 +3473,8 @@ function hTables() {
         X.turn.filter(t => byAg(M.clients.get(t.id))).map(t => { const c = M.clients.get(t.id), e = +t.op + +t.s - +t.r - +t.p; return Object.assign([c?.name || '—', c?.agent_id ? sName(c.agent_id) : '', +t.op, +t.s, +t.r, +t.p, e], { id: t.id, a: 'hAct' }); })
           .sort((a, b) => b[6] - a[6])];
       out.turn.x = insTurn(out.turn[2]);
+      // chains: the same per-shop figures as the turnover; a branch's line opens its act, the chain's line its branches
+      if (HAS.chain) out.chain = chainTable(X.turn);
       out.driver = ['Dostavshiklar', ['Dostavshik', 'Yetkazilgan buyurtmalar', "Summa, so'm", "Do'konlar", 'Yetkazgan kunlari', 'Qaytarib olgan', "Qaytarish summasi, so'm", "Yig'gan naqd pul, so'm"],
         X.driver.map(x => [sName(x.id), +x.n, +x.s, +x.akb, +x.days, +x.rn, +x.rs, +x.cash]).sort((a, b) => b[2] - a[2])];
       out.driver.x = insDriver(out.driver[2]);
@@ -3699,7 +3760,7 @@ VIEWS.hisobot = {
     const f = S.f.h, R = H.data; hLoad(); if (f.tab === 'eff') efLoad(); if (f.tab === 'road') rdLoad();
     const T = hTables(), cur = T[f.tab], num_ = v => typeof v === 'number', dirs = cur ? cur[1].map(hDir) : [];
     const tdc = (v, i, r) => { const c = [i && (num_(v) || /%$| kun$|^—$|^yangi$/.test(v)) ? 'n' : '', i && dirs[i] && sgnOf(v) ? (sgnOf(v) * dirs[i] * (r.neg ? -1 : 1) > 0 ? 'grn' : 'red') : ''].filter(Boolean).join(' '); return c ? ` class="${c}"` : ''; };
-    const period = !['debt', 'sleep', 'equip'].includes(f.tab), needX = ['turn', 'driver', 'refuse', 'move', 'sup'].includes(f.tab), needP = ['bonus', 'perm'].includes(f.tab);
+    const period = !['debt', 'sleep', 'equip'].includes(f.tab), needX = ['turn', 'chain', 'driver', 'refuse', 'move', 'sup'].includes(f.tab), needP = ['bonus', 'perm'].includes(f.tab);
     const P0 = R?.prev, vs = (a, b, up = 1) => { if (!P0) return ''; const g = grw(a, b), c = sgnOf(g) * up; return `<br>oldingi davrda ${fm(b)} · <span class="${c > 0 ? 'grn' : c < 0 ? 'red' : ''}">${g}</span>`; };
     const kp = R ? `<section class="kpis"><div class="kpi"><span>Savdo</span><b class="acc">${fm(R.s)}</b><small>${R.n} ta buyurtma · o'rtacha ${fm(R.n ? R.s / R.n : 0)}${vs(+R.s, +P0?.s)}</small></div>
       <div class="kpi"><span>AKB (mol olgan do'konlar)</span><b>${R.akb}</b><small>faol do'konlar: ${D.clients.filter(c => c.active !== false && !c.merged_into).length}${vs(+R.akb, +P0?.akb)}</small></div>
@@ -3735,6 +3796,7 @@ VIEWS.hisobot = {
         ${cur[2].length > 500 ? `<p class="mut">Birinchi 500 qatori ko'rsatildi; hammasi Excel faylida.</p>` : ''}` : '<p class="empty">Ma\'lumot yo\'q</p>') : ''}
       <p class="mut" style="font-size:13px">${{ prod: "ABC: mahsulotlar savdo bo'yicha tartiblangan; A — savdoning 80% ini beradiganlar, B — keyingi 15%, C — qolgani.", client: "ABC: A do'konlar savdoning 80% ini beradi — ularga e'tibor birinchi. Faqat shu davrda mol olgan do'konlar.", debt: "Qarz eng so'nggi yetkazishlardan qolgan deb hisoblanadi (eski yetkazishlar birinchi to'langan). 60 kundan ko'p — xavfli qarz. Davrga bog'liq emas: bugungi holat.", sleep: "Uzoq vaqt buyurtma bermagan faol do'konlar: agent borib sababini bilsin.", agent: "AKB — agent orqali mol olgan do'konlar soni. Sof savdo — qaytarishlar ayirilgan.", area: "Hudud do'kon kartasidagi «Hudud» bo'yicha.", day: "Faqat yetkazilgan buyurtmalar.", ret: "Shu davrda qabul qilingan qaytarishlar, sabab bo'yicha.", cmp: "Shu davr oldingi davr bilan: «Shu oy» — o'tgan oyning xuddi shu kunlari bilan, «Shu yil» — o'tgan yilning shu kunlari bilan, boshqasi — oldingi xuddi shuncha kun bilan.",
       rfm: "R — oxirgi buyurtmadan beri necha kun (kam — yaxshi), F — davrdagi buyurtmalar soni, M — summa. Har biri boshqa do'konlarga nisbatan 1–3 ball. «Yo'qotish xavfi» — avval ko'p olgan, endi kelmay qo'ygan: agent birinchi shularga borsin. Qatorni bosing — do'kon kartasi.",
+      chain: "Tarmoq — bir nechta filiali bor do'kon (masalan, «Buka fitness»); do'kon kartasida tanlanadi. Har filialning qarzi va hisobi alohida, tarmoq qatori — filiallarning yig'indisi (qarz — faqat qarzdor filiallar bo'yicha: bir filialning avansi boshqasining qarzini yopmaydi). Filial qatorini bossangiz — uning shu davrdagi tarixi (solishtirma dalolatnoma), tarmoq qatorini bossangiz — filiallari, mas'ul shaxsi va telefoni. Excel'da ustunni jamlaganda tarmoq qatorlarini qo'shmang (ular filiallarning yig'indisi).",
       turn: "Davr boshidagi qarz + olgan − qaytargan − to'lagan = davr oxiridagi qarz (minus — do'kon oldindan to'lagan, avans). Yuqorida qarz va avans alohida: qarz Panel va «Qarzlar yoshi»dagidek faqat qarzdor do'konlar bo'yicha. Qatorni bosing — do'konning solishtirma dalolatnomasi.",
       refuse: "Agent borgan, lekin buyurtma yozilmagan tashriflar va natijasi (sababi). Sabablar ro'yxati «Ma'lumotnomalar → Tashrif natijasi»da.",
       driver: "Yetkazilgan buyurtmalar dostavshik bo'yicha; qaytarib olgani va do'konlardan yig'gan naqd puli.",
@@ -4276,13 +4338,13 @@ const A = {
   cXls: (id, b) => clientsXls(b),
   // reference lists
   refAdd: (k, b) => busy(b, async () => {
-    const R = REF[k], name = $('#rn_' + k).value.trim(); if (!name) return toast('Nomini yozing', 1);
-    if (R.rows().some(r => r.name.toLowerCase() === name.toLowerCase())) return toast(`«${name}» ro'yxatda bor`, 1);
+    const R = REF[k], name = k === 'chains' ? chNorm($('#rn_' + k).value) : $('#rn_' + k).value.trim(); if (!name) return toast('Nomini yozing', 1);
+    if (R.rows().some(r => (k === 'chains' ? chNorm(r.name) : r.name).toLowerCase() === name.toLowerCase())) return toast(`«${name}» ro'yxatda bor`, 1);
     await q(sb.from(R.tbl).insert({ name, sort: R.rows().length + 1, ...(R.kind ? { kind: R.kind } : {}) })); await load(...refLoad(k)); render(); toast(`Qo'shildi: ${name}`); }),
   refEdit: key => refSheet(key),
   refSave: (key, b) => busy(b, async () => {
-    const [k, id] = key.split('|'), R = REF[k], name = $('#rf_n').value.trim(); if (!name) return toast('Nomini yozing', 1);
-    if (R.rows().some(r => r.id !== id && r.name.toLowerCase() === name.toLowerCase())) return toast(`«${name}» ro'yxatda bor`, 1);
+    const [k, id] = key.split('|'), R = REF[k], name = k === 'chains' ? chNorm($('#rf_n').value) : $('#rf_n').value.trim(); if (!name) return toast('Nomini yozing', 1);
+    if (R.rows().some(r => r.id !== id && (k === 'chains' ? chNorm(r.name) : r.name).toLowerCase() === name.toLowerCase())) return toast(`«${name}» ro'yxatda bor`, 1);
     await q(sb.from(R.tbl).update({ name, sort: parseInt($('#rf_s').value, 10) || 99, active: $('#rf_a').checked }).eq('id', id));
     closeSheet(); await load(...refLoad(k)); render(); toast('Saqlandi'); }),
   refDel: (key, b) => busy(b, async () => {
@@ -4306,6 +4368,11 @@ const A = {
         debt_limit: lim ? amt(lim) : null, visit_days: days('c_d1'), visit_days2: days('c_d2') });
       if (row.agent2_id && row.agent2_id === row.agent_id) return toast('Ikkinchi agent birinchisidan boshqa bo\'lsin', 1);
       if (row.debt_limit != null && !(row.debt_limit >= 0)) return toast("Qarz limitini raqam bilan yozing, masalan 2 000 000", 1);
+    }
+    // a branch of a chain has its own person in charge and phone
+    if ($('#c_chain')) {
+      row.chain_id = $('#c_chain').value || null;
+      if (row.chain_id && (!row.contact || !row.phone)) { $(row.contact ? '#c_phone' : '#c_contact').focus(); return toast("Tarmoq filiali: mas'ul shaxs ismi va telefonini yozing (har filialda o'z odami bor)", 1); }
     }
     // once added, a shop is changed by the office only: the agent sends just the location of a shop that has none
     if (id && !isBoss() && !(row.lat != null && row.lng != null)) return toast("Do'kon ichida turib «Hozirgi joyim»ni bosing", 1);
@@ -4413,6 +4480,17 @@ const A = {
   eqDel: (id, b) => busy(b, async () => { const e = D.equip.find(x => x.id === id); if (!(await ask(`«${e?.name}» va uning tarixi o'chirilsinmi? Do'konda bo'lsa, «Ko'chirish» yoki holatini «Hisobdan chiqarilgan» qilish ma'qulroq.`))) return; await q(sb.rpc('equipment_delete', { eid: id })); await load('eq'); toast("O'chirildi"); closeSheet(); render(); }),
   supAct: id => actSheet(id, true),
   hAct: id => actSheet(id, false, S.f.h.from, S.f.h.to),
+  chOpen: id => chainSheet(id),
+  chAct: id => actSheet(id),
+  // a new chain from the shop's sheet: made, then picked, the rest of the sheet kept as typed
+  chNew: (id, b) => busy(b, async () => {
+    const name = chNorm($('#c_chn').value); if (!name) { $('#c_chn').focus(); return toast('Tarmoq nomini yozing', 1); }
+    const same = x => chNorm(x.name).toLowerCase() === name.toLowerCase(), was = D.chains.find(same);
+    if (was && !was.active) return toast(`«${was.name}» tarmog'i o'chirilgan: «Ma'lumotnomalar → Tarmoqlar»da «Faol»ni yoqing`, 1);
+    if (!was) { await q(sb.from('chains').insert({ name, sort: D.chains.length + 1 })); await load('chains'); }
+    const ch = was || D.chains.find(same); if (!ch) return toast("Tarmoq qo'shildi, lekin ro'yxat yangilanmadi: oynani yopib, qayta oching", 1);
+    $('#c_chain').innerHTML = chOpts(ch.id); $('#c_chain').value = ch.id; $('#c_chn').value = '';
+    toast(was ? `«${ch.name}» ro'yxatda bor edi: tanlandi` : `Tarmoq qo'shildi: ${ch.name}`); }),
   hSupAct: id => actSheet(id, true, S.f.h.from, S.f.h.to),
   oMap: () => { S.f.o.map = !S.f.o.map; render(); },
   mOpen: id => { S.menu = S.menu === id ? null : id; menuRender(); $(`[data-a="mOpen"][data-id="${id}"]`)?.focus(); },
