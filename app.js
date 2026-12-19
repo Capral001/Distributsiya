@@ -7,8 +7,12 @@ const grp = n => String(Math.abs(Math.round(+n || 0))).replace(/\B(?=(\d{3})+(?!
 const fm = n => ((+n || 0) < -0.5 ? '−' : '') + grp(n);
 const fmi = n => ((+n || 0) < -0.5 ? '-' : '') + grp(n);
 const num = v => { const n = parseFloat(String(v ?? '').replace(/[\s ]/g, '').replace(',', '.').replace('−', '-')); return Number.isFinite(n) ? n : 0; };
-// a money amount typed by hand: digits with spaces and one decimal mark, else NaN (so a typo is refused, not saved as 0)
-const amt = v => { const s = String(v ?? '').replace(/\s/g, ''); return /^\d+([.,]\d+)?$/.test(s) ? +s.replace(',', '.') : NaN; };
+// a money amount typed by hand. Spaces go; a dot or a comma before exactly three digits groups thousands («500.000»,
+// «1,500,000» — amounts are kept with at most two decimals, so three digits are never a fraction), one before one or two
+// digits is the decimal mark («12.5», «1.500,50»). Anything else («0.500», «1.50.000») is NaN: a typo is refused, not guessed
+const amt = v => { const s = String(v ?? '').replace(/\s/g, ''), g = s.match(/^[1-9]\d{0,2}(([.,])\d{3})(\2\d{3})*(([.,])\d{1,2})?$/); if (g) return g[5] === g[2] ? NaN : +s.split(g[2]).join('').replace(',', '.'); return /^\d+([.,]\d{1,2})?$/.test(s) ? +s.replace(',', '.') : NaN; };
+const amt0 = v => String(v ?? '').trim() === '' ? 0 : amt(v); // an amount that may be left empty (= 0)
+const qn = v => { const s = String(v ?? '').replace(/\s/g, ''); return /^\d+([.,]\d+)?$/.test(s) ? +s.replace(',', '.') : NaN; }; // a counted quantity
 const sum = (a, f) => a.reduce((s, x) => s + (+f(x) || 0), 0);
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -88,6 +92,7 @@ if (!$('#rail')) {
 const main = $('#main'), nav = $('#nav'), rail = $('#rail'), drawer = $('#drawer'), sheet = $('#sheet'), sbox = $('#sbox');
 
 const isBoss = () => S.role === 'rahbar' || S.role === 'operator';
+const isRahbar = () => S.role === 'rahbar';
 const sName = id => M.staff.get(id)?.name || '—';
 const cName = id => M.clients.get(id)?.name || '—';
 const isMine = c => !!c && !!S.me && (c.agent_id === S.me.id || c.agent2_id === S.me.id);
@@ -125,20 +130,42 @@ async function fn(name, body) {
   if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch (e) { } throw new Error(errText({ message: m })); }
   return data;
 }
+/* a new record gets its id here, on the phone, when its window opens: if the answer is lost and «Saqlash» is pressed
+   again, the server sees the same id and keeps one copy. Once it is saved, the next record gets a new id. */
+const newId = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+const nid = () => S.nid || (S.nid = newId());
+// a new row of a table: if it is refused but a row with its id is there, the first sending was saved (its answer was lost)
+async function addRow(tbl, row) {
+  const id = nid(), { error } = await sb.from(tbl).insert({ ...row, id });
+  if (error) {
+    const was = (await sb.from(tbl).select('*').eq('id', id).maybeSingle()).data;
+    if (!was) throw new Error(errText(error));
+    // the first sending went through: it stands; if the amount, shop or method was changed since, saying «saved» would be untrue
+    if ((row.amount != null && Math.abs(+was.amount - +row.amount) > 0.001) || ['client_id', 'method'].some(k => k in row && (was[k] ?? null) !== (row[k] ?? null)))
+      throw new Error(`Bu yozuv avval saqlangan${was.amount != null ? ` (${fm(was.amount)} so'm)` : ''}. Boshqasi kerak bo'lsa, oynani yopib, yangisini kiriting`);
+  }
+  S.nid = null; return id;
+}
+// a new document through its server function, with its id (the server returns the one already written)
+async function rpcOnce(name, p) { const r = await q(sb.rpc(name, { p: { ...p, rid: nid() } })); S.nid = null; return r; }
 
 /* ---------- toasts, confirm, sheets ---------- */
 function toast(t, err) { const d = document.createElement('div'); if (err) d.className = 'e'; d.innerHTML = `<span>${esc(t)}</span><button aria-label="Yopish">×</button>`; d.querySelector('button').onclick = () => d.remove(); $('#toast').append(d); setTimeout(() => d.remove(), err ? 7000 : 3500); }
 function ask(t) { return new Promise(res => { $('#askT').textContent = t; $('#ask').hidden = false; const done = v => { $('#ask').hidden = true; res(v); }; $('#askY').onclick = () => done(true); $('#askN').onclick = () => done(false); }); }
-function openSheet(html) { sbox.innerHTML = html; sheet.hidden = false; document.body.classList.add('lock'); }
+function openSheet(html) { S.nid = null; sbox.innerHTML = html; sheet.hidden = false; document.body.classList.add('lock'); }
 function closeSheet() { const f = S.onClose; S.onClose = null; f?.(); sheet.hidden = true; sbox.innerHTML = ''; document.body.classList.remove('lock'); }
-sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) closeSheet(); });
+// closed by hand: not while it is saving (closed then, it could be written again in a new window)
+const tryClose = () => S.saving ? toast("Saqlanmoqda, kuting…", 1) : closeSheet();
+sheet.addEventListener('click', e => { if (e.target === sheet) tryClose(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) tryClose(); });
 const shHead = t => `<div class="sh-h"><h2>${esc(t)}</h2><button class="x" data-a="close" aria-label="Yopish">×</button></div>`;
 // while saving, every button of the sheet's footer is off (a second button cannot send the same thing again)
+// «… o'zgargan: oynani yopib, qayta oching»: the window is closed and the lists are read again
+const staleWin = e => /o'zgargan: oynani yopib/.test(e?.message || '');
 async function busy(btn, f) {
   const box = btn?.closest('.sh-f'), bs = (box ? [...box.querySelectorAll('button')] : btn ? [btn] : []).filter(b => !b.disabled);
-  bs.forEach(b => { b.disabled = true; });
-  try { return await f(); } catch (e) { toast(errText(e), 1); } finally { bs.forEach(b => { b.disabled = false; }); }
+  bs.forEach(b => { b.disabled = true; }); S.saving = true;
+  try { return await f(); } catch (e) { toast(errText(e), 1); if (staleWin(e)) { S.saving = false; closeSheet(); await load('orders', 'clients').catch(() => { }); render(); } } finally { S.saving = false; bs.forEach(b => { b.disabled = false; }); }
 }
 
 /* ---------- GPS: real, or simulated in test mode ---------- */
@@ -857,13 +884,13 @@ function itemsHtml(list, { editPrice = false, ro = false, only = false, stock = 
         : `<input class="pr" inputmode="numeric" aria-label="Narx" value="${fmi(pr)}"${editPrice && !ro ? '' : ` readonly tabindex="-1"${pr % 1 ? ` data-v="${pr}"` : ''}`}>`}
       <div class="step"><button type="button" data-a="qm" aria-label="Kamaytirish"${ro ? ' disabled' : ''}>−</button><input class="q" inputmode="numeric" aria-label="Soni" value="${qv || ''}" placeholder="0"${ro ? ' readonly' : ''}><button type="button" data-a="qp" aria-label="Ko'paytirish"${ro ? ' disabled' : ''}>+</button></div></div>`; }).join('')}</div>`;
 }
-const readItems = (keepZero = false) => { const bm = !!$('#o_bm')?.checked; return $$('.it', sbox).map(r => ({ product_id: r.dataset.p, qty: num($('.q', r).value), price: num($('.pr', r)?.value), ...(bm ? { bonus: num($('.bq', r)?.value) } : {}) })).filter(i => keepZero || i.qty > 0 || i.bonus > 0); };
+const readItems = (keepZero = false) => { const bm = !!$('#o_bm')?.checked; return $$('.it', sbox).map(r => ({ product_id: r.dataset.p, qty: num($('.q', r).value), price: amt0($('.pr', r)?.value), ...(bm ? { bonus: num($('.bq', r)?.value) } : {}) })).filter(i => keepZero || i.qty > 0 || i.bonus > 0); };
 function recalc() {
   let t = 0; const pc = promoCtx();
   if (pc) t = promoShow(pc);
-  else for (const r of $$('.it', sbox)) { const qv = num($('.q', r).value), pi = $('.pr', r); r.classList.toggle('has', qv !== 0); t += qv * num(pi?.dataset.v ?? pi?.value); } // data-v: a price with tiyins, shown rounded
+  else for (const r of $$('.it', sbox)) { const qv = num($('.q', r).value), pi = $('.pr', r); r.classList.toggle('has', qv !== 0); t += qv * (amt0(pi?.dataset.v ?? pi?.value) || 0); } // data-v: a price with tiyins, shown rounded
   const el = $('#o_tot'); if (el) el.textContent = fm(t);
-  const rest = $('#d_rest'); if (rest) { const r = t - num($('#pc')?.value) - num($('#pt')?.value) - num($('#pk')?.value);
+  const rest = $('#d_rest'); if (rest) { const r = t - (amt0($('#pc')?.value) || 0) - (amt0($('#pt')?.value) || 0) - (amt0($('#pk')?.value) || 0);
     rest.innerHTML = r > 0.5 ? `Qarzga qoladi: <b class="red">${fm(r)} so'm</b>` : r < -0.5 ? `Ortiqcha to'lov (eski qarzga): <b class="grn">${fm(-r)} so'm</b>` : '<b class="grn">To\'liq to\'landi</b>'; }
   return t;
 }
@@ -871,7 +898,8 @@ function orderSheet(id, preset = {}) {
   const o = id ? D.orders.find(x => x.id === id) : null, ag = S.role === 'agent';
   // only the owner changes an order with something given by permission; a supervisor only reads
   const lockM = !!o?.manual && S.role === 'operator';
-  const ro = (ag && !!o && (o.status !== 'new' || o.agent_id !== S.me.id)) || S.role === 'supervisor' || lockM || (!!o && o.status === 'delivered' && !isBoss());
+  // a delivered order is fixed only by the owner, with a reason (the operator and the rest only read it)
+  const ro = (ag && !!o && (o.status !== 'new' || o.agent_id !== S.me.id)) || S.role === 'supervisor' || lockM || (!!o && o.status === 'delivered' && !isRahbar());
   S.od = { id: o?.id || '', client_id: o?.client_id || preset.client_id || '', pcid: o?.client_id || preset.client_id || '', pick: '', ro, req: o ? '' : preset.req || '', o };
   const oldO = !!o && itemsOf(o).length > 0 && !itemsOf(o).some(i => i.base_price != null); // written before promotions: stays without them
   const editPrice = !ag || !!D.settings.agent_price, pOn = HAS.promo && !ro && !oldO;
@@ -882,18 +910,20 @@ function orderSheet(id, preset = {}) {
     ${o ? `<div>${badge(o.status)}</div>` : ''}
     <div class="fld"><span>Mijoz</span><div class="pick" id="o_pick">${pickHtml()}</div></div>
     <div class="row2"><label class="fld"><span>Sana</span><input type="date" id="o_date" value="${esc(o?.date || today())}"${ro ? ' readonly' : ''}></label>
-    ${isBoss() ? `<label class="fld"><span>Holat</span><select id="o_st"${ro ? ' disabled' : ''}>${opts(Object.entries(ST).filter(([k]) => k !== 'delivered' || o?.status === 'delivered'), o?.status || 'new')}</select></label>` : ''}</div>
+    ${isBoss() ? `<label class="fld"><span>Holat</span><select id="o_st"${ro || o?.status === 'delivered' ? ' disabled' : ''}>${opts(Object.entries(ST).filter(([k]) => (k !== 'delivered' && k !== 'cancelled') || o?.status === k), o?.status || 'new')}</select></label>` : ''}</div>
     ${isBoss() ? `<div class="row2"><label class="fld"><span>Agent</span><select id="o_ag"${ro ? ' disabled' : ''}>${opts(staffBy('agent').map(s => [s.id, s.name]), o?.agent_id || '', "Mijozning agenti")}</select></label><label class="fld"><span>Dostavshik</span><select id="o_dr"${ro ? ' disabled' : ''}>${opts(staffBy('driver').map(s => [s.id, s.name]), o ? o.driver_id || '' : M.clients.get(preset.client_id)?.driver_id || '', 'Biriktirilmagan')}</select></label></div>` : ''}
     <div class="fld"><span>Mahsulotlar</span>${itemsHtml(lines, { editPrice, ro, bonus: pOn && isBoss(), notes: ro ? savedNotes(o) : null })}</div>
     ${HAS.promo ? `<div id="o_promo" class="promo" aria-live="polite">${ro ? savedPromo(o) : ''}</div>${pOn ? promoCtl(o) : ''}` : ''}${lockM ? '<p class="note" style="margin:0">Bu buyurtmada ruxsat bilan chegirma yoki bonus bor: uni faqat rahbar o\'zgartiradi yoki o\'chiradi.</p>' : ''}
     ${S.od.req ? `<p class="note" style="margin:0">Telegram'dan xabar: «${esc(preset.note || '')}». Mahsulotlarni shunga qarab kiriting; saqlangach, do'konga «Buyurtmangiz yozildi» xabari boradi.</p>` : ''}
     <label class="fld"><span>Izoh</span><textarea id="o_note" rows="2"${ro ? ' readonly' : ''}>${esc(o?.note || (preset.req ? 'Telegram: ' + (preset.note || '') : ''))}</textarea></label>
     ${o?.status === 'cancelled' && o.cancel_reason ? `<p class="note red">Bekor qilish sababi: ${esc(o.cancel_reason)}</p>` : ''}
+    ${o?.fix_note ? `<p class="note">Rahbar tuzatgan: ${esc(o.fix_note)}</p>` : ''}
+    ${o?.status === 'delivered' && !ro ? `<label class="fld"><span>Tuzatish sababi (majburiy)</span><input id="o_fix" placeholder="Nega o'zgartirilyapti"></label><p class="mut" style="margin:-6px 0 0;font-size:13px">Yetkazilgan buyurtma: o'zgarish sababi va avvalgi miqdorlar jurnalga yoziladi. Mol qaytgan bo'lsa, «Qaytarish» yozing.</p>` : ''}
     ${o?.photo_visit ? '<div class="fld"><span>Topshirish rasmi</span><div class="phbox" id="o_ph"><small class="mut">Yuklanmoqda…</small></div></div>' : ''}
     ${o ? `<p class="mut" style="font-size:13px;margin:0">Yaratildi: ${tm(o.created_at)}${o.created_by ? ' · ' + esc(sName(o.created_by)) : ''}${o.updated_at ? `<br>Oxirgi o'zgarish: ${tm(o.updated_at)}${o.updated_by ? ' · ' + esc(sName(o.updated_by)) : ''}` : ''}${o.delivered_at ? `<br>Yetkazildi: ${tm(o.delivered_at)}${o.delivered_by ? ' · ' + esc(sName(o.delivered_by)) : ''}` : ''}</p>` : ''}
   </div><div class="sh-f"><span class="tot">Jami: <b id="o_tot">0</b> so'm</span>
     ${o && isBoss() && o.status !== 'delivered' && !lockM ? `<button class="btn danger" data-a="oDel" data-id="${esc(o.id)}">O'chirish</button>` : ''}
-    ${o && ag && !ro && o.status === 'new' ? `<button class="btn danger" data-a="oCancel" data-id="${esc(o.id)}">Bekor qilish</button>` : ''}
+    ${o && ((ag && !ro && o.status === 'new') || (isBoss() && !lockM && ACTIVE.includes(o.status)) || (isRahbar() && o.status === 'delivered')) ? `<button class="btn danger" data-a="oCancel" data-id="${esc(o.id)}">Bekor qilish</button>` : ''}
     ${o && isBoss() && ACTIVE.includes(o.status) ? `<button class="btn" data-a="dOpen" data-id="${esc(o.id)}">Yetkazildi…</button>` : ''}
     ${o && o.status === 'delivered' && (isBoss() || (ag && o.agent_id === S.me.id)) ? `<button class="btn" data-a="oRet" data-id="${esc(o.id)}">Qaytarish</button>` : ''}
     ${ro ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="oSave">Saqlash</button>`}</div>`);
@@ -901,13 +931,16 @@ function orderSheet(id, preset = {}) {
   recalc();
   if (o?.photo_visit) sb.from('visits').select('*').eq('id', o.photo_visit).maybeSingle().then(({ data: v }) => { const el = $('#o_ph'); if (!el) return;
     el.innerHTML = v?.photo ? `<img data-ph="${esc(v.photo)}" alt="Topshirish rasmi"><small>${tm(v.at)} · ${esc(sName(v.staff_id))}<br>${vBadge(v)}</small>`
-      : v ? `<small class="mut">Rasm joy bo'shatish uchun o'chirilgan.<br>${tm(v.at)} · ${esc(sName(v.staff_id))}</small> ${vBadge(v)}` : '<small class="mut">Rasm topilmadi</small>'; fillPhotos(); });
+      : v ? `<small class="mut">${v.phash ? "Rasm joy bo'shatish uchun o'chirilgan." : 'Rasmsiz'}<br>${tm(v.at)} · ${esc(sName(v.staff_id))}</small> ${vBadge(v)}` : '<small class="mut">Rasm topilmadi</small>'; fillPhotos(); });
 }
 async function oSave(btn) {
   const d = S.od, items = readItems();
   if (!d.client_id) return toast('Mijozni tanlang', 1);
+  if (items.some(i => Number.isNaN(i.price))) return toast("Narxni to'g'ri yozing: masalan 12000 yoki 12 000", 1);
   if (!items.length) return toast('Kamida bitta mahsulot sonini kiriting', 1);
-  const p = { id: d.id || null, client_id: d.client_id, date: $('#o_date').value || today(), items, note: $('#o_note').value.trim() };
+  // seen: the version this window showed; if someone changed the order since, the server refuses (no silent overwrite)
+  const p = { id: d.id || null, client_id: d.client_id, date: $('#o_date').value || today(), items, note: $('#o_note').value.trim(), ...(d.id && d.o ? { seen: d.o.updated_at || d.o.created_at } : {}) };
+  if ($('#o_fix')) { p.reason = $('#o_fix').value.trim(); if (!p.reason) { $('#o_fix').focus(); return toast('Tuzatish sababini yozing', 1); } }
   if (isBoss()) Object.assign(p, { agent_id: $('#o_ag').value, driver_id: $('#o_dr').value, status: $('#o_st').value });
   const pf = promoForm();
   if (pf) {
@@ -917,7 +950,7 @@ async function oSave(btn) {
   }
   await busy(btn, async () => {
     // for a shop's Telegram message the order is written and the message closed in one step (never two orders for it)
-    await q(d.req ? sb.rpc('order_from_request', { rid: d.req, p }) : sb.rpc('save_order', { p }));
+    await (d.req ? q(sb.rpc('order_from_request', { rid: d.req, p: { ...p, rid: nid() } })) : rpcOnce('save_order', p));
     if (d.req) notifyShop('request', d.req, d.client_id);
     closeSheet(); toast(d.id ? 'Buyurtma saqlandi' : 'Buyurtma yozildi'); await load('orders', 'debts', 'stock', ...(d.req ? ['reqs'] : [])); render();
   });
@@ -937,8 +970,9 @@ function deliverSheet(id) {
     ${HAS.promo ? `<div id="o_promo" class="promo" aria-live="polite"></div>${o.manual ? `<p class="mut" style="margin:0;font-size:13px">${savedPromo(o)}</p>` : ''}` : ''}
     <div class="fld"><span>Olingan pul</span><div class="pays">
       <label class="fld"><span>Naqd</span><input id="pc" inputmode="numeric" placeholder="0"></label>
-      <label class="fld"><span>O'tkazma</span><input id="pt" inputmode="numeric" placeholder="0"></label>
-      <label class="fld"><span>Click / Payme</span><input id="pk" inputmode="numeric" placeholder="0"></label></div></div>
+      ${isBoss() ? `<label class="fld"><span>O'tkazma</span><input id="pt" inputmode="numeric" placeholder="0"></label>
+      <label class="fld"><span>Click / Payme</span><input id="pk" inputmode="numeric" placeholder="0"></label>` : ''}</div>
+      ${isBoss() ? '' : `<p class="mut" style="margin:6px 0 0;font-size:13px">O'tkazma yoki Click bo'lsa, izohga yozing: ofis pul bankka tushganda kiritadi.</p>`}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" type="button" data-a="dAllCash">Hammasi naqd</button><button class="btn sm" type="button" data-a="dAllDebt">Hammasi qarzga</button></div>
     <p id="d_rest" style="margin:0"></p>
     <label class="fld"><span>Izoh</span><textarea id="o_note" rows="2">${esc(o.note || '')}</textarea></label></div>
@@ -949,15 +983,25 @@ async function dSave(btn) {
   const d = S.dl, o = D.orders.find(x => x.id === d.id), items = readItems(true), ph = S.ph?.photo;
   if (!items.some(i => i.qty > 0) && !(o.bonus_manual && itemsOf(o).length)) return toast("Miqdor kiritilmagan. Buyurtma bekor bo'lsa, «Bekor qilish»ni bosing", 1);
   if (d.need && !ph && !d.visit) return toast('Topshirish rasmini oling: «Kamerani ochish»', 1);
-  const pays = { cash: num($('#pc').value), transfer: num($('#pt').value), click: num($('#pk').value) };
+  const pays = { cash: amt0($('#pc').value), transfer: amt0($('#pt')?.value), click: amt0($('#pk')?.value) };
+  if (Object.values(pays).some(v => !Number.isFinite(v))) return toast("Summani to'g'ri yozing: masalan 500000 yoki 500 000", 1);
+  // more than ordered is a new order (the server refuses it too)
+  const over = isBoss() ? null : items.find(i => i.qty > (+itemsOf(d.o).find(x => x.product_id === i.product_id)?.qty || 0));
+  if (over) return toast(`«${pShort(over.product_id)}»: buyurtmada ${fm(+itemsOf(d.o).find(x => x.product_id === over.product_id)?.qty || 0)} ta. Ko'prog'iga yangi buyurtma yozing`, 1);
   if (Object.values(pays).some(v => v < 0)) return toast("To'lov manfiy bo'lishi mumkin emas", 1);
   await busy(btn, async () => {
     if (ph && !d.visit) {
       if (!d.path) d.path = await uploadPhoto(ph);
-      const p = d.pos, v = await q(sb.from('visits').insert({ client_id: o.client_id, kind: 'delivery', order_id: o.id, lat: p?.lat ?? null, lng: p?.lng ?? null, accuracy: p ? Math.round(p.acc) : null, photo: d.path, phash: ph.bits }).select('id').single());
-      d.visit = v.id; // kept: if the next step fails, a retry reuses this photo instead of tripping the "photo already used" check
+      const p = d.pos;
+      d.visit = await addRow('visits', { client_id: o.client_id, kind: 'delivery', order_id: o.id, lat: p?.lat ?? null, lng: p?.lng ?? null, accuracy: p ? Math.round(p.acc) : null, photo: d.path, phash: ph.bits });
+      // kept: if the next step fails, a retry reuses this photo instead of tripping the "photo already used" check
     }
-    await q(sb.rpc('deliver_order', { p: { id: o.id, items: items.map(i => ({ product_id: i.product_id, qty: i.qty })), pays, note: $('#o_note').value.trim(), visit_id: d.visit } }));
+    const sent = d.sent; d.sent = true;
+    try { await q(sb.rpc('deliver_order', { p: { id: o.id, seen: d.o.updated_at || d.o.created_at, items: items.map(i => ({ product_id: i.product_id, qty: i.qty })), pays, note: $('#o_note').value.trim(), visit_id: d.visit } })); }
+    catch (e) { // pressed again after a lost answer: the first sending delivered it
+      const x = sent && (await sb.from('orders').select('status, delivered_by').eq('id', o.id).maybeSingle()).data;
+      if (!(x && x.status === 'delivered' && x.delivered_by === S.me?.id)) throw e;
+    }
     notifyShop('order', o.id, o.client_id);
     closeSheet(); toast(`Yetkazildi: ${o.no}`); await load('orders', 'debts', 'visits', 'pays', 'cash', 'stock'); render();
   });
@@ -965,6 +1009,7 @@ async function dSave(btn) {
 function cancelSheet(id) {
   const o = D.orders.find(x => x.id === id); S.onClose?.(); S.onClose = null;
   openSheet(`${shHead('Buyurtmani bekor qilish')}<div class="sh-b"><p style="margin:0"><b>${esc(cName(o.client_id))}</b> · ${esc(o.no)} · ${fm(o.total)} so'm</p>
+    ${o.status === 'delivered' ? `<p class="note" style="margin:0">Yetkazilgan buyurtma bekor qilinsa, mollar omborga qaytgan hisoblanadi va do'kon qarzi kamayadi; olingan to'lovlar qoladi. Faqat xato yozilgan bo'lsa bekor qiling; mol qaytsa — «Qaytarish» yozing.</p>` : ''}
     <label class="fld"><span>Sababi</span><select id="cr">${opts(rsn('cancel').map(x => [x, x]), rsn('cancel')[0])}</select></label>
     <label class="fld"><span>Izoh</span><textarea id="crn" rows="2"></textarea></label></div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Ortga</button><button class="btn pri" data-a="oCancelSave" data-id="${esc(o.id)}">Bekor qilish</button></div>`);
@@ -1038,14 +1083,16 @@ const rHint = k => k === 'exchange' ? "Almashtirish: yaroqsiz mol o'rniga shunch
 async function rtSave(btn, done) {
   const d = S.od, items = readItems();
   if (!d.client_id) return toast('Mijozni tanlang', 1);
+  if (items.some(i => Number.isNaN(i.price))) return toast("Narxni to'g'ri yozing: masalan 12000 yoki 12 000", 1);
   if (!items.length) return toast('Kamida bitta mahsulot sonini kiriting', 1);
   const p = { id: d.id || null, client_id: d.client_id, order_id: d.order_id || null, kind: $('#r_kind').value, reason: $('#r_reason').value, note: $('#r_note').value.trim(), items };
   if (isBoss()) Object.assign(p, { driver_id: $('#o_dr').value, restock: $('#r_restock').checked, date: $('#r_date').value || today(), done: !!done });
   if (done && !(await ask(`Mollar qaytib keldimi?${p.kind === 'return' ? ` Do'kon qarzi ${fm(recalc())} so'mga kamayadi.` : ''}`))) return;
-  await busy(btn, async () => { await q(sb.rpc('save_return', { p })); closeSheet(); toast(done ? 'Qabul qilindi' : d.id ? 'Saqlandi' : 'Qaytarish yozildi'); await load('rets', 'debts', 'stock', 'rep'); render(); });
+  await busy(btn, async () => { await rpcOnce('save_return', p); closeSheet(); toast(done ? 'Qabul qilindi' : d.id ? 'Saqlandi' : 'Qaytarish yozildi'); await load('rets', 'debts', 'stock', 'rep'); render(); });
 }
 async function rtFinish(id, btn) {
   const items = readItems(true), r = D.rets.find(x => x.id === id), was = new Map((r?.return_items || []).map(i => [i.product_id, +i.qty]));
+  if (items.some(i => Number.isNaN(i.price))) return toast("Narxni to'g'ri yozing: masalan 12000 yoki 12 000", 1);
   if (!items.some(i => i.qty > 0)) return toast("Miqdor kiritilmagan. Qaytarish bo'lmasa, «Bekor qilish»ni bosing", 1);
   if (items.some(i => i.qty < 0)) return toast("Miqdor manfiy bo'lishi mumkin emas", 1);
   const over = items.find(i => i.qty > (was.get(i.product_id) || 0) + 1e-9);
@@ -1222,6 +1269,7 @@ function clientSheet(id) {
   const rq = c.req || {}, rf = (k, t, v = rq[k]) => `<label class="fld"><span>${t}</span><input id="c_r_${k}" value="${esc(v || '')}"></label>`;
   const dayBox = (cls, sel) => `<div class="days">${DAYS.map((d, i) => `<label class="chk"><input type="checkbox" class="${cls}" value="${i + 1}"${(sel || []).map(Number).includes(i + 1) ? ' checked' : ''}> ${d}</label>`).join('')}</div>`;
   const myDays = id && !boss ? cDays(c, S.me.id) : [];
+  S.cver = id ? c.updated_at ?? null : null; // the card's version this window shows (sent back when saved)
   openSheet(`${shHead(id ? c.name : 'Yangi mijoz')}<div class="sh-b">
     <label class="fld"><span>Do'kon nomi</span><input id="c_name" value="${esc(c.name)}" required></label>
     <div class="row2"><label class="fld"><span>Firma (yuridik nomi)</span><input id="c_firm" value="${esc(c.firm || '')}"></label><label class="fld"><span>Toifa</span><select id="c_cat2">${opts(D.cats.filter(x => x.active || x.id === c.category_id).map(x => [x.id, x.name]), c.category_id || '', '—')}</select></label></div>
@@ -1541,7 +1589,7 @@ async function mvSave(key, btn) {
     const plus = $('#mv_mode').dataset.mode === 'plus', a = amt($('#mv_real').value), note = $('#mv_note').value.trim() || MVM[plus ? 'plus' : 'minus'].n;
     if (!(a > 0)) return toast('Summani kiriting', 1);
     if (!(await ask(`${boxName(bid)}: ${plus ? 'ortiqcha' : 'kamomad'} ${fm(a)} so'm. Yozilsinmi?`))) return;
-    return busy(btn, async () => { await q(sb.from('cash_moves').insert({ amount: a, date: today(), note, ...(plus ? { to_id: bid } : { from_id: bid }) })); closeSheet(); toast('Saqlandi'); await load('moves', 'boxrep'); render(); });
+    return busy(btn, async () => { await addRow('cash_moves', { amount: a, date: today(), note, ...(plus ? { to_id: bid } : { from_id: bid }) }); closeSheet(); toast('Saqlandi'); await load('moves', 'boxrep'); render(); });
   }
   if (kind === 'fix') {
     const real = amt($('#mv_real').value); if (!(real >= 0)) return toast("Summani to'g'ri yozing", 1);
@@ -1561,7 +1609,7 @@ async function mvSave(key, btn) {
     if (row.from_id && row.from_id === row.to_id) return toast("Kassaning o'ziga o'tkazib bo'lmaydi", 1);
     if (kind !== 'move' && !row.note) return toast('Izohga kim va nima uchun ekanini yozing', 1);
   }
-  await busy(btn, async () => { await q(eid ? sb.from('cash_moves').update(row).eq('id', eid) : sb.from('cash_moves').insert(row)); closeSheet(); toast(eid ? "O'zgartirildi" : 'Saqlandi'); await load('moves', 'boxrep'); render(); });
+  await busy(btn, async () => { await (eid ? q(sb.from('cash_moves').update(row).eq('id', eid)) : addRow('cash_moves', row)); closeSheet(); toast(eid ? "O'zgartirildi" : 'Saqlandi'); await load('moves', 'boxrep'); render(); });
 }
 
 /* ---------- cash differences ---------- */
@@ -1604,14 +1652,11 @@ function issueSheet(x = null, o = {}) {
 function isVals() {
   const e = $('#is_ex').value.trim().replace('−', '-'), a = $('#is_ac').value.trim(), kind = $('#is_kind').dataset.kind;
   const neg = $('#is_ex').readOnly && e.startsWith('-'), ex = neg ? -amt(e.slice(1)) : amt(e), ac = amt(a);
-  // 100.000 or 100,000 is read as 100: most likely a hundred thousand was meant
-  const dots = [e, a].some(v => /^\d{1,3}[.,]\d{3}$/.test(v.replace(/\s/g, '')));
-  const ok = Number.isFinite(ex) && ac >= 0 && !dots;
-  return { ok, ex, ac, kind, dots, d: ok ? Math.round((ac - ex) * 100) / 100 : 0 };
+  const ok = Number.isFinite(ex) && ac >= 0;
+  return { ok, ex, ac, kind, d: ok ? Math.round((ac - ex) * 100) / 100 : 0 };
 }
 function isRes() {
-  const el = $('#is_res'); if (!el) return; const { ok, ex, ac, kind, d, dots } = isVals();
-  if (dots) { el.className = 'note warn'; el.textContent = "Summani nuqta yoki vergulsiz yozing: 100 000 (yuz ming) — bo'sh joy bilan yoki 100000."; return; }
+  const el = $('#is_res'); if (!el) return; const { ok, ex, ac, kind, d } = isVals();
   if (!ok) { el.className = 'note'; el.textContent = "Ikkala summani yozing: qancha bo'lishi kerak edi va haqiqatda qancha chiqdi."; return; }
   if (!d) { el.className = 'note'; el.textContent = "Farq yo'q: summalar bir xil."; return; }
   if ((d < 0) !== (kind === 'short')) { el.className = 'note warn'; el.textContent = d < 0 ? 'Haqiqatda kam chiqdi — bu kamomad: yuqorida «Kam chiqdi»ni tanlang.' : "Haqiqatda ko'p chiqdi — bu ortiqcha: yuqorida «Ko'p chiqdi»ni tanlang."; return; }
@@ -1619,8 +1664,7 @@ function isRes() {
   el.innerHTML = `Kerak edi <b>${fm(ex)}</b> so'm, haqiqatda <b>${fm(ac)}</b> so'm — <b>${fm(Math.abs(d))} so'm ${d < 0 ? 'kam chiqdi (kamomad)' : "ko'p chiqdi (ortiqcha)"}</b>.`;
 }
 async function isSave(btn) {
-  const { ok, ex, ac, kind, d, dots } = isVals();
-  if (dots) return toast("Summani nuqtasiz yozing: 100 000", 1);
+  const { ok, ex, ac, kind, d } = isVals();
   if (!ok) return toast('Ikkala summani yozing', 1);
   if (!d) return toast("Farq yo'q: summalar bir xil", 1);
   if ((d < 0) !== (kind === 'short')) return toast(d < 0 ? 'Bu kamomad: «Kam chiqdi»ni tanlang' : "Bu ortiqcha: «Ko'p chiqdi»ni tanlang", 1);
@@ -1633,7 +1677,7 @@ async function isSave(btn) {
   if (!p.box) return toast('Kassani tanlang', 1);
   const yellow = 'reason_kind' in p ? !!p.reason_kind : !!S.iss.rk;
   if (!(await ask(`Kerak edi ${fm(ex)} so'm, haqiqatda ${fm(ac)} so'm. ${d < 0 ? 'Kamomad' : 'Ortiqcha'}: ${fm(Math.abs(d))} so'm. «${boxName(p.box)}» shunga tuzatiladi, farq «Kassa farqlari»da ${yellow ? 'sariq' : 'qizil'} bo'lib turadi.${S.role !== 'rahbar' && !p.id ? " Saqlangandan keyin uni faqat rahbar o'zgartira oladi" + (yellow ? '.' : ' (sababini siz bir marta tanlashingiz mumkin).') : ''} Saqlansinmi?`))) return;
-  await busy(btn, async () => { await q(sb.rpc('cash_issue_save', { p })); closeSheet(); toast(p.id ? "O'zgartirildi" : 'Kassa farqi yozildi'); await load('iss', 'moves', 'boxrep'); render(); });
+  await busy(btn, async () => { await (p.id ? q(sb.rpc('cash_issue_save', { p })) : rpcOnce('cash_issue_save', p)); closeSheet(); toast(p.id ? "O'zgartirildi" : 'Kassa farqi yozildi'); await load('iss', 'moves', 'boxrep'); render(); });
 }
 const issHead = x => `<p class="note" style="margin:0">${dFull(x.date)} · ${esc(boxName(x.cashbox_id))}: ${issDiff(x) < 0 ? 'kamomad' : 'ortiqcha'} <b>${fm(Math.abs(issDiff(x)))}</b> so'm${x.driver_id ? ` · dostavshik ${esc(sName(x.driver_id))}` : ''}${x.taker_id ? ` · qabul qildi ${esc(sName(x.taker_id))}` : ''}</p>`;
 function isReasonSheet(id) {
@@ -1954,14 +1998,14 @@ function paySheet(cid = '') {
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="kPaySave">Saqlash</button></div>`);
 }
 async function paySave(btn) {
-  const cid = S.od?.client_id, amt = num($('#p_amt').value);
+  const cid = S.od?.client_id, sumv = amt($('#p_amt').value);
   if (!cid) return toast('Mijozni tanlang', 1);
-  if (!(amt > 0)) return toast('Summani kiriting', 1);
+  if (!(sumv > 0)) return toast('Summani kiriting', 1);
   await busy(btn, async () => {
-    const pr = await q(sb.from('payments').insert({ client_id: cid, amount: amt, date: $('#p_date').value || today(), method: $('#p_m').value, staff_id: $('#p_st').value || null, note: $('#p_note').value.trim() || null,
-      ...(D.boxes.length ? { cashbox_id: $('#p_box').value || null } : {}) }).select('id').single());
-    notifyShop('payment', pr?.id, cid);
-    closeSheet(); toast(`To'lov saqlandi: ${cName(cid)}, ${fm(amt)} so'm`); await load('pays', 'debts', 'cash', 'boxrep'); render();
+    const pid = await addRow('payments', { client_id: cid, amount: sumv, date: $('#p_date').value || today(), method: $('#p_m').value, staff_id: $('#p_st').value || null, note: $('#p_note').value.trim() || null,
+      ...(D.boxes.length ? { cashbox_id: $('#p_box').value || null } : {}) });
+    notifyShop('payment', pid, cid);
+    closeSheet(); toast(`To'lov saqlandi: ${cName(cid)}, ${fm(sumv)} so'm`); await load('pays', 'debts', 'cash', 'boxrep'); render();
   });
 }
 function expSheet(e = null) {
@@ -1977,12 +2021,12 @@ function expSheet(e = null) {
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="kExpSave" data-id="${esc(e?.id || '')}">Saqlash</button></div>`);
 }
 async function expSave(btn, id = '') {
-  const amt = num($('#e_amt').value); if (!(amt > 0)) return toast('Summani kiriting', 1);
+  const sumv = amt($('#e_amt').value); if (!(sumv > 0)) return toast('Summani kiriting', 1);
   if (!$('#e_cat').value) return toast('Xarajat turini tanlang', 1);
   const lit = HAS.road ? num($('#e_lit')?.value) : 0; if (lit < 0) return toast("Litr manfiy bo'lmasin", 1);
-  const row = { category: $('#e_cat').value, date: $('#e_date').value || today(), amount: amt, note: $('#e_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#e_box').value || null } : {}),
+  const row = { category: $('#e_cat').value, date: $('#e_date').value || today(), amount: sumv, note: $('#e_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#e_box').value || null } : {}),
     ...(HAS.road ? { driver_id: $('#e_drv')?.value || null, liters: lit > 0 ? lit : null } : {}) };
-  await busy(btn, async () => { await q(id ? sb.from('expenses').update(row).eq('id', id) : sb.from('expenses').insert(row));
+  await busy(btn, async () => { await (id ? q(sb.from('expenses').update(row).eq('id', id)) : addRow('expenses', row));
     closeSheet(); toast(id ? "Xarajat o'zgartirildi" : 'Xarajat saqlandi'); RD.at = 0; await load('exps', 'boxrep', 'rep', 'pnl'); render(); });
 }
 function handSheet(sid = '') {
@@ -1995,11 +2039,11 @@ function handSheet(sid = '') {
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="kHandSave">Saqlash</button></div>`);
 }
 async function handSave(btn) {
-  const sid = $('#h_st').value, amt = num($('#h_amt').value);
-  if (!sid) return toast('Kim topshirganini tanlang', 1); if (!(amt > 0)) return toast('Summani kiriting', 1);
-  if (amt > onHand(sid) + 0.5 && !(await ask(`${sName(sid)} qo'lida ${fm(onHand(sid))} so'm hisoblangan, siz ${fm(amt)} so'm yozyapsiz. Shunday saqlansinmi?`))) return;
-  await busy(btn, async () => { await q(sb.from('handovers').insert({ staff_id: sid, amount: amt, date: $('#h_date').value || today(), note: $('#h_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#h_box').value || null } : {}) }));
-    closeSheet(); toast(`Qabul qilindi: ${sName(sid)}, ${fm(amt)} so'm`); await load('hands', 'cash', 'boxrep'); render(); });
+  const sid = $('#h_st').value, sumv = amt($('#h_amt').value);
+  if (!sid) return toast('Kim topshirganini tanlang', 1); if (!(sumv > 0)) return toast('Summani kiriting', 1);
+  if (sumv > onHand(sid) + 0.5 && !(await ask(`${sName(sid)} qo'lida ${fm(onHand(sid))} so'm hisoblangan, siz ${fm(sumv)} so'm yozyapsiz. Shunday saqlansinmi?`))) return;
+  await busy(btn, async () => { await addRow('handovers', { staff_id: sid, amount: sumv, date: $('#h_date').value || today(), note: $('#h_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#h_box').value || null } : {}) });
+    closeSheet(); toast(`Qabul qilindi: ${sName(sid)}, ${fm(sumv)} so'm`); await load('hands', 'cash', 'boxrep'); render(); });
 }
 
 /* ---------- stock ---------- */
@@ -2092,7 +2136,7 @@ function spSheet(sid) {
 }
 async function spSave(sid, btn) {
   const a = amt($('#sp_amt').value); if (!(a > 0)) return toast('Summani kiriting', 1);
-  await busy(btn, async () => { await q(sb.from('supplier_payments').insert({ supplier_id: sid, amount: a, date: $('#sp_date').value || today(), note: $('#sp_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#sp_box').value || null } : {}) }));
+  await busy(btn, async () => { await addRow('supplier_payments', { supplier_id: sid, amount: a, date: $('#sp_date').value || today(), note: $('#sp_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#sp_box').value || null } : {}) });
     closeSheet(); toast(`To'lov saqlandi: ${supName(sid)}, ${fm(a)} so'm`); await load('sup', 'spays', 'boxrep'); render(); });
 }
 function recSheet() {
@@ -2109,7 +2153,7 @@ async function recSave(btn) {
   if (!items.length) return toast('Kamida bitta mahsulot miqdorini kiriting', 1);
   if (items.some(i => 'cost' in i && !(i.cost >= 0))) return toast("Narxni raqam bilan yozing, masalan 18 000", 1);
   const p = { date: $('#r_date').value || today(), note: $('#r_note').value.trim(), items, ...(HAS.sup ? { supplier_id: $('#r_sup').value || null, set_cost: $('#r_setc').checked } : {}) };
-  await busy(btn, async () => { await q(sb.rpc('save_receipt', { p })); closeSheet(); toast('Kirim saqlandi'); await load('receipts', 'stock', 'costs', 'sup', 'rep', 'pnl'); render(); });
+  await busy(btn, async () => { await rpcOnce('save_receipt', p); closeSheet(); toast('Kirim saqlandi'); await load('receipts', 'stock', 'costs', 'sup', 'rep', 'pnl'); render(); });
 }
 // goods written off: spoiled, damaged, lost; out of stock, and a loss at purchase cost
 function woSheet() {
@@ -2126,26 +2170,45 @@ async function woSave(btn) {
   const items = readItems().map(i => ({ product_id: i.product_id, qty: i.qty })); if (!items.length) return toast('Kamida bitta mahsulot miqdorini kiriting', 1);
   const over = items.filter(i => { const s = D.stock.get(i.product_id); return i.qty > (s ? s.in - s.out : 0); });
   if (over.length && !(await ask(`${over.map(i => pShort(i.product_id)).join(', ')}: hisobdagi qoldiqdan ko'p. Baribir yozilsinmi?`))) return;
-  await busy(btn, async () => { await q(sb.rpc('save_write_off', { p: { date: $('#w_date').value || today(), reason, note: $('#w_note').value.trim(), items } })); closeSheet(); toast('Hisobdan chiqarildi'); await load('woffs', 'stock', 'rep', 'pnl'); render(); });
+  await busy(btn, async () => { await rpcOnce('save_write_off', { date: $('#w_date').value || today(), reason, note: $('#w_note').value.trim(), items }); closeSheet(); toast('Hisobdan chiqarildi'); await load('woffs', 'stock', 'rep', 'pnl'); render(); });
 }
 // a stock count: what is really in the warehouse; the difference corrects the stock
 function cntSheet() {
   const none = !D.counts.length, first = none && ![...D.stock.values()].some(s => s.in);
+  // orders given to drivers: their goods may be in the van already or still on the shelf; the count asks (finding 6)
+  const dro = D.orders.filter(o => !o.archive && (o.status === 'onway' || (o.status === 'confirmed' && o.driver_id)));
+  const exo = (D.rets || []).filter(r => r.status === 'new' && r.kind === 'exchange' && r.driver_id);
   openSheet(`${shHead('Sanoq (inventarizatsiya)')}<div class="sh-b">
     <p class="mut" style="margin:0;font-size:13px">Ombordagi mollarni sanab, haqiqatda bor sonini yozing; sanalmagan mahsulotni bo'sh qoldiring. Farqi ombor qoldig'ini tuzatadi, kamomad tannarxda zarar bo'lib foydadan ayriladi. Yo'ldagi (dostavshikdagi) mollar hisobga kirmaydi.</p>
     <div class="items">${D.products.filter(p => p.active || (D.stock.get(p.id) && D.stock.get(p.id).in - D.stock.get(p.id).out)).map(p => { const s = D.stock.get(p.id), h = s ? s.in - s.out : 0;
-      return `<div class="it np" data-p="${esc(p.id)}"><div class="it-n"><b>${esc(p.name)}</b><small>Hisobda: ${fm(h)} ${esc(p.unit || 'dona')} <span class="cd"></span></small></div><input class="cq" inputmode="numeric" aria-label="Haqiqatda" placeholder="—" data-h="${h}" style="width:96px;text-align:right"></div>`; }).join('')}</div>
+      return `<div class="it np" data-p="${esc(p.id)}"><div class="it-n"><b>${esc(p.name)}</b><small>Hisobda: <span class="hh">${fm(h)}</span> ${esc(p.unit || 'dona')} <span class="cd"></span></small></div><input class="cq" inputmode="numeric" aria-label="Haqiqatda" placeholder="—" data-h="${h}" data-h0="${h}" style="width:96px;text-align:right"></div>`; }).join('')}</div>
+    ${exo.length ? `<p class="note" style="margin:0">Almashtirish uchun berilgan ${exo.length} ta hujjat bor (${exo.map(r => esc(r.no)).join(', ')}). Ularning mollari mashinaga yuklangan bo'lsa ham, omborda deb qo'shib sanang: almashtirish yakunlanganda ombordan chiqadi.</p>` : ''}
+    ${dro.length ? `<div class="fld"><span>Dostavshiklarga berilgan buyurtmalar: mollari qayerda?</span><div class="items">${dro.map(o => `<div class="it np"><div class="it-n"><b>${esc(o.no)} · ${esc(cName(o.client_id))}</b><small>${esc(sName(o.driver_id))} · ${itemsOf(o).filter(i => +i.qty + +(i.bonus || 0) > 0).map(i => `${esc(pShort(i.product_id))} ${fm(+i.qty + +(i.bonus || 0))}`).join(', ')}</small></div><select class="cnt_o" data-o="${esc(o.id)}" data-st="${esc(o.status)}" aria-label="Qayerda">${opts([['', '— tanlang —'], ['shelf', 'Omborda'], ['van', 'Mashinada']], '')}</select></div>`).join('')}</div></div>` : ''}
     ${none ? `<label class="chk"><input type="checkbox" id="c_open"${first ? ' checked' : ''}> Boshlang'ich qoldiq: ombor ilovada birinchi marta kiritilmoqda (zarar ham, foyda ham hisoblanmaydi)</label>` : ''}
     <label class="fld"><span>Izoh</span><input id="c_note"></label></div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cntSave">Saqlash</button></div>`);
 }
+// «in stock» follows where the drivers' orders are: one loaded but still «confirmed» is out, one «on its way» but on the shelf is in
+function cntWhere() {
+  const adj = new Map();
+  for (const sel of $$('.cnt_o', sbox)) {
+    const o = D.orders.find(x => x.id === sel.dataset.o), st = sel.dataset.st, k = !o ? 0 : sel.value === 'van' && st === 'confirmed' ? -1 : sel.value === 'shelf' && st === 'onway' ? 1 : 0;
+    if (k) for (const i of itemsOf(o)) adj.set(i.product_id, (adj.get(i.product_id) || 0) + k * (+i.qty + +(i.bonus || 0)));
+  }
+  for (const inp of $$('.cq', sbox)) {
+    const r = inp.closest('.it'), h = +inp.dataset.h0 + (adj.get(r.dataset.p) || 0);
+    inp.dataset.h = h; $('.hh', r).textContent = fm(h); inp.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
 async function cntSave(btn) {
-  const items = $$('.cq', sbox).filter(i => i.value.trim() !== '').map(i => ({ product_id: i.closest('.it').dataset.p, actual: amt(i.value), h: +i.dataset.h }));
+  const items = $$('.cq', sbox).filter(i => i.value.trim() !== '').map(i => ({ product_id: i.closest('.it').dataset.p, actual: qn(i.value), h: +i.dataset.h }));
+  const where = {}, wseen = {}; for (const sel of $$('.cnt_o', sbox)) { where[sel.dataset.o] = sel.value; wseen[sel.dataset.o] = sel.dataset.st; }
+  const un = $$('.cnt_o', sbox).find(x => !x.value); if (un) { un.focus(); return toast("Har bir buyurtma uchun mollari qayerdaligini tanlang: omborda yoki mashinada", 1); }
   if (!items.length) return toast('Kamida bitta mahsulotni sanab yozing', 1);
   if (items.some(i => !(i.actual >= 0))) return toast("Miqdorni raqam bilan yozing", 1);
   const opening = !!$('#c_open')?.checked, ds = items.filter(i => Math.abs(i.actual - i.h) > 0.001);
   if (!(await ask(ds.length ? `Farq: ${ds.map(i => `${pShort(i.product_id)} ${i.actual > i.h ? '+' : '−'}${fm(Math.abs(i.actual - i.h))}`).join(', ')}. Ombor qoldig'i ${opening ? "boshlang'ich qoldiq sifatida " : ''}shunga tuzatilsinmi?` : "Farq yo'q: hammasi hisobdagidek. Sanoq yozilsinmi?"))) return;
-  await busy(btn, async () => { await q(sb.rpc('save_stock_count', { p: { note: $('#c_note').value.trim(), opening, items: items.map(i => ({ product_id: i.product_id, actual: i.actual, seen: i.h })) } })); closeSheet(); toast('Sanoq saqlandi'); await load('counts', 'stock', 'rep', 'pnl'); render(); });
+  await busy(btn, async () => { await rpcOnce('save_stock_count', { note: $('#c_note').value.trim(), opening, where, wseen, items: items.map(i => ({ product_id: i.product_id, actual: i.actual, seen: i.h })) }); closeSheet(); toast('Sanoq saqlandi'); await load('counts', 'stock', 'rep', 'pnl'); render(); });
 }function prodSheet(id) {
   const p = id ? M.products.get(id) : { name: '', short: '', unit: 'blok', price: 0, sort: D.products.length + 1, active: true };
   openSheet(`${shHead(id ? p.name : 'Yangi mahsulot')}<div class="sh-b">
@@ -2157,10 +2220,10 @@ async function cntSave(btn) {
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="pSave" data-id="${esc(id || '')}">Saqlash</button></div>`);
 }
 async function prodSave(id, btn) {
-  const name = $('#pr_name').value.trim(), price = num($('#pr_price').value), cost = num($('#pr_cost').value);
+  const name = $('#pr_name').value.trim(), price = amt($('#pr_price').value), cost = amt0($('#pr_cost').value);
   if (!name) return toast('Mahsulot nomini kiriting', 1);
   if (!(price > 0)) return toast('Sotish narxini kiriting', 1);
-  if (cost < 0) return toast("Tannarx manfiy bo'lishi mumkin emas", 1);
+  if (!(cost >= 0)) return toast("Tannarxni to'g'ri yozing: masalan 25000 yoki 25 000", 1);
   if (cost && cost >= price && !(await ask(`Sotish narxi (${fm(price)}) tannarxdan (${fm(cost)}) past yoki teng. Shunday saqlansinmi?`))) return;
   const row = { name, short: $('#pr_short').value.trim() || null, unit: $('#pr_unit').value, price, sort: parseInt($('#pr_sort').value, 10) || 99, active: $('#pr_act').checked };
   await busy(btn, async () => {
@@ -2392,7 +2455,7 @@ function salAdjSheet(sid) {
 }
 async function salAdjSave(sid, btn) {
   const v = amt($('#sa_a').value), a = v * +$('#sa_k').value, note = $('#sa_n').value.trim(); if (!(v > 0)) return toast('Summani yozing', 1); if (!note) return toast('Sababini yozing', 1);
-  await busy(btn, async () => { await q(sb.from('salary_adj').insert({ staff_id: sid, month: S.month, amount: a, note })); closeSheet(); toast('Saqlandi'); await load('sal'); render(); });
+  await busy(btn, async () => { await addRow('salary_adj', { staff_id: sid, month: S.month, amount: a, note }); closeSheet(); toast('Saqlandi'); await load('sal'); render(); });
 }
 function salPaySheet(sid) {
   const r = D.sal.find(x => x.staff_id === sid), rest = r ? +r.total - +r.paid : 0;
@@ -2405,7 +2468,7 @@ function salPaySheet(sid) {
 async function salPaySave(sid, btn) {
   const a = amt($('#spy_a').value); if (!(a > 0)) return toast('Summani kiriting', 1);
   const cat = D.ecats.find(c => /ish haqi/i.test(c.name))?.name || 'Ish haqi';
-  await busy(btn, async () => { await q(sb.from('expenses').insert({ category: cat, amount: a, date: $('#spy_d').value || today(), staff_id: sid, salary_month: S.month, note: $('#spy_n').value.trim() || `${sName(sid)}: ${monthName(S.month)} ish haqi`, ...(D.boxes.length ? { cashbox_id: $('#spy_box').value || null } : {}) }));
+  await busy(btn, async () => { await addRow('expenses', { category: cat, amount: a, date: $('#spy_d').value || today(), staff_id: sid, salary_month: S.month, note: $('#spy_n').value.trim() || `${sName(sid)}: ${monthName(S.month)} ish haqi`, ...(D.boxes.length ? { cashbox_id: $('#spy_box').value || null } : {}) });
     closeSheet(); toast(`To'landi: ${sName(sid)}, ${fm(a)} so'm`); await load('sal', 'exps', 'boxrep', 'rep'); render(); });
 }
 
@@ -2503,7 +2566,7 @@ function promoCtx() {
 const gotText = got => { const m = new Map(); for (const g of got) { const k = (g.pm?.id || '') + '|' + g.pid, x = m.get(k) || { ...g, q: 0, a: 0 }; x.q += g.q; x.a += g.a; m.set(k, x); }
   return [...m.values()].map(g => `${esc(g.pm?.name || 'Bonus')}: ${g.q ? `+${fm(g.q)} × ${esc(pShort(g.pid))}` : `−${fm(g.a)} so'm`}`).join(' · '); };
 function promoShow(pc) {
-  const pv = r => { const pi = $('.pr', r); return num(pi?.dataset.v ?? pi?.value); }; // data-v: the exact price behind a rounded one
+  const pv = r => { const pi = $('.pr', r); return amt0(pi?.dataset.v ?? pi?.value) || 0; }; // data-v: the exact price behind a rounded one
   const lines = $$('.it', sbox).map(r => { const pid = r.dataset.p; return { pid, r, qty: num($('.q', r).value), base: pc.dl ? pc.base.get(pid) ?? pv(r) : pv(r), bonus: pc.dl ? pc.bon.get(pid) || 0 : num($('.bq', r)?.value) }; });
   const res = promoCalc(pc.cid, pc.pool, lines, pc); let t = 0;
   for (const l of lines) {
@@ -3667,7 +3730,7 @@ const A = {
   pmNew: () => promoSheet(''), pmOpen: id => promoSheet(id), pmCopy: id => promoSheet(id, true), pmSave: (id, b) => pmSave(id, b), pmDel: (id, b) => pmDel(id, b),
   grNew: () => grantSheet(''), grOpen: id => grantSheet(id), grSave: (id, b) => grSave(id, b), grDel: (id, b) => grDel(id, b),
   ordOpen: id => ordOpen(id),
-  close: () => closeSheet(),
+  close: () => tryClose(),
   async logout() { track.stop(); await sb?.auth.signOut(); location.hash = ''; location.reload(); },
   ckOpen: () => ckOpen(),
   ckPick(id) { S.ck.cid = id; S.ck.path = null; S.ph.photo = null; S.ph.live = false; cam.close(); ckRender(); },
@@ -3688,7 +3751,7 @@ const A = {
     if (!id) return;
     // the new shop's price list: prices still at the old shop's price change, prices typed by hand stay
     for (const r of $$('.it', sbox)) { const pid = r.dataset.p, pi = $('.pr', r), bp = $('.bp', r); if (!pi) continue;
-      if (Math.abs(num(pi.value) - priceOf(pid, old)) < 0.5) { pi.value = fmi(priceOf(pid, id)); delete pi.dataset.v; } if (bp) bp.textContent = fm(priceOf(pid, id)); }
+      if (Math.abs((amt0(pi.value) || 0) - priceOf(pid, old)) < 0.5) { pi.value = fmi(priceOf(pid, id)); delete pi.dataset.v; } if (bp) bp.textContent = fm(priceOf(pid, id)); }
     const dr = $('#o_dr'), c = M.clients.get(id); if (dr && !dr.value && c?.driver_id && staffBy('driver').some(s => s.id === c.driver_id)) dr.value = c.driver_id;
     if ($('#o_tot')) recalc(); },
   qm(id, b) { const i = $('.q', b.closest('.it')); i.value = Math.max(0, num(i.value) - 1) || ''; recalc(); },
@@ -3712,12 +3775,12 @@ const A = {
     await q(sb.rpc('cancel_return', { rid: id, reason: r })); closeSheet(); toast('Qaytarish bekor qilindi'); await load('rets', 'debts', 'stock', 'rep'); render(); }),
   cRet: id => retSheet('', { client_id: id }),
   oRet: id => retSheet('', { order_id: id }),
-  oCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': '); await q(sb.rpc('set_order_status', { oid: id, st: 'cancelled', reason: r })); closeSheet(); toast('Buyurtma bekor qilindi'); await load('orders', 'stock'); render(); }),
+  oCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': '); await q(sb.rpc('set_order_status', { oid: id, st: 'cancelled', reason: r })); closeSheet(); toast('Buyurtma bekor qilindi'); await load('orders', 'stock', 'debts'); render(); }),
   oOnway: (id, b) => busy(b, async () => { await q(sb.rpc('set_order_status', { oid: id, st: 'onway' })); await load('orders', 'stock'); render(); }),
   dTab(id) { S.f.d.tab = id; render(); },
   dOpen: id => deliverSheet(id),
-  dAllCash() { $('#pc').value = fmi(recalc()); $('#pt').value = ''; $('#pk').value = ''; recalc(); },
-  dAllDebt() { for (const k of ['#pc', '#pt', '#pk']) $(k).value = ''; recalc(); },
+  dAllCash() { $('#pc').value = fmi(recalc()); for (const k of ['#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },
+  dAllDebt() { for (const k of ['#pc', '#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },
   dSave: (id, b) => dSave(b),
   // money
   kPay: id => paySheet(id),
@@ -3894,7 +3957,7 @@ const A = {
       if (row.agent2_id && row.agent2_id === row.agent_id) return toast('Ikkinchi agent birinchisidan boshqa bo\'lsin', 1);
       if (row.debt_limit != null && !(row.debt_limit >= 0)) return toast("Qarz limitini raqam bilan yozing, masalan 2 000 000", 1);
     } else if (!id) row.agent_id = S.me.id;
-    if (id) await q(sb.from('clients').update(row).eq('id', id)); else await q(sb.from('clients').insert(row));
+    if (id) await q(sb.from('clients').update({ ...row, updated_at: S.cver }).eq('id', id)); else await addRow('clients', row);
     closeSheet(); toast(!id && !isBoss() && HAS.eq ? "Saqlandi. Ofis do'konni tekshirib tasdiqlaydi; buyurtma yozaverishingiz mumkin" : 'Saqlandi'); await load('clients'); render();
   }),
   sNew: () => staffSheet(''),
@@ -4003,12 +4066,22 @@ const A = {
   hXls: (id, b) => hXls(b),
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const f = A[b.dataset.a]; if (f) { e.preventDefault(); f(b.dataset.id ?? '', b, e); } });
+// under a money field: how much was understood («= 500 000 so'm»), so a slip is seen before it is saved
+const MONEY = '#pc, #pt, #pk, #p_amt, #e_amt, #h_amt, #pr_price, #pr_cost, #mv_amt, #sp_amt, #spy_a, #sa_a';
+function sumHint(t) {
+  const v = t.value.trim(), a = amt(v); let h = t.parentElement.querySelector('.sumh');
+  if (!h) { h = document.createElement('small'); h.style.cssText = 'display:block;font-size:12px;margin-top:2px'; t.after(h); }
+  h.className = 'sumh ' + (v !== '' && !Number.isFinite(a) ? 'red' : 'mut');
+  h.textContent = v === '' ? '' : Number.isFinite(a) ? `= ${fm(a)} so'm` : "Summani to'g'ri yozing: 500000 yoki 500 000";
+}
 document.addEventListener('input', e => {
   const t = e.target;
+  if (t.matches?.(MONEY)) sumHint(t);
   if (t.id === 'ck_q' && S.ck) { S.ck.q = t.value; ckList(); }
   else if (t.id === 'o_cq' && S.od) { S.od.pick = t.value; $('#o_clist').innerHTML = clistHtml(); }
+  else if (t.classList.contains('cnt_o')) cntWhere();
   else if (t.classList.contains('cq')) { // a stock count: the difference as it is typed
-    const el = $('.cd', t.closest('.it')), v = t.value.trim(), d = v === '' ? 0 : amt(v) - +t.dataset.h;
+    const el = $('.cd', t.closest('.it')), v = t.value.trim(), d = v === '' ? 0 : qn(v) - +t.dataset.h;
     el.className = 'cd ' + (d < 0 ? 'red' : d > 0 ? 'grn' : ''); el.textContent = v === '' || !Number.isFinite(d) ? '' : Math.abs(d) < 0.001 ? '· farq yo\'q' : `· ${d > 0 ? '+' : '−'}${fm(Math.abs(d))}`;
   }
   else if (t.id === 'mv_real') mvDiff();
