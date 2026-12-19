@@ -64,7 +64,7 @@ function rate(r, m) {
 const NAV = {
   rahbar: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['foyda', 'Foyda'], ['hisobot', 'Hisobotlar'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['ishhaqi', 'Ish haqi'], ['malumot', "Ma'lumotnomalar"], ['sozlama', 'Sozlamalar'], ['nazorat', 'Nazorat']],
   operator: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['hisobot', 'Hisobotlar'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['malumot', "Ma'lumotnomalar"]],
-  agent: [['buyurtma', 'Buyurtmalarim'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlarim'], ['qaytarish', 'Qaytarish'], ['natija', 'Natijam'], ['vazifa', 'Vazifalarim']],
+  agent: [['buyurtma', 'Buyurtmalarim'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlarim'], ['qaytarish', 'Qaytarish'], ['aksiya', 'Aksiyalar'], ['natija', 'Natijam'], ['vazifa', 'Vazifalarim']],
   driver: [['yetkazish', 'Yetkazish'], ['qaytarish', 'Qaytarish'], ['hisob', 'Kassam'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlar'], ['vazifa', 'Vazifalarim']],
   // a supervisor watches their agents: their orders and shops, their figures, and gives them permissions
   supervisor: [['buyurtma', 'Buyurtmalar'], ['mijoz', 'Mijozlar'], ['kpi', 'KPI'], ['aksiya', 'Ruxsatlar']],
@@ -85,7 +85,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v16';
+const VER = 'dist-v17';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -929,11 +929,16 @@ function pickHtml() {
   return `<input type="search" id="o_cq" placeholder="Do'kon nomi, telefon yoki manzil" value="${esc(d.pick)}" autocomplete="off" aria-label="Mijozni qidirish"><div class="plist" id="o_clist">${clistHtml()}</div>`;
 }
 function clistHtml() {
-  const qq = S.od.pick.trim().toLowerCase();
-  // a return: an agent picks only from its own shops (an order can go to a shop with no agent yet)
-  let l = D.clients.filter(c => !c.merged_into && (isBoss() || c.active !== false) && (!S.od.ret || isBoss() || isMine(c)) && (!qq ||[c.name, c.firm, c.phone, c.address, c.landmark, c.contact, c.district].join(' ').toLowerCase().includes(qq)));
-  if (S.role === 'agent') l.sort((a, b) => isMine(b) - isMine(a));
-  return l.slice(0, 12).map(c => { const dv = debtOf(c.id); return `<button type="button" data-a="oPick" data-id="${esc(c.id)}"><span><b>${esc(c.name)}</b><br><small>${esc([c.district, c.address].filter(Boolean).join(', '))}</small></span>${dv > 0.5 ? `<small class="red">${fm(dv)}</small>` : ''}</button>`; }).join('') || '<p class="mut" style="padding:10px 12px;margin:0">Topilmadi. Yangi do\'konni «Mijozlar» bo\'limida qo\'shing.</p>';
+  const qq = S.od.pick.trim().toLowerCase(), ag = S.role === 'agent', day = isoDay(), pos = S.pos, MAX = 40;
+  // an agent picks only from its own shops (an order and a return); others as before
+  let l = D.clients.filter(c => !c.merged_into && (isBoss() || c.active !== false) && (isBoss() || isMine(c) || (!S.od.ret && !ag)) && (!qq || [c.name, c.firm, c.phone, c.address, c.landmark, c.contact, c.district].join(' ').toLowerCase().includes(qq)));
+  // the agent: their own first, then today's plan, then the nearest (by the phone's GPS), then the rest as they are
+  const plan = c => ag && cDays(c, S.me?.id).includes(day), far = c => pos && hasLL(c) ? distM(pos, c) : Infinity;
+  if (ag || pos) l = l.map((c, i) => [c, isMine(c), plan(c), far(c), i]).sort((a, b) => b[1] - a[1] || b[2] - a[2] || a[3] - b[3] || a[4] - b[4]).map(x => x[0]);
+  const km1 = m => m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
+  const html = l.slice(0, MAX).map(c => { const dv = debtOf(c.id), m = far(c); return `<button type="button" data-a="oPick" data-id="${esc(c.id)}"><span><b>${esc(c.name)}</b>${plan(c) ? ' <span class="tag">Bugun</span>' : ''}<br><small>${[esc([c.district, c.address, c.landmark].filter(Boolean).join(', ')), m < Infinity ? km1(m) : ''].filter(Boolean).join(' · ')}</small></span>${dv > 0.5 ? `<small class="red">${fm(dv)}</small>` : ''}</button>`; }).join('');
+  return html ? html + (l.length > MAX ? `<p class="mut" style="padding:10px 12px;margin:0">Yana ${l.length - MAX} ta: nomini yozing</p>` : '')
+    : '<p class="mut" style="padding:10px 12px;margin:0">Topilmadi. Yangi do\'konni «Mijozlar» bo\'limida qo\'shing.</p>';
 }
 // stock: the warehouse quantity instead of the price; cost (with stock): an editable purchase price, filled with the current cost
 function itemsHtml(list, { editPrice = false, ro = false, only = false, stock = false, cost = false, bonus = false, notes = null } = {}) {
@@ -1301,7 +1306,7 @@ VIEWS.mijoz = {
     const sdAg = boss ? [...new Set(D.clients.filter(c => !c.agent_id && c.sd_agent).map(c => c.sd_agent))].sort() : [];
     const sdAg2 = boss ? [...new Set(D.clients.filter(c => !c.agent2_id && c.sd_agent2).map(c => c.sd_agent2))].sort() : [];
     return `<div class="vh"><h1>${ag ? 'Mijozlarim' : 'Mijozlar'}</h1>${canAdd ? '<button class="btn pri" data-a="cNew">+ Yangi mijoz</button>' : ''}${boss ? `<button class="btn" data-a="cImp">Sales Doctor'dan yuklash</button><button class="btn" data-a="cXls">Excel'ga</button>` : ''}</div>
-      ${ag ? `<div class="tools"><div class="seg" role="group" aria-label="Qaysi do'konlar">${[['mine', 'Meniki'], ['today', `Bugungi reja (${plan.length})`], ['all', 'Hammasi']].map(([k, t]) => `<button data-a="cWho" data-id="${k}" class="${f.who === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>
+      ${ag ? `<div class="tools"><div class="seg" role="group" aria-label="Qaysi do'konlar">${[['mine', 'Meniki'], ['today', `Bugungi reja (${plan.length})`]].map(([k, t]) => `<button data-a="cWho" data-id="${k}" class="${f.who === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>
         ${f.who === 'today' ? `<p class="note">${DAYN[isoDay() - 1]}: rejada <b>${plan.length}</b> ta do'kon · borildi <b>${plan.filter(c => vis.has(c.id)).length}</b> · buyurtma olindi <b>${plan.filter(c => ord.has(c.id)).length}</b></p>` : ''}` : ''}
       <div class="tools"><input type="search" id="c_q" placeholder="Nomi, firma, telefon, manzil, INN" aria-label="Qidirish" value="${esc(f.q)}">
       <select id="c_dist" aria-label="Hudud">${opts(terrNames(f.dist).map(d => [d, d]), f.dist, 'Barcha hududlar')}</select>
@@ -1313,7 +1318,7 @@ VIEWS.mijoz = {
       <button class="btn" data-a="cMap">${f.map ? "Ro'yxat" : 'Xaritada'}</button></div>
       ${boss && HAS.eq && f.st !== 'new' && newShops().length ? `<p class="note">Agentlar qo'shgan, hali tasdiqlanmagan do'konlar: <b>${newShops().length}</b> <button class="btn sm" data-a="cNewOnes">Ko'rish</button></p>` : ''}
       <p class="sumline"><span>Jami: <b>${list.length}</b></span><span>Joylashuvi bor: <b>${list.filter(hasLL).length}</b></span>${boss && list.length ? `<button class="btn sm" data-a="cBulk">Shu ${list.length} ta do'konni birdan o'zgartirish</button>` : ''}</p>
-      ${ag && f.who === 'mine' && !list.length && !f.q ? `<p class="note">Sizga hali do'kon biriktirilmagan. Biriktirilmagan do'konlar «Hammasi»da.</p>` : ''}
+      ${ag && f.who === 'mine' && !list.length && !f.q ? `<p class="note">Sizga hali do'kon biriktirilmagan: ofisga ayting.</p>` : ''}
       ${f.map ? '<div id="c_map" class="lmap"></div>' : `<div class="cards">${list.slice(0, 300).map(c => cCard(c, vis, ord)).join('') || '<p class="empty">Mijoz topilmadi</p>'}</div>${list.length > 300 ? '<p class="mut">Birinchi 300 tasi ko\'rsatildi: qidiruv yoki filtrdan foydalaning.</p>' : ''}`}`;
   },
   after() {
@@ -1325,13 +1330,15 @@ VIEWS.mijoz = {
   },
 };
 function clientSheet(id) {
-  const c = id ? M.clients.get(id) : { name: '', agent_id: S.role === 'agent' ? S.me.id : '', visit_days: [], visit_days2: [], req: {} }, boss = isBoss(), locked = !boss && id && hasLL(c);
+  const c = id ? M.clients.get(id) : { name: '', agent_id: S.role === 'agent' ? S.me.id : '', visit_days: [], visit_days2: [], req: {} }, boss = isBoss(), locked = !boss && id && (hasLL(c) || !myShop(c));
   const agents = D.staff.filter(s => s.role === 'agent' && (s.active || s.id === c.agent_id || s.id === c.agent2_id)), drivers = D.staff.filter(s => s.role === 'driver' && (s.active || s.id === c.driver_id));
   const rq = c.req || {}, rf = (k, t, v = rq[k]) => `<label class="fld"><span>${t}</span><input id="c_r_${k}" value="${esc(v || '')}"></label>`;
   const dayBox = (cls, sel) => `<div class="days">${DAYS.map((d, i) => `<label class="chk"><input type="checkbox" class="${cls}" value="${i + 1}"${(sel || []).map(Number).includes(i + 1) ? ' checked' : ''}> ${d}</label>`).join('')}</div>`;
   const myDays = id && !boss ? cDays(c, S.me.id) : [];
   S.cver = id ? c.updated_at ?? null : null; // the card's version this window shows (sent back when saved)
+  const ro = !!id && !boss;   // once added, a shop is changed by the office only (the agent may put a missing location)
   openSheet(`${shHead(id ? c.name : 'Yangi mijoz')}<div class="sh-b">
+    ${ro ? `<p class="note" style="margin:0">Do'kon ma'lumotini faqat ofis o'zgartiradi: xato bo'lsa, ofisga ayting.${locked ? '' : " Joylashuvi yo'q: do'kon ichida turib «Hozirgi joyim»ni bosing va saqlang."}</p>` : ''}
     <label class="fld"><span>Do'kon nomi</span><input id="c_name" value="${esc(c.name)}" required></label>
     <div class="row2"><label class="fld"><span>Firma (yuridik nomi)</span><input id="c_firm" value="${esc(c.firm || '')}"></label><label class="fld"><span>Toifa</span><select id="c_cat2">${opts(D.cats.filter(x => x.active || x.id === c.category_id).map(x => [x.id, x.name]), c.category_id || '', '—')}</select></label></div>
     <div class="row2"><label class="fld"><span>Mas'ul shaxs</span><input id="c_contact" value="${esc(c.contact || '')}"></label><label class="fld"><span>Telefon</span><input id="c_phone" type="tel" value="${esc(c.phone || '')}"></label></div>
@@ -1356,7 +1363,8 @@ function clientSheet(id) {
     ${id && c.merged_into ? `<p class="note" style="margin:0">Bu karta «${esc(cName(c.merged_into))}» bilan birlashtirilgan: hamma yozuvlari o'sha yerda.</p>` : ''}
     ${id && HAS.eq ? eqOfShop(id, boss && !c.merged_into) : ''}
     ${id && S.role === 'rahbar' && HAS.eq && !c.merged_into ? `<p class="mut" style="margin:0;font-size:13px">Shu do'konning ikkinchi (takror) kartasi bormi? <button class="btn sm" data-a="cMerge" data-id="${esc(id)}">Birlashtirish</button></p>` : ''}</div>
-    <div class="sh-f"><span class="tot"></span>${id && boss ? `<button class="btn" data-a="kPay" data-id="${esc(id)}">To'lov qabul qilish</button>` : ''}${id && (boss || S.role === 'agent') ? `<button class="btn" data-a="cOrder" data-id="${esc(id)}">Buyurtma yozish</button><button class="btn" data-a="cRet" data-id="${esc(id)}">Qaytarish</button><button class="btn" data-a="cAct" data-id="${esc(id)}">Solishtirma</button>` : ''}${id && boss && HAS.task ? `<button class="btn" data-a="tFor" data-id="${esc(id)}">Vazifa berish</button>` : ''}${id && HAS.shop && myShop(c) ? `<button class="btn" data-a="cTg" data-id="${esc(id)}">Telegram${D.shopTg.get(id)?.length ? ` (${D.shopTg.get(id).length})` : ''}</button>` : ''}${S.role === 'supervisor' ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cSave" data-id="${esc(id || '')}">Saqlash</button>`}</div>`);
+    <div class="sh-f"><span class="tot"></span>${id && boss ? `<button class="btn" data-a="kPay" data-id="${esc(id)}">To'lov qabul qilish</button>` : ''}${id && myShop(c) ? `<button class="btn" data-a="cOrder" data-id="${esc(id)}">Buyurtma yozish</button><button class="btn" data-a="cRet" data-id="${esc(id)}">Qaytarish</button><button class="btn" data-a="cAct" data-id="${esc(id)}">Solishtirma</button>` : ''}${id && boss && HAS.task ? `<button class="btn" data-a="tFor" data-id="${esc(id)}">Vazifa berish</button>` : ''}${id && HAS.shop && myShop(c) ? `<button class="btn" data-a="cTg" data-id="${esc(id)}">Telegram${D.shopTg.get(id)?.length ? ` (${D.shopTg.get(id).length})` : ''}</button>` : ''}${S.role === 'supervisor' || (ro && locked) ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cSave" data-id="${esc(id || '')}">Saqlash</button>`}</div>`);
+  if (ro) $$('input, select', sbox).forEach(x => { if (x.id !== 'c_loc' || locked) x.disabled = true; });
 }
 async function hereOnce() {
   return new Promise((res, rej) => { let best = null; const h = geo.watch(p => { if (!best || p.acc < best.acc) best = p; if (best.acc <= 20) done(); }, e => { geo.clear(h); rej(new Error(geoErr(e))); });
@@ -2734,16 +2742,19 @@ const pmUse = x => x ? `${fm(x.n)} buyurtma${+x.q ? ` · ${fm(x.q)} dona bonus` 
 const daysTo = d => Math.round((new Date(d) - new Date(today())) / 864e5);
 VIEWS.aksiya = {
   html() {
-    const f = S.f.pr, boss = isBoss(), sv = S.role === 'supervisor', tabs = [['promo', 'Aksiyalar'], ['grant', 'Ruxsatlar'], ...(boss ? [['manual', 'Ruxsat bilan buyurtmalar']] : [])];
+    const f = S.f.pr, boss = isBoss(), sv = S.role === 'supervisor', tabs = [['promo', 'Aksiyalar'], ['grant', boss || sv ? 'Ruxsatlar' : 'Ruxsatlarim'], ...(boss ? [['manual', 'Ruxsat bilan buyurtmalar']] : [])];
     if (!tabs.some(([k]) => k === f.tab)) f.tab = sv ? 'grant' : 'promo';
     let body = '';
     if (f.tab === 'promo') {
       const u = boss ? prmLoad() : null, um = new Map((u?.promo || []).map(x => [x.id, x])), live = D.promos.filter(p => promoLive(p)), dsc = u ? Math.max(+u.disc || 0, sum(u.promo, x => +x.a)) : 0, cost = sum(u?.promo || [], x => +x.c) + dsc;
-      const ord = [...D.promos].sort((a, b) => promoLive(b) - promoLive(a) || String(b.created_at).localeCompare(String(a.created_at)));
-      body = `${boss ? '<p class="mut" style="margin-top:0;font-size:14px">Aksiyalar buyurtmada o\'zi hisoblanadi: agent va ofis bonusni ko\'rib turadi, dostavshik kam topshirsa qayta hisoblanadi. Arzon (optom) narxdagi do\'konlarni chiqarish uchun «narxi kamida» yoki narx turini belgilang.</p>' : ''}
+      let ord = [...D.promos].sort((a, b) => promoLive(b) - promoLive(a) || String(b.created_at).localeCompare(String(a.created_at)));
+      // the agent: the promotions on now and those coming, not the stopped or ended ones
+      if (!boss && !sv) ord = ord.filter(p => p.active && (!p.d2 || p.d2 >= today()));
+      body = `${boss ? '<p class="mut" style="margin-top:0;font-size:14px">Aksiyalar buyurtmada o\'zi hisoblanadi: agent va ofis bonusni ko\'rib turadi, dostavshik kam topshirsa qayta hisoblanadi. Arzon (optom) narxdagi do\'konlarni chiqarish uchun «narxi kamida» yoki narx turini belgilang.</p>'
+        : '<p class="mut" style="margin-top:0;font-size:14px">Aksiya buyurtmada o\'zi hisoblanadi: shartiga mos kelsa, bonus buyurtma oynasida ko\'rinadi. Batafsil — aksiyani bosing.</p>'}
       ${boss ? `<p class="sumline"><span>Hozir amalda: <b>${live.length}</b> ta</span>${u ? `<span>Shu oy bonus: <b>${fm(sum(u.promo, x => +x.q))}</b> dona</span><span>Chegirma: <b>${fm(dsc)}</b></span><span>Aksiya xarajati: <b>${fm(cost)}</b>${S.month === today().slice(0, 7) && +D.rep?.sales ? ` (savdoning ${pc1(cost / D.rep.sales)})` : ''}</span>` : ''}</p>` : ''}
-      ${D.promos.length ? `<table class="stack"><thead><tr><th>Aksiya</th><th>Nima beriladi</th><th>Mahsulotlar</th><th>Shartlar</th><th>Muddati</th><th>Holat</th>${boss ? '<th>Shu oy</th>' : ''}</tr></thead><tbody>
-      ${ord.map(p => { const st = pmState(p), w = pmWarn(p); return `<tr class="click${p.active ? '' : ' stale'}" data-a="pmOpen" data-id="${esc(p.id)}"><td><b>${esc(p.name)}</b>${w.length ? `<br><small class="pmw">Diqqat: ${esc(w.join('; '))}</small>` : ''}</td><td>${esc(pmDesc(p))}</td><td>${esc((p.products || []).map(pShort).join(', ') || 'butun buyurtma')}</td><td>${esc(pmCond(p))}</td><td>${p.d1 ? dFull(p.d1) : '…'} – ${p.d2 ? dFull(p.d2) : '…'}</td><td><span class="bdg ${st[0]}">${st[1]}</span></td>${boss ? `<td>${u ? esc(pmUse(um.get(p.id))) : '…'}</td>` : ''}</tr>`; }).join('')}</tbody></table>`
+      ${ord.length ? `<table class="stack"><thead><tr><th>Aksiya</th><th>Nima beriladi</th><th>Mahsulotlar</th><th>Shartlar</th><th>Muddati</th><th>Holat</th>${boss ? '<th>Shu oy</th>' : ''}</tr></thead><tbody>
+      ${ord.map(p => { const st = pmState(p), w = boss ? pmWarn(p) : pmWarn(p).filter(x => /tugaydi/.test(x)); return `<tr class="click${p.active ? '' : ' stale'}" data-a="pmOpen" data-id="${esc(p.id)}"><td><b>${esc(p.name)}</b>${w.length ? `<br><small class="pmw">Diqqat: ${esc(w.join('; '))}</small>` : ''}</td><td>${esc(pmDesc(p))}</td><td>${esc((p.products || []).map(pShort).join(', ') || 'butun buyurtma')}</td><td>${esc(pmCond(p))}</td><td>${!p.d1 && !p.d2 ? 'Muddatsiz' : `${p.d1 ? dFull(p.d1) : '…'} – ${p.d2 ? dFull(p.d2) : '…'}`}</td><td><span class="bdg ${st[0]}">${st[1]}</span></td>${boss ? `<td>${u ? esc(pmUse(um.get(p.id))) : '…'}</td>` : ''}</tr>`; }).join('')}</tbody></table>`
       : '<p class="empty">Aksiya yo\'q</p>'}
       ${boss ? '<p class="mut" style="font-size:13px">Aksiya savdoni oshirdimi va qarzga qanday ta\'sir qildi — «Hisobotlar → Aksiya samarasi».</p>' : ''}`;
     }
@@ -2752,11 +2763,12 @@ VIEWS.aksiya = {
       const row = g => { const st = grState(g), w = M.staff.get(g.staff_id), dl = daysTo(g.d2); return `<tr class="click${st[0] === 'ok' ? '' : ' stale'}" data-a="grOpen" data-id="${esc(g.id)}"><td><b>${esc(w?.name || '—')}</b> <span class="tag">${esc(RL[w?.role] || '')}</span></td><td>${esc(grWhat(g))}</td><td>${g.clients ? `${g.clients.length} ta do'kon` : 'hammasi'}</td><td>${dFull(g.d1)} – ${dFull(g.d2)}${st[0] === 'ok' && dl <= 3 ? `<br><small class="pmw">${dl ? `${dl} kun qoldi` : 'bugun tugaydi'}</small>` : ''}</td><td>${esc(g.note)}</td><td>${esc(sName(g.created_by))}</td><td><span class="bdg ${st[0]}">${st[1]}</span></td>${boss ? `<td class="n">${u ? fm(used.get(g.id) || 0) : '…'}</td>` : ''}</tr>`; };
       const tbl = l => l.length ? `<table class="stack"><thead><tr><th>Kimga</th><th>Nima</th><th>Do'konlar</th><th>Muddati</th><th>Sababi</th><th>Bergan</th><th>Holat</th>${boss ? '<th class="n">Shu oy ishlatildi</th>' : ''}</tr></thead><tbody>${[...l].sort((a, b) => (grState(b)[0] === 'ok') - (grState(a)[0] === 'ok') || b.d2.localeCompare(a.d2)).map(row).join('')}</tbody></table>` : '<p class="mut">Yo\'q</p>';
       const on = D.grants.filter(g => grState(g)[0] === 'ok'), soon = on.filter(g => daysTo(g.d2) <= 3).length;
-      body = `<p class="mut" style="margin-top:0;font-size:14px">Ruxsat oldindan, muddat bilan beriladi: ${boss ? 'ofis supervayzer yoki agentga, supervayzer o\'z agentlariga (o\'z ruxsatidan oshirmay)' : 'siz o\'z agentlaringizga, ofis bergan ruxsatdan oshirmay'}. Sababi majburiy. Berilgan ruxsatni faqat rahbar o'zgartiradi yoki o'chiradi.</p>
+      body = !boss && !sv ? `<p class="mut" style="margin-top:0;font-size:14px">Ofis yoki supervayzer sizga bergan ruxsatlar, muddati bilan.</p>${tbl(D.grants)}`
+        : `<p class="mut" style="margin-top:0;font-size:14px">Ruxsat oldindan, muddat bilan beriladi: ${boss ? 'ofis supervayzer yoki agentga, supervayzer o\'z agentlariga (o\'z ruxsatidan oshirmay)' : 'siz o\'z agentlaringizga, ofis bergan ruxsatdan oshirmay'}. Sababi majburiy. Berilgan ruxsatni faqat rahbar o'zgartiradi yoki o'chiradi.</p>
         <p class="sumline"><span>Amalda: <b>${on.length}</b> ta</span>${soon ? `<span>3 kun ichida tugaydi: <b class="red">${soon}</b></span>` : ''}${u ? `<span>Shu oy ruxsat bilan buyurtmalar: <b>${fm((u.manual || []).filter(m => m.st !== 'cancelled').length)}</b></span>` : ''}</p>
         ${sv ? `<section class="sec"><h2>Ofis bergan ruxsatlarim</h2>${tbl(D.grants.filter(g => g.staff_id === S.me.id))}</section><section class="sec"><h2>Agentlarimga berilgan</h2>${tbl(D.grants.filter(g => g.staff_id !== S.me.id))}</section>` : tbl(D.grants)}`;
     } else body = prManual();
-    return `<div class="vh"><h1>${sv ? 'Ruxsatlar' : 'Aksiyalar va ruxsatlar'}</h1>${boss && f.tab === 'promo' ? '<button class="btn pri" data-a="pmNew">+ Yangi aksiya</button>' : ''}${(boss || sv) && f.tab === 'grant' ? '<button class="btn pri" data-a="grNew">+ Ruxsat berish</button>' : ''}</div>
+    return `<div class="vh"><h1>${sv ? 'Ruxsatlar' : boss ? 'Aksiyalar va ruxsatlar' : 'Aksiyalar'}</h1>${boss && f.tab === 'promo' ? '<button class="btn pri" data-a="pmNew">+ Yangi aksiya</button>' : ''}${(boss || sv) && f.tab === 'grant' ? '<button class="btn pri" data-a="grNew">+ Ruxsat berish</button>' : ''}</div>
       <div class="tools"><div class="seg" role="group" aria-label="Bo'lim">${tabs.map(([k, t]) => `<button data-a="prTab" data-id="${k}" class="${f.tab === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>${body}`;
   },
 };
@@ -4082,7 +4094,9 @@ const A = {
       if (row.agent2_id && row.agent2_id === row.agent_id) return toast('Ikkinchi agent birinchisidan boshqa bo\'lsin', 1);
       if (row.debt_limit != null && !(row.debt_limit >= 0)) return toast("Qarz limitini raqam bilan yozing, masalan 2 000 000", 1);
     } else if (!id) row.agent_id = S.me.id;
-    if (id) await q(sb.from('clients').update({ ...row, updated_at: S.cver }).eq('id', id)); else await addRow('clients', row);
+    // once added, a shop is changed by the office only: the agent sends just the location of a shop that has none
+    if (id && !isBoss() && !(row.lat != null && row.lng != null)) return toast("Do'kon ichida turib «Hozirgi joyim»ni bosing", 1);
+    if (id) await q(sb.from('clients').update({ ...(isBoss() ? row : { lat: row.lat, lng: row.lng }), updated_at: S.cver }).eq('id', id)); else await addRow('clients', row);
     closeSheet(); toast(!id && !isBoss() && HAS.eq ? "Saqlandi. Ofis do'konni tekshirib tasdiqlaydi; buyurtma yozaverishingiz mumkin" : 'Saqlandi'); await load('clients'); render();
   }),
   sNew: () => staffSheet(''),
