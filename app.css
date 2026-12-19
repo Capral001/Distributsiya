@@ -209,6 +209,8 @@ tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 .rlist>div{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
 .rlist>div:last-child{border-bottom:0}
 .bigimg{width:100%;border-radius:12px;display:block}
+.sph{display:grid;gap:10px}.spr{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.spt{display:grid;gap:4px;justify-items:center}
+.spt img{width:96px;height:72px;object-fit:cover;border-radius:8px;display:block}.spt .thumb{width:96px;height:72px}
 .card .t .nm{display:flex;gap:10px;align-items:center}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 /* ---- new app ---- */

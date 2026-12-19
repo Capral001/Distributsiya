@@ -85,7 +85,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v18';
+const VER = 'dist-v19';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -119,8 +119,8 @@ const sName = id => M.staff.get(id)?.name || '—';
 const cName = id => M.clients.get(id)?.name || '—';
 const isMine = c => !!c && !!S.me && (c.agent_id === S.me.id || c.agent2_id === S.me.id);
 // a shop's visit days: for one agent only theirs (first or second agent), for the office both
-// a shop's address as people read it: district, street, and the landmark («mo'ljal») that helps find it
-const cAddr = c => [[c?.district, c?.address].filter(Boolean).join(', '), c?.landmark ? "mo'ljal: " + c.landmark : ''].filter(Boolean).join(' · ');
+// a shop's address as people read it: district, street, and the landmark («oriyentir») that helps find it
+const cAddr = c => [[c?.district, c?.address].filter(Boolean).join(', '), c?.landmark ? 'oriyentir: ' + c.landmark : ''].filter(Boolean).join(' · ');
 const cDays = (c, who = null) => [...new Set([...(!who || c.agent_id === who ? c.visit_days || [] : []), ...(!who || c.agent2_id === who ? c.visit_days2 || [] : [])].map(Number))].sort((a, b) => a - b);
 // territories in use; the shop's own value stays listed even if it was switched off
 const terrNames = (keep = '') => { const l = D.terr.filter(t => t.active).map(t => t.name); const r = l.length ? l : DIST.slice(); if (keep && !r.includes(keep)) r.push(keep); return r; };
@@ -242,16 +242,19 @@ const track = {
 const cam = {
   stream: null, fake: null,
   async open(video) {
-    this.close();
+    this.close(); const my = this.tok = {};
     if (DEV && S.dev.cam === 'test') { this.stream = this.testStream(); }
     else {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("Bu brauzerda kamera ishlamaydi. Chrome yoki Safari'da oching.");
-      try { this.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }); }
+      let s; try { s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }); }
       catch (e) { throw new Error(e.name === 'NotAllowedError' ? "Kameraga ruxsat berilmagan. Brauzer sozlamasida bu saytga kamerani ruxsat bering." : "Kamerani ochib bo'lmadi: " + e.message); }
+      // closed (or opened again) while the phone was asking: this camera is not needed, it is switched off at once
+      if (this.tok !== my) { s.getTracks().forEach(t => t.stop()); return; }
+      this.stream = s;
     }
     video.srcObject = this.stream; video.muted = true; video.playsInline = true; await video.play();
   },
-  close() { this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; if (this.fake) { clearInterval(this.fake); this.fake = null; } },
+  close() { this.tok = null; this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; if (this.fake) { clearInterval(this.fake); this.fake = null; } },
   testStream() { // test mode only: a moving picture that differs every time
     const c = document.createElement('canvas'); c.width = 960; c.height = 720; const x = c.getContext('2d'); const seed = Math.random() * 360;
     const draw = () => { const t = Date.now() / 1000; x.fillStyle = `hsl(${seed},40%,${30 + 10 * Math.sin(t)}%)`; x.fillRect(0, 0, 960, 720); for (let i = 0; i < 6; i++) { x.fillStyle = `hsl(${(seed + i * 57) % 360},70%,60%)`; x.fillRect(((i * 173 + seed * 3) % 800), ((i * 97 + seed * 5) % 600), 120 + i * 20, 90 + i * 15); } x.fillStyle = '#fff'; x.font = '600 40px sans-serif'; x.fillText('SINOV KAMERASI ' + new Date().toLocaleTimeString(), 30, 60); };
@@ -273,7 +276,7 @@ function stamp(src, w0, h0, lines, max = 1280) {
   x.fillStyle = '#fff'; x.font = `600 ${fs}px sans-serif`; x.fillText(lines[0], fs * .6, h - fs * 1.6); x.font = `${Math.round(fs * .85)}px sans-serif`; x.fillText(lines[1], fs * .6, h - fs * .55);
   return c;
 }
-const toBlob = c => new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
+const toBlob = (c, k = 0.8) => new Promise(r => c.toBlob(r, 'image/jpeg', k));
 
 /* photos live in a private bucket: ask for short-lived links in batches */
 async function fillPhotos() {
@@ -684,6 +687,90 @@ async function uploadPhoto(photo) {
   const up = await sb.storage.from('photos').upload(path, photo.blob, { contentType: 'image/jpeg', upsert: false });
   if (up.error) throw new Error('Rasm yuklanmadi: ' + errText(up.error));
   return path;
+}
+
+/* a shop's photos from outside and from inside, 1 to 3 of each, taken on the spot (stage 18). The office, the shop's agent
+   and supervisor and the driver who sees the shop see them; the agent adds to his own shop, only the office removes one.
+   S.shp = { cid, isNew (an agent's new shop: kept on the phone until «Saqlash»), list (saved ones; null while loading,
+   false on an older base), add: { out: [], in: [] } (the new shop's shots), live ('out' | 'in' while the camera is open), can, big } */
+const SHP_SIDE = { out: 'Tashqaridan', in: 'Ichkaridan' }, SHP_MAX = 3;
+const SHP_OLD = /shop_photos[^\n]*(does not exist|schema cache)|42P01|PGRST205|bazani yangilash/i;   // a database before this stage: no shop photos yet
+const shpPath = cid => `${S.me.id}/shop/${cid}/${newId()}.jpg`;
+function shpOpen(cid, isNew, can) {
+  S.shp = { cid, isNew, list: isNew ? [] : null, add: { out: [], in: [] }, live: null, vid: null, can, big: null, saving: false };
+  S.onClose = () => { cam.close(); for (const a of Object.values(S.shp?.add || {})) a.forEach(x => URL.revokeObjectURL(x.url)); S.shp = null; };
+  shpRender(); if (!isNew) shpLoad(cid);
+}
+async function shpLoad(cid) {
+  const st = S.shp; if (!st || st.cid !== cid) return;
+  try { st.list = await q(sb.from('shop_photos').select('id, side, path, created_at').eq('client_id', cid).order('created_at').order('id')); }
+  catch (e) { if (!SHP_OLD.test(e.message)) toast(errText(e), 1); st.list = false; }
+  if (S.shp === st) shpRender();
+}
+function shpRender() {
+  const st = S.shp, el = $('#c_ph'); if (!st || !el) return;
+  if (st.list === null) { el.innerHTML = '<p class="mut" style="margin:0">Rasmlar yuklanmoqda…</p>'; return; }
+  if (st.list === false) { el.innerHTML = ''; return; }
+  const big = !st.isNew && st.big && st.list.find(x => x.id === st.big);
+  const side = s => {
+    const have = st.isNew ? st.add[s] : st.list.filter(x => x.side === s);
+    const th = have.map((x, i) => `<div class="spt">${st.isNew ? `<img src="${esc(x.url)}" alt="${SHP_SIDE[s]} rasm">${st.saving ? '' : `<button class="btn sm" data-a="shpDrop" data-id="${s}:${i}">Olib tashlash</button>`}`
+      : `<button class="thumbb" data-a="shpBig" data-id="${esc(x.id)}" aria-label="Kattalashtirish"><img class="thumb" data-ph="${esc(x.path)}" alt="${SHP_SIDE[s]} rasm"></button>${isBoss() ? `<button class="btn sm" data-a="shpDel" data-id="${esc(x.id)}">O'chirish</button>` : ''}`}</div>`).join('');
+    const more = st.can && !st.saving && !st.live && have.length < SHP_MAX;
+    return `<div class="fld"><span>${SHP_SIDE[s]}${st.isNew ? ' <b class="red">*</b>' : ''} <small class="mut">${have.length} / ${SHP_MAX}</small></span>
+      <div class="spr">${th}${more ? `<button class="btn" data-a="shpLive" data-id="${s}">+ Rasm</button>` : ''}${!th && !more && st.live !== s ? '<span class="mut">Rasm yo\'q</span>' : ''}</div>
+      ${st.live === s ? `<div class="cam"><video id="shp_v" playsinline muted></video></div><div class="tools"><button class="btn pri" data-a="shpShot">Rasmga olish</button><button class="btn" data-a="shpStop">Bekor</button></div>` : ''}</div>`;
+  };
+  el.innerHTML = `${big ? `<button class="thumbb" data-a="shpBig" data-id="" aria-label="Kichraytirish"><img class="bigimg" data-ph="${esc(big.path)}" alt="Do'kon rasmi"></button>` : ''}${side('out')}${side('in')}`;
+  // the camera is opened once and its picture kept when the box is drawn again (a list that arrived, another photo saved)
+  if (st.live) {
+    const ph = $('#shp_v');
+    if (st.vid) ph.replaceWith(st.vid);
+    else { st.vid = ph; cam.open(ph).catch(e => { if (S.shp !== st || st.vid !== ph) return; cam.close(); st.live = null; st.vid = null; shpRender(); toast(e.message, 1); }); }
+  }
+  fillPhotos();
+}
+async function shpShot() {
+  const st = S.shp, v = $('#shp_v'); if (!st?.live || !v || !v.videoWidth) return toast('Kamera hali tayyor emas', 1);
+  const s = st.live, name = st.isNew ? ($('#c_name')?.value.trim() || "Yangi do'kon") : cName(st.cid), loc = $('#c_loc')?.value.trim();
+  // about 80 KB a photo: the free plan keeps 1 GB of photos for all shops and deliveries
+  const blob = await toBlob(stamp(v, v.videoWidth, v.videoHeight, [`${name} · ${tm(Date.now())}`, `${S.me.name} · ${SHP_SIDE[s].toLowerCase()}${loc ? ' · ' + loc : ''}`], 960), 0.72);
+  cam.close(); st.live = null; st.vid = null;
+  if (st.isNew) { st.add[s].push({ blob, url: URL.createObjectURL(blob), path: null }); shpRender(); return; }
+  // a shop that is saved already gets the photo at once (no other photo is taken meanwhile)
+  st.saving = true; shpRender();
+  try {
+    const path = shpPath(st.cid), up = await sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+    if (up.error) throw new Error('Rasm yuklanmadi: ' + errText(up.error));
+    await q(sb.from('shop_photos').insert({ client_id: st.cid, side: s, path })); toast('Rasm saqlandi');
+  } finally { st.saving = false; await shpLoad(st.cid); }
+}
+// an agent's new shop: the photos go to the store first, then the shop and its photos are saved together (or nothing is)
+async function shpNew(row) {
+  const st = S.shp, miss = [];
+  if (!row.category_id) miss.push('toifasi');
+  if (!row.trade_kind) miss.push('savdo turi');
+  if (!row.contact) miss.push('sotuvchi ismi');
+  if ((row.phone || '').replace(/\D/g, '').length < 9) miss.push('telefon');
+  if (!row.district) miss.push('hudud');
+  if (!row.address) miss.push('manzil');
+  if (row.lat == null || row.lng == null) miss.push('joylashuv («Hozirgi joyim»)');
+  if (!st.add.out.length) miss.push('tashqaridan rasm');
+  if (!st.add.in.length) miss.push('ichkaridan rasm');
+  if (miss.length) return toast('Yetishmaydi: ' + miss.join(', '), 1);
+  // while it is sent, the photos are not changed: what is on the screen is what is saved
+  cam.close(); st.live = null; st.vid = null; st.saving = true; shpRender();
+  try {
+    const cid = nid(), shots = [...st.add.out.map(x => ['out', x]), ...st.add.in.map(x => ['in', x])];
+    for (const [, x] of shots) {
+      if (x.path) continue;   // sent before the connection broke
+      const path = shpPath(cid), up = await sb.storage.from('photos').upload(path, x.blob, { contentType: 'image/jpeg', upsert: false });
+      if (up.error) throw new Error('Rasm yuklanmadi: ' + errText(up.error));
+      x.path = path;
+    }
+    await q(sb.rpc('shop_new', { p: { ...row, id: cid, photos: shots.map(([side, x]) => ({ side, path: x.path })) } }));
+  } finally { if (S.shp === st) { st.saving = false; shpRender(); } }
+  closeSheet(); toast("Saqlandi. Ofis do'konni tekshirib tasdiqlaydi; buyurtma yozaverishingiz mumkin"); await load('clients'); render();
 }
 
 function ckOpen(cid = '') {
@@ -1304,7 +1391,7 @@ function shopPick(inp, sel, none, extra = []) {
 }
 function clientsF() {
   const f = S.f.c, qq = f.q.trim().toLowerCase(), ag = S.role === 'agent', day = ag && f.who === 'today' ? isoDay() : +f.day || 0;
-  return D.clients.filter(c => (!qq || [c.name, c.firm, c.contact, c.phone, c.address, c.landmark, c.inn, c.ext_id].join(' ').toLowerCase().includes(qq))
+  return D.clients.filter(c => (!qq || [c.name, c.firm, c.contact, c.phone, c.phone2, c.address, c.landmark, c.inn, c.ext_id].join(' ').toLowerCase().includes(qq))
     && (!f.dist || c.district === f.dist) && (!f.cat || (f.cat === '-' ? !c.category_id : c.category_id === f.cat))
     && (!ag || f.who === 'all' || isMine(c)) && (!day || cDays(c, ag ? S.me.id : null).includes(day))
     && (ag || !f.ag || (f.ag === '-' ? !c.agent_id : f.ag.startsWith('sd:') ? !c.agent_id && c.sd_agent === f.ag.slice(3)
@@ -1356,9 +1443,11 @@ function drvCard(id) {
   const dv = debtOf(c.id), why = c.kind === 'active' ? "Sizga shu do'konga yetkazish yoki qaytarish berilgan" : c.kind === 'fixed' ? "Doimiy do'koningiz" : c.until ? `${dFull(String(c.until).slice(0, 10))} gacha ko'rinadi (oxirgi borganingizdan 7 kun)` : '';
   openSheet(`${shHead(c.name)}<div class="sh-b">
     ${why ? `<p class="note">${esc(why)}</p>` : ''}
-    <div class="chip"><div><b>${esc(c.name)}</b><small>${esc(cAddr(c) || '—')}</small>${c.phone ? `<small>Tel: ${telA(c.phone)}${c.contact ? ' · ' + esc(c.contact) : ''}</small>` : c.contact ? `<small>${esc(c.contact)}</small>` : ''}${dv > 0.5 ? `<small class="red">Qarzi: ${fm(dv)} so'm</small>` : ''}</div></div>
+    <div class="chip"><div><b>${esc(c.name)}</b><small>${esc(cAddr(c) || '—')}</small>${c.phone || c.phone2 ? `<small>Tel: ${[c.phone, c.phone2].filter(Boolean).map(telA).join(', ')}${c.contact ? ' · ' + esc(c.contact) : ''}</small>` : c.contact ? `<small>${esc(c.contact)}</small>` : ''}${dv > 0.5 ? `<small class="red">Qarzi: ${fm(dv)} so'm</small>` : ''}</div></div>
     ${hasLL(c) ? `<div class="tools"><a class="btn" href="${esc(ymap(llOf(c)))}" target="_blank" rel="noopener">Xaritada</a><a class="btn pri" href="${esc(ynav([llOf(c)]))}" target="_blank" rel="noopener">Navigator</a></div>` : '<p class="mut">Joylashuvi belgilanmagan: ofisga ayting.</p>'}
+    <div id="c_ph" class="sph"></div>
     </div><div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Yopish</button></div>`);
+  shpOpen(id, false, false);
 }
 function clientSheet(id) {
   if (id && S.role === 'driver') return drvCard(id);
@@ -1369,25 +1458,29 @@ function clientSheet(id) {
   const myDays = id && !boss ? cDays(c, S.me.id) : [];
   S.cver = id ? c.updated_at ?? null : null; // the card's version this window shows (sent back when saved)
   const ro = !!id && !boss;   // once added, a shop is changed by the office only (the agent may put a missing location)
+  const need = !id && S.role === 'agent', R = t => need ? `${t} <b class="red">*</b>` : t;   // an agent's new shop: what the office needs
   openSheet(`${shHead(id ? c.name : 'Yangi mijoz')}<div class="sh-b">
+    ${need ? `<p class="note" style="margin:0"><b class="red">*</b> — majburiy. Rasmlarni do'kon oldida va ichida turib oling: dostavshik do'konni shu rasmlardan taniydi.</p>` : ''}
     ${ro ? `<p class="note" style="margin:0">Do'kon ma'lumotini faqat ofis o'zgartiradi: xato bo'lsa, ofisga ayting.${locked ? '' : " Joylashuvi yo'q: do'kon ichida turib «Hozirgi joyim»ni bosing va saqlang."}</p>` : ''}
-    <label class="fld"><span>Do'kon nomi</span><input id="c_name" value="${esc(c.name)}" required></label>
-    <div class="row2"><label class="fld"><span>Firma (yuridik nomi)</span><input id="c_firm" value="${esc(c.firm || '')}"></label><label class="fld"><span>Toifa</span><select id="c_cat2">${opts(D.cats.filter(x => x.active || x.id === c.category_id).map(x => [x.id, x.name]), c.category_id || '', '—')}</select></label></div>
-    <div class="row2"><label class="fld"><span>Mas'ul shaxs</span><input id="c_contact" value="${esc(c.contact || '')}"></label><label class="fld"><span>Telefon</span><input id="c_phone" type="tel" value="${esc(c.phone || '')}"></label></div>
-    <div class="row2"><label class="fld"><span>Hudud</span><select id="c_district">${opts(terrNames(c.district).map(d => [d, d]), c.district || '', '—')}</select></label><label class="fld"><span>Manzil</span><input id="c_address" value="${esc(c.address || '')}"></label></div>
-    <div class="row2"><label class="fld"><span>Mo'ljal (orientir)</span><input id="c_land" value="${esc(c.landmark || '')}"></label><label class="fld"><span>Sinfi (A, B, C)</span><input id="c_ctype" maxlength="8" value="${esc(c.ctype || '')}"></label></div>
+    <label class="fld"><span>${R("Do'kon nomi")}</span><input id="c_name" value="${esc(c.name)}" required></label>
+    <div class="row2"><label class="fld"><span>Firma (yuridik nomi)</span><input id="c_firm" value="${esc(c.firm || '')}"></label><label class="fld"><span>${R('Toifa')}</span><select id="c_cat2">${opts(D.cats.filter(x => x.active || x.id === c.category_id).map(x => [x.id, x.name]), c.category_id || '', '—')}</select></label></div>
+    <div class="row2"><label class="fld"><span>${R("Sotuvchi (mas'ul shaxs)")}</span><input id="c_contact" value="${esc(c.contact || '')}"></label><label class="fld"><span>${R('Savdo turi')}</span><select id="c_tk">${opts([['ulgurji', 'Ulgurji (optom)'], ['nuqta', 'Oddiy nuqta']], c.trade_kind || '', '—')}</select></label></div>
+    <div class="row2"><label class="fld"><span>${R('Telefon')}</span><input id="c_phone" type="tel" value="${esc(c.phone || '')}"></label><label class="fld"><span>Ikkinchi telefon</span><input id="c_phone2" type="tel" value="${esc(c.phone2 || '')}"></label></div>
+    <div class="row2"><label class="fld"><span>${R('Hudud')}</span><select id="c_district">${opts(terrNames(c.district).map(d => [d, d]), c.district || '', '—')}</select></label><label class="fld"><span>${R('Manzil')}</span><input id="c_address" value="${esc(c.address || '')}"></label></div>
+    <div class="row2"><label class="fld"><span>Oriyentir</span><input id="c_land" value="${esc(c.landmark || '')}"></label><label class="fld"><span>Sinfi (A, B, C)</span><input id="c_ctype" maxlength="8" value="${esc(c.ctype || '')}"></label></div>
     ${boss ? `<div class="row2"><label class="fld"><span>Agent</span><select id="c_agent">${opts(agents.map(s => [s.id, s.name]), c.agent_id || '', 'Biriktirilmagan')}</select></label><label class="fld"><span>Ikkinchi agent</span><select id="c_agent2">${opts(agents.map(s => [s.id, s.name]), c.agent2_id || '', "Yo'q")}</select></label></div>
       <div class="fld"><span>Agentning tashrif kunlari</span>${dayBox('c_d1', c.visit_days)}</div>
       <div class="fld"><span>Ikkinchi agentning tashrif kunlari</span>${dayBox('c_d2', c.visit_days2)}</div>
       <div class="row2"><label class="fld"><span>Doimiy dostavshik</span><select id="c_drv">${opts(drivers.map(s => [s.id, s.name]), c.driver_id || '', "Yo'q")}</select></label><label class="fld"><span>Narx turi</span><select id="c_pt">${opts(D.ptypes.filter(t => t.active || t.id === c.price_type_id).map(t => [t.id, t.name]), c.price_type_id || '', 'Asosiy narx')}</select></label></div>
       <div class="row2"><label class="fld"><span>Qarz limiti, so'm (bo'sh — limitsiz)</span><input id="c_lim" inputmode="numeric" value="${c.debt_limit != null ? fmi(c.debt_limit) : ''}"></label><label class="chk"><input type="checkbox" id="c_act"${c.active !== false ? ' checked' : ''}> Faol (buyurtma olinadi)</label></div>`
       : `${myDays.length ? `<p class="mut" style="margin:0">Tashrif kunlarim: <b>${daysTxt(myDays)}</b></p>` : ''}${ptOf(c) ? `<p class="mut" style="margin:0">Narx turi: ${esc(ptOf(c).name)}</p>` : ''}${c.debt_limit != null ? `<p class="mut" style="margin:0">Qarz limiti: ${fm(c.debt_limit)} so'm</p>` : ''}`}
-    <div class="fld"><span>Joylashuv${locked ? " (o'zgartirish faqat ofisda)" : ''}</span>
-      <div class="tools" style="margin:0"><input id="c_loc" value="${hasLL(c) ? `${(+c.lat).toFixed(6)}, ${(+c.lng).toFixed(6)}` : ''}" placeholder="41.311, 69.279 yoki Yandex havolasi"${locked ? ' readonly' : ''}>${locked ? '' : '<button class="btn" data-a="cHere">Hozirgi joyim</button>'}</div>
+    <div class="fld"><span>${R('Joylashuv')}${locked ? " (o'zgartirish faqat ofisda)" : ''}</span>
+      <div class="tools" style="margin:0"><input id="c_loc" value="${hasLL(c) ? `${(+c.lat).toFixed(6)}, ${(+c.lng).toFixed(6)}` : ''}" placeholder="${need ? "«Hozirgi joyim» — do'kon ichida" : '41.311, 69.279 yoki Yandex havolasi'}"${locked || need ? ' readonly' : ''}>${locked ? '' : '<button class="btn" data-a="cHere">Hozirgi joyim</button>'}</div>
       <small class="mut" id="c_loc_m">${hasLL(c) ? `<a href="${esc(ymap([+c.lat, +c.lng]))}" target="_blank" rel="noopener">Yandex xaritada ko'rish</a>` : "Do'kon ichida turib «Hozirgi joyim»ni bosing."}</small></div>
     <details class="req"><summary>Rekvizitlar: INN, bank${c.inn || Object.keys(rq).some(k => rq[k]) ? ' ✓' : ''}</summary>
       <div class="row2">${rf('inn', 'INN', c.inn)}${rf('pinfl', 'JShShIR (PINFL)')}</div><div class="row2">${rf('account', 'Hisob raqami')}${rf('bank', 'Bank')}</div>
       <div class="row2">${rf('mfo', 'MFO')}${rf('oked', 'OKED')}</div><div class="row2">${rf('contract', 'Shartnoma №')}${rf('vat', 'QQS to\'lovchi kodi')}</div></details>
+    ${id || need ? '<div id="c_ph" class="sph"></div>' : ''}
     <label class="fld"><span>Izoh</span><input id="c_note" value="${esc(c.note || '')}"></label>
     ${c.ext_id ? `<p class="mut" style="margin:0;font-size:13px">Sales Doctor'dan: ID ${esc(c.ext_id)}${c.sd_agent ? ` · agenti ${esc(c.sd_agent)}` : ''}${c.sd_agent2 ? `, ${esc(c.sd_agent2)}` : ''}</p>` : ''}
     ${id && debtOf(id) > 0.5 ? `<p class="red" style="margin:0"><b>Qarzi: ${fm(debtOf(id))} so'm</b></p>` : ''}
@@ -1397,10 +1490,18 @@ function clientSheet(id) {
     ${id && S.role === 'rahbar' && HAS.eq && !c.merged_into ? `<p class="mut" style="margin:0;font-size:13px">Shu do'konning ikkinchi (takror) kartasi bormi? <button class="btn sm" data-a="cMerge" data-id="${esc(id)}">Birlashtirish</button></p>` : ''}</div>
     <div class="sh-f"><span class="tot"></span>${id && boss ? `<button class="btn" data-a="kPay" data-id="${esc(id)}">To'lov qabul qilish</button>` : ''}${id && myShop(c) ? `<button class="btn" data-a="cOrder" data-id="${esc(id)}">Buyurtma yozish</button><button class="btn" data-a="cRet" data-id="${esc(id)}">Qaytarish</button><button class="btn" data-a="cAct" data-id="${esc(id)}">Solishtirma</button>` : ''}${id && boss && HAS.task ? `<button class="btn" data-a="tFor" data-id="${esc(id)}">Vazifa berish</button>` : ''}${id && HAS.shop && myShop(c) ? `<button class="btn" data-a="cTg" data-id="${esc(id)}">Telegram${D.shopTg.get(id)?.length ? ` (${D.shopTg.get(id).length})` : ''}</button>` : ''}${S.role === 'supervisor' || (ro && locked) ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cSave" data-id="${esc(id || '')}">Saqlash</button>`}</div>`);
   if (ro) $$('input, select', sbox).forEach(x => { if (x.id !== 'c_loc' || locked) x.disabled = true; });
+  // the photos: the office adds to a shop (not to a merged card), the agent to his own shop, the supervisor only looks
+  if (id || need) shpOpen(id || null, need, boss ? !!id && !c.merged_into : S.role === 'agent' && (need || myShop(c)));
 }
 async function hereOnce() {
-  return new Promise((res, rej) => { let best = null; const h = geo.watch(p => { if (!best || p.acc < best.acc) best = p; if (best.acc <= 20) done(); }, e => { geo.clear(h); rej(new Error(geoErr(e))); });
-    const done = () => { geo.clear(h); clearTimeout(t); best ? res(best) : rej(new Error("Joylashuvni aniqlab bo'lmadi")); }; const t = setTimeout(done, 15000); });
+  // the test mode's GPS answers at once, before the watch is set up: everything the answer needs is made first
+  return new Promise((res, rej) => {
+    let best = null, h = null, over = false;
+    const end = f => { if (over) return; over = true; geo.clear(h); clearTimeout(t); f(); };
+    const done = () => end(() => best ? res(best) : rej(new Error("Joylashuvni aniqlab bo'lmadi"))), t = setTimeout(done, 15000);
+    h = geo.watch(p => { if (over) return; if (!best || p.acc < best.acc) best = p; if (best.acc <= 20) done(); }, e => end(() => rej(new Error(geoErr(e)))));
+    if (over) geo.clear(h);
+  });
 }
 
 /* shops from Sales Doctor: its Excel list is read here in the browser, checked, and sent in parts; debts are never sent */
@@ -1481,10 +1582,10 @@ async function bulkGo(btn) {
 // the shops on screen as an Excel list
 async function clientsXls(btn) {
   await busy(btn, async () => {
-    const l = clientsF(), rows = [['Nomi', 'Firma', 'Toifa', 'Sinfi', 'Hudud', 'Manzil', "Mo'ljal", 'Telefon', "Mas'ul shaxs", 'Agent', 'Ikkinchi agent', 'Tashrif kunlari', 'Dostavshik', 'Narx turi', "Qarz limiti", "Qarz, so'm", 'Kenglik', 'Uzunlik', 'INN', 'Holat', 'Sales Doctor ID'],
+    const l = clientsF(), rows = [['Nomi', 'Firma', 'Toifa', 'Sinfi', 'Hudud', 'Manzil', 'Oriyentir', 'Telefon', "Mas'ul shaxs", 'Agent', 'Ikkinchi agent', 'Tashrif kunlari', 'Dostavshik', 'Narx turi', "Qarz limiti", "Qarz, so'm", 'Kenglik', 'Uzunlik', 'INN', 'Holat', 'Sales Doctor ID', 'Ikkinchi telefon', 'Savdo turi'],
       ...l.map(c => [c.name, c.firm || '', M.cats.get(c.category_id)?.name || '', c.ctype || '', c.district || '', c.address || '', c.landmark || '', c.phone || '', c.contact || '',
         c.agent_id ? sName(c.agent_id) : c.sd_agent ? 'SD: ' + c.sd_agent : '', c.agent2_id ? sName(c.agent2_id) : '', daysTxt(cDays(c)), c.driver_id ? sName(c.driver_id) : '', ptOf(c)?.name || '',
-        c.debt_limit != null ? Math.round(+c.debt_limit) : '', Math.round(debtOf(c.id)), hasLL(c) ? +c.lat : '', hasLL(c) ? +c.lng : '', c.inn || '', c.active === false ? 'Faol emas' : 'Faol', c.ext_id || ''])];
+        c.debt_limit != null ? Math.round(+c.debt_limit) : '', Math.round(debtOf(c.id)), hasLL(c) ? +c.lat : '', hasLL(c) ? +c.lng : '', c.inn || '', c.active === false ? 'Faol emas' : 'Faol', c.ext_id || '', c.phone2 || '', { ulgurji: 'Ulgurji', nuqta: 'Nuqta' }[c.trade_kind] || ''])];
     const { xlsx } = await import('./xlsx.js');
     fileSheet(await xlsx([{ name: 'Mijozlar', rows }]), `Mijozlar_${today()}.xlsx`);
   });
@@ -3905,6 +4006,18 @@ const A = {
   ckPick(id) { S.ck.cid = id; S.ck.path = null; S.ph.photo = null; S.ph.live = false; cam.close(); ckRender(); },
   ckSave: (id, b) => ckSave(b),
   phLive() { S.ph.live = true; phRender(); },
+  // a shop's photos
+  shpLive(s) { const st = S.shp; if (st && !st.live && !st.saving) { st.live = s; st.vid = null; shpRender(); } },
+  shpStop() { cam.close(); if (S.shp) { S.shp.live = null; S.shp.vid = null; shpRender(); } },
+  shpShot: (id, b) => busy(b, shpShot),
+  shpDrop(k) { const [s, i] = k.split(':'), a = S.shp?.saving ? null : S.shp?.add[s]; if (a?.[+i]) { URL.revokeObjectURL(a[+i].url); a.splice(+i, 1); shpRender(); } },
+  shpBig(pid) { if (S.shp) { S.shp.big = pid && S.shp.big !== pid ? pid : null; shpRender(); } },
+  shpDel: (pid, b) => busy(b, async () => {
+    const st = S.shp, x = st?.list?.find(r => r.id === pid); if (!x) return;
+    if (!(await ask("Bu rasm o'chirilsinmi? Uni qaytarib bo'lmaydi."))) return;
+    await q(sb.from('shop_photos').delete().eq('id', pid));
+    await sb.storage.from('photos').remove([x.path]);   // if the file stays, only its space is lost
+    toast("Rasm o'chirildi"); await shpLoad(st.cid); }),
   phShot: () => phShot().catch(e => toast(errText(e), 1)),
   phRetake() { S.ph.photo = null; S.ph.live = true; if (S.ck) S.ck.path = null; if (S.dl) S.dl.path = null; phRender(); S.ph.onChange?.(); },
   // orders
@@ -4117,15 +4230,16 @@ const A = {
     const loc = parseLoc($('#c_loc').value); if (loc === undefined) return toast("Joylashuvni o'qib bo'lmadi. Masalan: 41.311, 69.279", 1);
     const v = s => $(s).value.trim() || null, old = id ? M.clients.get(id) : {}, req = { ...(old.req || {}) };
     for (const k of ['pinfl', 'account', 'bank', 'mfo', 'oked', 'contract', 'vat']) { const x = v('#c_r_' + k); if (x) req[k] = x; else delete req[k]; }
-    const row = { name, firm: v('#c_firm'), category_id: $('#c_cat2').value || null, contact: v('#c_contact'), phone: v('#c_phone'), district: $('#c_district').value || null, address: v('#c_address'),
-      landmark: v('#c_land'), ctype: v('#c_ctype'), inn: v('#c_r_inn'), req, note: v('#c_note'), lat: loc?.[0] ?? null, lng: loc?.[1] ?? null };
+    const row = { name, firm: v('#c_firm'), category_id: $('#c_cat2').value || null, contact: v('#c_contact'), phone: v('#c_phone'), phone2: v('#c_phone2'), trade_kind: $('#c_tk').value || null,
+      district: $('#c_district').value || null, address: v('#c_address'), landmark: v('#c_land'), ctype: v('#c_ctype'), inn: v('#c_r_inn'), req, note: v('#c_note'), lat: loc?.[0] ?? null, lng: loc?.[1] ?? null };
+    if (!id && S.role === 'agent') return shpNew(row);   // with its photos, all at once
     if ($('#c_agent')) {
       const lim = $('#c_lim').value.trim(), days = cls => $$('.' + cls, sbox).filter(x => x.checked).map(x => +x.value);
       Object.assign(row, { agent_id: $('#c_agent').value || null, agent2_id: $('#c_agent2').value || null, driver_id: $('#c_drv').value || null, price_type_id: $('#c_pt').value || null,
         debt_limit: lim ? amt(lim) : null, visit_days: days('c_d1'), visit_days2: days('c_d2'), active: $('#c_act').checked });
       if (row.agent2_id && row.agent2_id === row.agent_id) return toast('Ikkinchi agent birinchisidan boshqa bo\'lsin', 1);
       if (row.debt_limit != null && !(row.debt_limit >= 0)) return toast("Qarz limitini raqam bilan yozing, masalan 2 000 000", 1);
-    } else if (!id) row.agent_id = S.me.id;
+    }
     // once added, a shop is changed by the office only: the agent sends just the location of a shop that has none
     if (id && !isBoss() && !(row.lat != null && row.lng != null)) return toast("Do'kon ichida turib «Hozirgi joyim»ni bosing", 1);
     if (id) await q(sb.from('clients').update({ ...(isBoss() ? row : { lat: row.lat, lng: row.lng }), updated_at: S.cver }).eq('id', id)); else await addRow('clients', row);
