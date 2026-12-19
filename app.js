@@ -36,7 +36,8 @@ const RL = { rahbar: 'Rahbar', operator: 'Operator', supervisor: 'Supervayzer', 
 const VR = ['Buyurtma oldim', 'Buyurtma bermadi', "Do'kon yopiq", 'Qarz undirildi', 'Boshqa'];
 // the office keeps these lists in Ma'lumotnomalar; these are used until it has (or before the database update)
 const RSN0 = { visit: VR, cancel: ["Do'kon yopiq", 'Mijoz rad etdi', "Pul yo'q", 'Mahsulot yetmadi', 'Manzil topilmadi', 'Boshqa'], return: ["Muddati o'tgan", 'Shikastlangan', 'Sifatsiz', 'Sotilmadi', "Noto'g'ri mahsulot", 'Boshqa'],
-  cash: ['Sanashda xato', "Qaytim noto'g'ri berilgan", "To'lov yozilmagan", 'Xarajat yozilmagan', "Pul yo'qolgan", 'Soxta pul', 'Boshqa'] };
+  cash: ['Sanashda xato', "Qaytim noto'g'ri berilgan", "To'lov yozilmagan", 'Xarajat yozilmagan', "Pul yo'qolgan", 'Soxta pul', 'Boshqa'],
+  arch_client: ["Do'kon yopildi", "Ko'chib ketdi", 'Takror (ikkinchi karta)', 'Biz bilan ishlamaydi', 'Boshqa'], arch_staff: ['Ishdan ketdi', 'Vaqtincha ishlamaydi', 'Boshqa'] };
 const RST = { new: 'Kutilmoqda', done: 'Qabul qilindi', cancelled: 'Bekor qilingan' }, RK = { return: 'Qaytarish', exchange: 'Almashtirish' };
 const DIST = ['Bektemir', 'Chilonzor', 'Mirobod', "Mirzo Ulug'bek", 'Olmazor', 'Sergeli', 'Shayxontohur', 'Uchtepa', 'Yakkasaroy', 'Yangihayot', 'Yashnobod', 'Yunusobod', 'Toshkent viloyati'];
 const DAYS = ['Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh', 'Ya'], DAYN = ['Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba', 'Yakshanba'];
@@ -85,7 +86,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v19';
+const VER = 'dist-v20';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -409,6 +410,13 @@ const LOAD = {
   // the reports screen asks the server again next time it is shown
   hrep: async () => { H.key = ''; EF.at = 0; RD.at = 0; }, // reports read again when shown (the promotion effect keeps its figures until the new ones come)
   // cash differences (the office): all of them, newest first (until the database update is run there are none)
+  // the archive's history (office): the last line of each shop and staff member, and the list for Nazorat
+  alog: async () => {
+    if (!isBoss()) { D.alog = []; M.alog = new Map(); return; }
+    try { D.alog = await q(sb.from('archive_log').select('*').order('at', { ascending: false }).limit(2000)); HAS.alog = true; }
+    catch (e) { console.warn('alog', e); D.alog = []; HAS.alog = false; }
+    M.alog = new Map(); for (const r of D.alog) if (!M.alog.has(r.obj_id)) M.alog.set(r.obj_id, r);
+  },
   watch: async () => { if (S.role !== 'rahbar') return; try { D.watch = await q(sb.rpc('watch_info')); HAS.watch = !!D.watch; } catch (e) { console.warn('watch', e); D.watch = null; HAS.watch = false; } },
   iss: async () => { if (!isBoss()) return; try { D.iss = await all(() => sb.from('cash_issues').select('*').order('date', { ascending: false }).order('created_at', { ascending: false })); HAS.iss = true; }
     catch (e) { console.warn('iss', e); if (!HAS.iss || /42P01|PGRST20\d|does not exist|schema cache|bazani yangilash/i.test(`${e.code || ''} ${e.message || ''}`)) { D.iss = []; HAS.iss = false; } } },
@@ -459,7 +467,7 @@ const LOAD = {
 };
 async function load(...keys) { await Promise.all(keys.map(k => LOAD[k]())); }
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
-  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch'];
+  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch', 'alog'];
 const pending = new Set(); let pTimer = null;
 // the database has no driver's list yet (before stage 17, or after its way back): q() turns that into «bazani yangilash»
 const DSHOP_OLD = /driver_shops|PGRST202|does not exist|schema cache|bazani yangilash/i;
@@ -487,7 +495,7 @@ function subscribe() {
     });
   };
   mk('live', (on, ch) => {
-    for (const t of ['clients', 'staff']) on(t, t);
+    for (const t of ['clients', 'staff']) on(t, t, ...(isBoss() ? ['alog'] : []));   // a taking off brings its reason
     if (S.role === 'driver') on('orders', 'clients'); // an order given to a driver brings its shop to him at once
     on('visits', 'visits', ...(HAS.kpi ? ['kpi'] : []));
     on('orders', 'orders', 'debts', 'stock', 'rep', ...(HAS.task ? ['kpi', 'sal'] : []), ...(HAS.aging ? ['aging'] : []), ...(HAS.rep6 ? ['hrep'] : [])); on('order_items', 'orders', 'debts', 'stock', 'rep');
@@ -551,7 +559,7 @@ async function start(user) {
   const me = await q(sb.from('staff').select('*').eq('user_id', user.id).maybeSingle());
   $('#out').hidden = false; $('#out').onclick = () => A.logout();
   if (!me) return (await q(sb.rpc('has_owner'))) ? gate("Akkauntingiz hali xodimga biriktirilmagan. Rahbarga murojaat qiling.") : claimView();
-  if (!me.active) return gate("Akkauntingiz o'chirilgan. Rahbarga murojaat qiling.");
+  if (!me.active) return gate("Akkauntingiz arxivda (o'chirilgan). Rahbarga murojaat qiling.");
   S.me = me; S.role = me.role;
   $('#who').textContent = `${me.name} · ${RL[me.role]}`;
   await Promise.race([clockSync().catch(() => { }), new Promise(r => setTimeout(r, 3000))]);
@@ -1038,7 +1046,7 @@ function pickHtml() {
 function clistHtml() {
   const qq = S.od.pick.trim().toLowerCase(), ag = S.role === 'agent', day = isoDay(), pos = S.pos, MAX = 40;
   // an agent picks only from its own shops (an order and a return); others as before
-  let l = D.clients.filter(c => !c.merged_into && (isBoss() || c.active !== false) && (isBoss() || isMine(c) || (!S.od.ret && !ag)) && (!qq || [c.name, c.firm, c.phone, c.address, c.landmark, c.contact, c.district].join(' ').toLowerCase().includes(qq)));
+  let l = D.clients.filter(c => !c.merged_into && (c.active !== false || (isBoss() && (S.od.ret || (S.od.pay && debtOf(c.id) > 0.5)))) && (isBoss() || isMine(c) || (!S.od.ret && !ag)) && (!qq || [c.name, c.firm, c.phone, c.address, c.landmark, c.contact, c.district].join(' ').toLowerCase().includes(qq)));
   // the agent: their own first, then today's plan, then the nearest (by the phone's GPS), then the rest as they are
   const plan = c => ag && cDays(c, S.me?.id).includes(day), far = c => pos && hasLL(c) ? distM(pos, c) : Infinity;
   if (ag || pos) l = l.map((c, i) => [c, isMine(c), plan(c), far(c), i]).sort((a, b) => b[1] - a[1] || b[2] - a[2] || a[3] - b[3] || a[4] - b[4]).map(x => x[0]);
@@ -1387,7 +1395,7 @@ function shopPick(inp, sel, none, extra = []) {
   const s = inp.value.trim().toLowerCase(), cur = sel.value, not = inp.dataset.not;
   const l = s.length < 2 ? [] : D.clients.filter(c => c.id !== not && !c.merged_into && `${c.name} ${c.firm || ''} ${c.address || ''} ${c.phone || ''}`.toLowerCase().includes(s)).slice(0, 40);
   const keep = cur && !extra.some(([k]) => k === cur) && !l.some(c => c.id === cur) && M.clients.get(cur) ? [M.clients.get(cur)] : [];
-  sel.innerHTML = opts([...extra, ...[...keep, ...l].map(c => [c.id, `${c.name}${c.active === false ? ' (faol emas)' : ''}${cAddr(c) ? ' · ' + cAddr(c) : ''}${c.phone ? ' · ' + c.phone : ''}`])], cur, l.length && !cur ? `Topildi: ${l.length} ta — tanlang` : none);
+  sel.innerHTML = opts([...extra, ...[...keep, ...l].map(c => [c.id, `${c.name}${c.active === false ? ' (arxivda)' : ''}${cAddr(c) ? ' · ' + cAddr(c) : ''}${c.phone ? ' · ' + c.phone : ''}`])], cur, l.length && !cur ? `Topildi: ${l.length} ta — tanlang` : none);
 }
 function clientsF() {
   const f = S.f.c, qq = f.q.trim().toLowerCase(), ag = S.role === 'agent', day = ag && f.who === 'today' ? isoDay() : +f.day || 0;
@@ -1396,12 +1404,15 @@ function clientsF() {
     && (!ag || f.who === 'all' || isMine(c)) && (!day || cDays(c, ag ? S.me.id : null).includes(day))
     && (ag || !f.ag || (f.ag === '-' ? !c.agent_id : f.ag.startsWith('sd:') ? !c.agent_id && c.sd_agent === f.ag.slice(3)
       : f.ag.startsWith('sd2:') ? !c.agent2_id && c.sd_agent2 === f.ag.slice(4) : c.agent_id === f.ag || c.agent2_id === f.ag))
-    && (!f.loc || (f.loc === 'yes') === hasLL(c)) && (!f.st || (f.st === 'new' ? c.approved === false : (f.st === 'off') === (c.active === false))));
+    && (!f.loc || (f.loc === 'yes') === hasLL(c))
+    && (isBoss() ? f.st === 'all' || (f.st === 'new' ? c.approved === false && c.active !== false : (f.st === 'off') === (c.active === false))
+      : c.active !== false || (S.role === 'driver' && c.kind === 'active')));   // a driver still sees a shop he delivers to
 }
 const cCard = (c, vis, ord) => { const dv = debtOf(c.id), days = cDays(c, S.role === 'agent' ? S.me.id : null), cat = S.role === 'driver' ? '' : M.cats.get(c.category_id)?.name;
-  return `<button class="card${c.active === false ? ' stale' : ''}" data-a="cEdit" data-id="${esc(c.id)}"><div class="t"><b>${esc(c.name)}</b><span>${c.ctype ? `<span class="tag">${esc(c.ctype)}</span> ` : ''}${vis.has(c.id) ? '<span class="bdg ok">Borildi</span> ' : ''}${ord.has(c.id) ? '<span class="bdg ok">Buyurtma</span> ' : ''}${c.kind === 'active' ? '<span class="tag">Yetkazish</span> ' : c.kind === 'fixed' ? '<span class="tag">Doimiy</span> ' : ''}${hasLL(c) ? '' : '<span class="bdg warn">Joylashuvsiz</span>'}${c.approved === false ? ' <span class="bdg warn">Tasdiqlanmagan</span>' : ''}${c.merged_into ? ' <span class="bdg">Birlashtirilgan</span>' : ''}${c.active === false ? ' <span class="bdg bad">Faol emas</span>' : ''}</span></div>
+  return `<button class="card${c.active === false ? ' stale' : ''}" data-a="cEdit" data-id="${esc(c.id)}"><div class="t"><b>${esc(c.name)}</b><span>${c.active === false && !c.merged_into ? '<span class="bdg bad">Arxivda</span> ' : ''}${c.ctype ? `<span class="tag">${esc(c.ctype)}</span> ` : ''}${vis.has(c.id) ? '<span class="bdg ok">Borildi</span> ' : ''}${ord.has(c.id) ? '<span class="bdg ok">Buyurtma</span> ' : ''}${c.kind === 'active' ? '<span class="tag">Yetkazish</span> ' : c.kind === 'fixed' ? '<span class="tag">Doimiy</span> ' : ''}${hasLL(c) ? '' : '<span class="bdg warn">Joylashuvsiz</span>'}${c.approved === false ? ' <span class="bdg warn">Tasdiqlanmagan</span>' : ''}${c.merged_into ? ' <span class="bdg">Birlashtirilgan</span>' : ''}</span></div>
     ${c.firm ? `<div class="m">${esc(c.firm)}</div>` : ''}<div class="m">${esc(cAddr(c) || '—')}</div>
     <div class="m">${esc([cat, c.contact, c.phone].filter(Boolean).join(' · '))}${isBoss() ? (c.agent_id ? ' · Agent: ' + esc(sName(c.agent_id)) : c.sd_agent ? ' · SD: ' + esc(c.sd_agent) : '') : ''}${days.length ? ' · Kunlar: ' + daysTxt(days) : ''}</div>
+    ${isBoss() && c.active === false ? `<div class="m">${c.merged_into ? `Birlashtirilgan: «${esc(cName(c.merged_into))}»` : esc(archLine(c.id))}</div>` : ''}
     ${dv > 0.5 ? `<div class="s"><small class="red">Qarz: ${fm(dv)} so'm${c.debt_limit != null ? ` · limit ${fm(c.debt_limit)}` : ''}</small></div>` : ''}</button>`; };
 VIEWS.mijoz = {
   html() {
@@ -1421,7 +1432,7 @@ VIEWS.mijoz = {
       ${D.cats.length && S.role !== 'driver' ? `<select id="c_cat" aria-label="Toifa">${opts([['-', 'Toifasiz'], ...D.cats.map(c => [c.id, c.name])], f.cat, 'Barcha toifalar')}</select>` : ''}
       ${boss ? `<select id="c_ag" aria-label="Agent">${opts([['-', 'Agentsiz'], ...staffBy('agent').map(s => [s.id, s.name]), ...sdAg.map(n => ['sd:' + n, 'Sales Doctor: ' + n]), ...sdAg2.map(n => ['sd2:' + n, 'Sales Doctor, 2-agent: ' + n])], f.ag, 'Barcha agentlar')}</select>
         <select id="c_day" aria-label="Tashrif kuni">${opts(DAYN.map((d, i) => [String(i + 1), d]), f.day, 'Har qanday kun')}</select>
-        <select id="c_st" aria-label="Holat">${opts([['on', 'Faol'], ['off', 'Faol emas'], ...(HAS.eq ? [['new', 'Tasdiqlanmagan (yangi)']] : [])], f.st || '', 'Faol va faol emas')}</select>` : ''}
+        <select id="c_st" aria-label="Holat">${opts([['off', `Arxivda (${fm(D.clients.filter(c => c.active === false).length)})`], ['all', 'Faol va arxivdagi'], ...(HAS.eq ? [['new', 'Tasdiqlanmagan (yangi)']] : [])], f.st === 'on' ? '' : f.st || '', 'Faol')}</select>` : ''}
       <select id="c_fl" aria-label="Joylashuv">${opts([['yes', 'Joylashuvi bor'], ['no', 'Joylashuvsiz']], f.loc, 'Joylashuv: hammasi')}</select>
       <button class="btn" data-a="cMap">${f.map ? "Ro'yxat" : 'Xaritada'}</button></div>
       ${boss && HAS.eq && f.st !== 'new' && newShops().length ? `<p class="note">Agentlar qo'shgan, hali tasdiqlanmagan do'konlar: <b>${newShops().length}</b> <button class="btn sm" data-a="cNewOnes">Ko'rish</button></p>` : ''}
@@ -1472,7 +1483,7 @@ function clientSheet(id) {
       <div class="fld"><span>Agentning tashrif kunlari</span>${dayBox('c_d1', c.visit_days)}</div>
       <div class="fld"><span>Ikkinchi agentning tashrif kunlari</span>${dayBox('c_d2', c.visit_days2)}</div>
       <div class="row2"><label class="fld"><span>Doimiy dostavshik</span><select id="c_drv">${opts(drivers.map(s => [s.id, s.name]), c.driver_id || '', "Yo'q")}</select></label><label class="fld"><span>Narx turi</span><select id="c_pt">${opts(D.ptypes.filter(t => t.active || t.id === c.price_type_id).map(t => [t.id, t.name]), c.price_type_id || '', 'Asosiy narx')}</select></label></div>
-      <div class="row2"><label class="fld"><span>Qarz limiti, so'm (bo'sh — limitsiz)</span><input id="c_lim" inputmode="numeric" value="${c.debt_limit != null ? fmi(c.debt_limit) : ''}"></label><label class="chk"><input type="checkbox" id="c_act"${c.active !== false ? ' checked' : ''}> Faol (buyurtma olinadi)</label></div>`
+      <div class="row2"><label class="fld"><span>Qarz limiti, so'm (bo'sh — limitsiz)</span><input id="c_lim" inputmode="numeric" value="${c.debt_limit != null ? fmi(c.debt_limit) : ''}"></label></div>`
       : `${myDays.length ? `<p class="mut" style="margin:0">Tashrif kunlarim: <b>${daysTxt(myDays)}</b></p>` : ''}${ptOf(c) ? `<p class="mut" style="margin:0">Narx turi: ${esc(ptOf(c).name)}</p>` : ''}${c.debt_limit != null ? `<p class="mut" style="margin:0">Qarz limiti: ${fm(c.debt_limit)} so'm</p>` : ''}`}
     <div class="fld"><span>${R('Joylashuv')}${locked ? " (o'zgartirish faqat ofisda)" : ''}</span>
       <div class="tools" style="margin:0"><input id="c_loc" value="${hasLL(c) ? `${(+c.lat).toFixed(6)}, ${(+c.lng).toFixed(6)}` : ''}" placeholder="${need ? "«Hozirgi joyim» — do'kon ichida" : '41.311, 69.279 yoki Yandex havolasi'}"${locked || need ? ' readonly' : ''}>${locked ? '' : '<button class="btn" data-a="cHere">Hozirgi joyim</button>'}</div>
@@ -1485,10 +1496,11 @@ function clientSheet(id) {
     ${c.ext_id ? `<p class="mut" style="margin:0;font-size:13px">Sales Doctor'dan: ID ${esc(c.ext_id)}${c.sd_agent ? ` · agenti ${esc(c.sd_agent)}` : ''}${c.sd_agent2 ? `, ${esc(c.sd_agent2)}` : ''}</p>` : ''}
     ${id && debtOf(id) > 0.5 ? `<p class="red" style="margin:0"><b>Qarzi: ${fm(debtOf(id))} so'm</b></p>` : ''}
     ${id && c.approved === false ? `<p class="note" style="margin:0">Agent qo'shgan yangi do'kon: ofis hali tasdiqlamagan.${boss ? ` Ma'lumotini tekshirib «Tasdiqlash»ni bosing; takror bo'lsa, asl kartasida «Birlashtirish» bilan qo'shing. <button class="btn sm" data-a="cApprove" data-id="${esc(id)}">Tasdiqlash</button>` : ''}</p>` : ''}
+    ${id && c.active === false && !c.merged_into ? `<p class="note" style="margin:0"><b>Arxivda:</b> ${boss ? esc(archLine(id)) : "buyurtma olinmaydi; kerak bo'lsa, ofisga ayting"}</p>` : ''}
     ${id && c.merged_into ? `<p class="note" style="margin:0">Bu karta «${esc(cName(c.merged_into))}» bilan birlashtirilgan: hamma yozuvlari o'sha yerda.</p>` : ''}
     ${id && HAS.eq ? eqOfShop(id, boss && !c.merged_into) : ''}
-    ${id && S.role === 'rahbar' && HAS.eq && !c.merged_into ? `<p class="mut" style="margin:0;font-size:13px">Shu do'konning ikkinchi (takror) kartasi bormi? <button class="btn sm" data-a="cMerge" data-id="${esc(id)}">Birlashtirish</button></p>` : ''}</div>
-    <div class="sh-f"><span class="tot"></span>${id && boss ? `<button class="btn" data-a="kPay" data-id="${esc(id)}">To'lov qabul qilish</button>` : ''}${id && myShop(c) ? `<button class="btn" data-a="cOrder" data-id="${esc(id)}">Buyurtma yozish</button><button class="btn" data-a="cRet" data-id="${esc(id)}">Qaytarish</button><button class="btn" data-a="cAct" data-id="${esc(id)}">Solishtirma</button>` : ''}${id && boss && HAS.task ? `<button class="btn" data-a="tFor" data-id="${esc(id)}">Vazifa berish</button>` : ''}${id && HAS.shop && myShop(c) ? `<button class="btn" data-a="cTg" data-id="${esc(id)}">Telegram${D.shopTg.get(id)?.length ? ` (${D.shopTg.get(id).length})` : ''}</button>` : ''}${S.role === 'supervisor' || (ro && locked) ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cSave" data-id="${esc(id || '')}">Saqlash</button>`}</div>`);
+    ${id && S.role === 'rahbar' && HAS.eq && !c.merged_into && c.active !== false ? `<p class="mut" style="margin:0;font-size:13px">Shu do'konning ikkinchi (takror) kartasi bormi? <button class="btn sm" data-a="cMerge" data-id="${esc(id)}">Birlashtirish</button></p>` : ''}</div>
+    <div class="sh-f">${id && boss && !c.merged_into ? (c.active === false ? `<button class="btn" data-a="cBack" data-id="${esc(id)}">Arxivdan qaytarish</button>` : `<button class="btn danger" data-a="cArch" data-id="${esc(id)}">Arxivga olish</button>`) : ''}<span class="tot"></span>${id && boss ? `<button class="btn" data-a="kPay" data-id="${esc(id)}">To'lov qabul qilish</button>` : ''}${id && myShop(c) ? `${c.active !== false ? `<button class="btn" data-a="cOrder" data-id="${esc(id)}">Buyurtma yozish</button>` : ''}<button class="btn" data-a="cRet" data-id="${esc(id)}">Qaytarish</button><button class="btn" data-a="cAct" data-id="${esc(id)}">Solishtirma</button>` : ''}${id && boss && HAS.task ? `<button class="btn" data-a="tFor" data-id="${esc(id)}">Vazifa berish</button>` : ''}${id && HAS.shop && myShop(c) ? `<button class="btn" data-a="cTg" data-id="${esc(id)}">Telegram${D.shopTg.get(id)?.length ? ` (${D.shopTg.get(id).length})` : ''}</button>` : ''}${S.role === 'supervisor' || (ro && locked) ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cSave" data-id="${esc(id || '')}">Saqlash</button>`}</div>`);
   if (ro) $$('input, select', sbox).forEach(x => { if (x.id !== 'c_loc' || locked) x.disabled = true; });
   // the photos: the office adds to a shop (not to a merged card), the agent to his own shop, the supervisor only looks
   if (id || need) shpOpen(id || null, need, boss ? !!id && !c.merged_into : S.role === 'agent' && (need || myShop(c)));
@@ -1562,15 +1574,13 @@ function bulkSheet() {
     <div class="row2"><label class="fld"><span>Agent</span>${sel('b_ag', staffBy('agent').map(s => [s.id, s.name]), 'Agentsiz')}</label><label class="fld"><span>Ikkinchi agent</span>${sel('b_ag2', staffBy('agent').map(s => [s.id, s.name]), "Yo'q")}</label></div>
     <div class="row2"><label class="fld"><span>Doimiy dostavshik</span>${sel('b_dr', staffBy('driver').map(s => [s.id, s.name]), "Yo'q")}</label><label class="fld"><span>Hudud</span>${sel('b_ds', terrNames().map(n => [n, n]))}</label></div>
     <div class="row2"><label class="fld"><span>Toifa</span>${sel('b_cat', D.cats.filter(x => x.active).map(x => [x.id, x.name]), 'Toifasiz')}</label><label class="fld"><span>Narx turi</span>${sel('b_pt', D.ptypes.filter(x => x.active).map(x => [x.id, x.name]), 'Asosiy narx')}</label></div>
-    <div class="row2"><label class="fld"><span>Holat</span>${sel('b_act', [['true', 'Faol'], ['false', 'Faol emas']])}</label>
-      <div class="fld"><span><label class="chk" style="min-height:0"><input type="checkbox" id="b_limx"> Qarz limitini o'zgartirish</label></span><input id="b_lim" inputmode="numeric" placeholder="bo'sh — limitsiz"></div></div>
+    <div class="row2"><div class="fld"><span><label class="chk" style="min-height:0"><input type="checkbox" id="b_limx"> Qarz limitini o'zgartirish</label></span><input id="b_lim" inputmode="numeric" placeholder="bo'sh — limitsiz"></div></div>
     <div class="fld"><span><label class="chk" style="min-height:0"><input type="checkbox" id="b_dx"> Agentning tashrif kunlarini o'zgartirish</label></span><div class="days">${DAYS.map((d, i) => `<label class="chk"><input type="checkbox" class="b_d" value="${i + 1}"> ${d}</label>`).join('')}</div></div></div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cBulkGo">Qo'llash</button></div>`);
 }
 async function bulkGo(btn) {
   const K = '__', p = {}, set = (k, id) => { const v = $('#' + id).value; if (v !== K) p[k] = v; };
   set('agent_id', 'b_ag'); set('agent2_id', 'b_ag2'); set('driver_id', 'b_dr'); set('district', 'b_ds'); set('category_id', 'b_cat'); set('price_type_id', 'b_pt');
-  if ($('#b_act').value !== K) p.active = $('#b_act').value === 'true';
   if ($('#b_limx').checked) { const s = $('#b_lim').value.trim(); p.debt_limit = s ? amt(s) : null; if (p.debt_limit != null && !(p.debt_limit >= 0)) return toast("Qarz limitini raqam bilan yozing, masalan 2 000 000", 1); }
   if ($('#b_dx').checked) p.visit_days = $$('.b_d', sbox).filter(x => x.checked).map(x => +x.value);
   if (!Object.keys(p).length) return toast("Hech narsa tanlanmadi", 1);
@@ -1582,10 +1592,10 @@ async function bulkGo(btn) {
 // the shops on screen as an Excel list
 async function clientsXls(btn) {
   await busy(btn, async () => {
-    const l = clientsF(), rows = [['Nomi', 'Firma', 'Toifa', 'Sinfi', 'Hudud', 'Manzil', 'Oriyentir', 'Telefon', "Mas'ul shaxs", 'Agent', 'Ikkinchi agent', 'Tashrif kunlari', 'Dostavshik', 'Narx turi', "Qarz limiti", "Qarz, so'm", 'Kenglik', 'Uzunlik', 'INN', 'Holat', 'Sales Doctor ID', 'Ikkinchi telefon', 'Savdo turi'],
+    const l = clientsF(), rows = [['Nomi', 'Firma', 'Toifa', 'Sinfi', 'Hudud', 'Manzil', 'Oriyentir', 'Telefon', "Mas'ul shaxs", 'Agent', 'Ikkinchi agent', 'Tashrif kunlari', 'Dostavshik', 'Narx turi', "Qarz limiti", "Qarz, so'm", 'Kenglik', 'Uzunlik', 'INN', 'Holat', 'Sales Doctor ID', 'Ikkinchi telefon', 'Savdo turi', 'Arxiv sababi'],
       ...l.map(c => [c.name, c.firm || '', M.cats.get(c.category_id)?.name || '', c.ctype || '', c.district || '', c.address || '', c.landmark || '', c.phone || '', c.contact || '',
         c.agent_id ? sName(c.agent_id) : c.sd_agent ? 'SD: ' + c.sd_agent : '', c.agent2_id ? sName(c.agent2_id) : '', daysTxt(cDays(c)), c.driver_id ? sName(c.driver_id) : '', ptOf(c)?.name || '',
-        c.debt_limit != null ? Math.round(+c.debt_limit) : '', Math.round(debtOf(c.id)), hasLL(c) ? +c.lat : '', hasLL(c) ? +c.lng : '', c.inn || '', c.active === false ? 'Faol emas' : 'Faol', c.ext_id || '', c.phone2 || '', { ulgurji: 'Ulgurji', nuqta: 'Nuqta' }[c.trade_kind] || ''])];
+        c.debt_limit != null ? Math.round(+c.debt_limit) : '', Math.round(debtOf(c.id)), hasLL(c) ? +c.lat : '', hasLL(c) ? +c.lng : '', c.inn || '', c.active === false ? 'Arxivda' : 'Faol', c.ext_id || '', c.phone2 || '', { ulgurji: 'Ulgurji', nuqta: 'Nuqta' }[c.trade_kind] || '', c.active === false ? (c.merged_into ? 'Birlashtirilgan' : archLine(c.id)) : ''])];
     const { xlsx } = await import('./xlsx.js');
     fileSheet(await xlsx([{ name: 'Mijozlar', rows }]), `Mijozlar_${today()}.xlsx`);
   });
@@ -1662,7 +1672,10 @@ VIEWS.xodim = {
     const last = new Map(); for (const l of D.locs) last.set(l.staff_id, l);
     return `<div class="vh"><h1>Xodimlar</h1><button class="btn pri" data-a="sNew">+ Xodim qo'shish</button></div>
       <div class="scroll"><table class="stack"><thead><tr><th>Ism</th><th>Lavozim</th><th>Login</th><th>Telefon</th><th>Holat</th></tr></thead><tbody>
-      ${D.staff.map(s => `<tr class="click${s.active ? '' : ' stale'}" data-a="sEdit" data-id="${esc(s.id)}"><td><b>${esc(s.name)}</b></td><td>${RL[s.role]}</td><td>${esc(s.login || (s.role === 'rahbar' ? '(email)' : '—'))}</td><td>${esc(s.phone || '')}</td><td>${s.active ? '<span class="bdg ok">Faol</span>' : '<span class="bdg bad">O\'chirilgan</span>'}</td></tr>`).join('')}</tbody></table></div>
+      ${D.staff.filter(s => s.active).map(s => `<tr class="click" data-a="sEdit" data-id="${esc(s.id)}"><td><b>${esc(s.name)}</b></td><td>${RL[s.role]}</td><td>${esc(s.login || (s.role === 'rahbar' ? '(email)' : '—'))}</td><td>${esc(s.phone || '')}</td><td><span class="bdg ok">Faol</span></td></tr>`).join('')}</tbody></table></div>
+      ${D.staff.some(s => !s.active) ? `<section class="sec"><h2>Arxiv (${D.staff.filter(s => !s.active).length})</h2><p class="sub">Tizimga kira olmaydi; hisobotlarda ismi qoladi. Bosing — kartasi ochiladi, u yerda «Arxivdan qaytarish».</p>
+      <div class="scroll"><table class="stack"><thead><tr><th>Ism</th><th>Lavozim</th><th>Login</th><th>Arxivga olingan</th></tr></thead><tbody>
+      ${D.staff.filter(s => !s.active).map(s => `<tr class="click stale" data-a="sEdit" data-id="${esc(s.id)}"><td><b>${esc(s.name)}</b></td><td>${RL[s.role]}</td><td>${esc(s.login || '—')}</td><td>${esc(archLine(s.id))}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
       <p class="note" style="margin-top:16px">Har bir xodimga login va parol berasiz. Xodim telefonida shu sayt manzilini ochib, login-parol bilan kiradi va «Bosh ekranga qo'shish» orqali ilova sifatida o'rnatadi.</p>`;
   },
 };
@@ -1679,7 +1692,55 @@ function staffSheet(id) {
     ${s ? `<p class="mut">Login: <b>${esc(s.login || '—')}</b></p>` : `<div class="row2"><label class="fld"><span>Login (lotin harflari, raqam)</span><input id="s_login" autocapitalize="none" spellcheck="false" placeholder="masalan: aziz"></label>
       <label class="fld"><span>Parol (kamida 8 belgi)</span><input id="s_pass" type="text" autocomplete="new-password"></label></div>`}
     ${s && canEdit && s.role !== 'rahbar' ? `<div class="row2"><label class="fld"><span>Yangi parol</span><input id="s_np" type="text" autocomplete="new-password" placeholder="kamida 8 belgi"></label><div class="fld"><span>&nbsp;</span><button class="btn" data-a="sPass" data-id="${esc(s.id)}">Parolni almashtirish</button></div></div>` : ''}
-    </div><div class="sh-f">${s && canEdit && s.role !== 'rahbar' ? `<button class="btn danger" data-a="sActive" data-id="${esc(s.id)}">${s.active ? "O'chirish" : 'Qayta yoqish'}</button>` : ''}<span class="tot"></span><button class="btn" data-a="close">Bekor</button>${canEdit ? `<button class="btn pri" data-a="sSave" data-id="${esc(id || '')}">Saqlash</button>` : ''}</div>`);
+    ${s && !s.active ? `<p class="note" style="margin:0"><b>Arxivda:</b> ${esc(archLine(s.id))}</p>` : ''}
+    </div><div class="sh-f">${s && canEdit && s.role !== 'rahbar' && s.id !== S.me.id ? (s.active ? `<button class="btn danger" data-a="sArch" data-id="${esc(s.id)}">Arxivga olish</button>` : `<button class="btn" data-a="sBack" data-id="${esc(s.id)}">Arxivdan qaytarish</button>`) : ''}<span class="tot"></span><button class="btn" data-a="close">Bekor</button>${canEdit ? `<button class="btn pri" data-a="sSave" data-id="${esc(id || '')}">Saqlash</button>` : ''}</div>`);
+}
+
+/* ---------- the archive: a shop or a staff member is taken off only with a reason, and can be brought back (office) ---------- */
+// the last line of its history: when, why, who (a shop switched off before stage 19 has none)
+const archLine = id => { const r = M.alog?.get(id);
+  return r && r.action === 'archive' ? `${dFull(tkDay(r.at))} · ${r.reason}${r.note ? ` (${r.note})` : ''}${r.actor ? ` · ${sName(r.actor)}` : ''}` : "sababi yozilmagan (oldin o'chirilgan)"; };
+function archSheet(kind, id) {
+  const st = kind === 'staff', x = st ? M.staff.get(id) : M.clients.get(id); if (!x) return;
+  const w = [], shops = st ? D.clients.filter(c => c.active !== false && !c.merged_into && (c.agent_id === id || c.agent2_id === id || c.driver_id === id)).length : 0;
+  if (!st && debtOf(id) > 0.5) w.push(`<p class="note" style="margin:0">Qarzi bor: <b>${fm(debtOf(id))}</b> so'm. Qarz o'chmaydi — «Qarzdor do'konlar»da qoladi, to'lovni olish mumkin.</p>`);
+  if (st && onHand(id) > 0.5) w.push(`<p class="red" style="margin:0">Qo'lida <b>${fm(onHand(id))}</b> so'm naqd bor: avval Kassa → «Qabul qildim». Shundan keyin arxivga olinadi.</p>`);
+  const open = st ? D.orders.filter(o => o.driver_id === id && ['new', 'confirmed', 'onway'].includes(o.status)).length : 0;
+  if (open) w.push(`<p class="red" style="margin:0"><b>${fm(open)}</b> ta yetkazilmagan buyurtmasi bor: avval ularni boshqa dostavshikka bering (Buyurtmalar). Shundan keyin arxivga olinadi.</p>`);
+  const rOpen = st ? (D.rets || []).filter(r => r.driver_id === id && r.status === 'new').length : 0;
+  if (rOpen) w.push(`<p class="red" style="margin:0"><b>${fm(rOpen)}</b> ta olinmagan qaytarishi bor: avval ularni boshqa dostavshikka bering (Qaytarish). Shundan keyin arxivga olinadi.</p>`);
+  if (shops) w.push(`<p class="note" style="margin:0">${fm(shops)} ta do'koni bor: boshqa ${x.role === 'driver' ? 'dostavshik' : 'agent'}ga o'tkazing (Mijozlar → ${x.role === 'driver' ? '' : 'agent filtri → '}«birdan o'zgartirish»).</p>`);
+  openSheet(`${shHead(`${x.name} — arxivga olish`)}<div class="sh-b">
+    <label class="fld"><span>Sababi <b class="red">*</b></span><select id="ar_r">${opts(rsn(st ? 'arch_staff' : 'arch_client').map(r => [r, r]), '', '—')}</select></label>
+    <label class="fld"><span>Izoh</span><input id="ar_n" maxlength="500" autocomplete="off" placeholder="${st ? 'masalan: 20-dekabrdan ishlamaydi' : 'masalan: ijara tugadi'}"></label>
+    ${w.join('')}
+    <p class="mut" style="margin:0">${st ? 'Arxivdagi xodim tizimga kira olmaydi; hisobotlarda ismi qoladi.' : "Agent, dostavshik va buyurtmada do'kon tanlashda ko'rinmaydi, yangi buyurtma olinmaydi. Buyurtma, to'lov va hisobotlar o'z holicha qoladi."} Kerak bo'lsa, «Arxivdan qaytarish» bilan qaytariladi.</p></div>
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn danger" data-a="arGo" data-id="${esc(kind + ':' + id)}">Arxivga olish</button></div>`);
+}
+async function archGo(kid, btn) {
+  const [kind, id] = kid.split(':'), st = kind === 'staff', r = $('#ar_r').value, n = $('#ar_n').value.trim();
+  if (!r) return toast('Sababini tanlang', 1);
+  if (r === 'Boshqa' && n.length < 3) return toast("«Boshqa» bo'lsa, izohda nega ekanini yozing", 1);
+  await busy(btn, async () => {
+    await q(sb.rpc(st ? 'staff_archive' : 'client_archive', { [st ? 'sid' : 'cid']: id, arch: true, reason: r, note: n || null }));
+    // the sign-in is locked too, as «O'chirish» did (one with no sign-in has none); if that fails, the archived account
+    // still can do nothing in the app, and the office is told
+    let lockErr = '';
+    if (st && M.staff.get(id)?.user_id) await fn('staff-admin', { action: 'active', staff_id: id, active: false }).catch(e => { lockErr = errText(e); });
+    closeSheet(); await load(st ? 'staff' : 'clients', 'alog'); render();
+    toast(lockErr ? `Arxivga olindi (ilovada hech narsa ko'rmaydi), lekin kirish yopilmadi: ${lockErr}` : 'Arxivga olindi', !!lockErr);
+  });
+}
+async function archBack(kind, id, btn) {
+  const st = kind === 'staff', x = st ? M.staff.get(id) : M.clients.get(id); if (!x) return;
+  if (!(await ask(`${x.name} arxivdan qaytarilsinmi?${st ? ' U yana tizimga kira oladi.' : " Do'kon yana ro'yxatlarda ko'rinadi va buyurtma olinadi."}`))) return;
+  await busy(btn, async () => {
+    // a staff member with a sign-in comes back with it opened (staff-admin: the card first, then the sign-in);
+    // a shop, or a staff member with no sign-in (test staff, one added in the SQL Editor), by the archive button
+    if (st && x.user_id) await fn('staff-admin', { action: 'active', staff_id: id, active: true });
+    else await q(sb.rpc(st ? 'staff_archive' : 'client_archive', { [st ? 'sid' : 'cid']: id, arch: false }));
+    closeSheet(); await load(st ? 'staff' : 'clients', 'alog'); render(); toast('Arxivdan qaytarildi');
+  });
 }
 
 /* ---------- money ---------- */
@@ -2187,7 +2248,7 @@ VIEWS.hisob = {
   },
 };
 function paySheet(cid = '') {
-  S.od = { id: '', client_id: cid, pick: '', ro: false };
+  S.od = { id: '', client_id: cid, pick: '', ro: false, pay: true };
   const takers = D.staff.filter(s => s.active && (s.role === 'driver' || s.role === 'agent'));
   openSheet(`${shHead("To'lov qabul qilish")}<div class="sh-b">
     <div class="fld"><span>Mijoz</span><div class="pick" id="o_pick">${pickHtml()}</div></div>
@@ -3832,6 +3893,7 @@ VIEWS.nazorat = {
       <section class="sec"><h2>Zaxira nusxa</h2><div id="nz_bk">${bkHtml()}</div>
         <p class="sub">Nusxa har kecha 02:00 da GitHub'da (Distributsiya_zahira) olinadi va shu yerga xabar beradi. 36 soatdan eski bo'lsa, Panelda qizil ogohlantirish chiqadi: GitHub → Actions → «Kunlik zaxira»da xatoni ko'ring yoki «Run workflow» tugmasini bosing.</p></section>
       <section class="sec"><h2>O'chirilgan yozuvlar</h2><p class="sub">To'lov, xarajat, pul topshirish, kassa va ombor hujjatlari o'chirilganda shu yerda butunligicha qoladi: kim, qachon, nimani, nega. Hech kim o'zgartira olmaydi.</p><div id="nz_del"><p class="mut">Yuklanmoqda…</p></div></section>
+      <section class="sec"><h2>Arxiv tarixi</h2><p class="sub">Do'kon yoki xodim arxivga olinganda va qaytarilganda: kim, qachon, nega. Hech kim o'zgartira olmaydi.</p>${alogHtml()}</section>
       <section class="sec"><h2>Telefonlardagi xatolar</h2><p class="sub">Ilova xodimning telefonida xato bersa, shu yerga yoziladi (60 kun saqlanadi). Bir xil xato bir soat ichida bir qatorda sanaladi.</p><div id="nz_err"><p class="mut">Yuklanmoqda…</p></div></section>`;
   },
   async after() {
@@ -3848,6 +3910,11 @@ VIEWS.nazorat = {
           <td><span style="word-break:break-word">${esc(r.msg)}</span>${r.stack ? `<details><summary class="mut">batafsil</summary><pre style="white-space:pre-wrap;font-size:11px;margin:4px 0 0">${esc(r.stack)}</pre></details>` : ''}</td><td class="n">${r.n}</td></tr>`).join('')}</tbody></table></div>`;
   },
 };
+
+const alogHtml = () => !HAS.alog ? '<p class="mut">Bazani yangilash kerak (18-arxiv.sql).</p>' : !D.alog.length ? "<p class=\"empty\">Hali hech narsa arxivga olinmagan</p>"
+  : `<div class="scroll"><table class="stack"><thead><tr><th>Qachon</th><th>Kim</th><th>Nima</th><th>Amal</th><th>Sababi</th></tr></thead><tbody>
+    ${D.alog.slice(0, 300).map(r => `<tr><td>${dFull(tkDay(r.at))} ${tkHm(r.at)}</td><td>${r.actor ? esc(sName(r.actor)) : 'SQL Editor'}</td><td>${r.kind === 'staff' ? 'Xodim' : "Do'kon"}: <b>${esc(r.kind === 'staff' ? sName(r.obj_id) : cName(r.obj_id))}</b></td>
+      <td>${r.action === 'archive' ? '<span class="bdg bad">Arxivga</span>' : '<span class="bdg ok">Qaytarildi</span>'}</td><td>${esc(r.reason || '—')}${r.note ? `<br><small class="mut">${esc(r.note)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
 
 /* ---------- Telegram: live location keeps arriving while the app is closed ---------- */
 const tgLive = l => !!(l?.live_until && new Date(l.live_until) > Date.now());
@@ -4236,7 +4303,7 @@ const A = {
     if ($('#c_agent')) {
       const lim = $('#c_lim').value.trim(), days = cls => $$('.' + cls, sbox).filter(x => x.checked).map(x => +x.value);
       Object.assign(row, { agent_id: $('#c_agent').value || null, agent2_id: $('#c_agent2').value || null, driver_id: $('#c_drv').value || null, price_type_id: $('#c_pt').value || null,
-        debt_limit: lim ? amt(lim) : null, visit_days: days('c_d1'), visit_days2: days('c_d2'), active: $('#c_act').checked });
+        debt_limit: lim ? amt(lim) : null, visit_days: days('c_d1'), visit_days2: days('c_d2') });
       if (row.agent2_id && row.agent2_id === row.agent_id) return toast('Ikkinchi agent birinchisidan boshqa bo\'lsin', 1);
       if (row.debt_limit != null && !(row.debt_limit >= 0)) return toast("Qarz limitini raqam bilan yozing, masalan 2 000 000", 1);
     }
@@ -4263,7 +4330,11 @@ const A = {
     closeSheet(); await load('staff'); render();
   }),
   sPass: (id, b) => busy(b, async () => { const p = $('#s_np').value; if (p.length < 8) return toast('Parol kamida 8 belgi bo\'lsin', 1); await fn('staff-admin', { action: 'password', staff_id: id, password: p }); $('#s_np').value = ''; toast('Parol almashtirildi'); }),
-  sActive: (id, b) => busy(b, async () => { const s = M.staff.get(id); if (!(await ask(s.active ? `${s.name} tizimga kira olmaydigan bo'lsinmi?` : `${s.name} qayta kira oladigan bo'lsinmi?`))) return; await fn('staff-admin', { action: 'active', staff_id: id, active: !s.active }); closeSheet(); await load('staff'); render(); }),
+  cArch: id => archSheet('client', id),
+  sArch: id => archSheet('staff', id),
+  arGo: (kid, b) => archGo(kid, b),
+  cBack: (id, b) => archBack('client', id, b),
+  sBack: (id, b) => archBack('staff', id, b),
   zSave: (id, b) => busy(b, async () => {
     const dep = parseLoc($('#z_dep').value); if (dep === undefined) return toast("Ombor joylashuvini o'qib bo'lmadi", 1);
     const r = Math.round(+$('#z_r').value); if (!(r >= 10 && r <= 500)) return toast('Masofa 10 dan 500 metrgacha bo\'lsin', 1);
