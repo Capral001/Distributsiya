@@ -16,7 +16,13 @@ const qn = v => { const s = String(v ?? '').replace(/\s/g, ''); return /^\d+([.,
 const sum = (a, f) => a.reduce((s, x) => s + (+f(x) || 0), 0);
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const today = () => ymd(new Date());
+// «today» by Tashkent time (UTC+5, no summer time) and by the server's clock, not the phone's: a phone set to another
+// time zone or a few minutes off would otherwise put a payment near midnight on the wrong day
+let SKEW = 0; // the server's clock minus the phone's, in ms (set at sign-in by clockSync)
+const tkNow = () => new Date(Date.now() + SKEW + 5 * 36e5);
+const today = () => { const d = tkNow(); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; };
+const tkHm = t => { const d = new Date(new Date(t).getTime() + 5 * 36e5); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
+const tkDay = t => { const d = new Date(new Date(t).getTime() + 5 * 36e5); return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`; };
 const addDays = (s, n) => ymd(new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + n));
 const dFull = s => s ? s.slice(8, 10) + '.' + s.slice(5, 7) + '.' + s.slice(0, 4) : '';
 const hm = t => { if (!t) return ''; const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
@@ -34,7 +40,7 @@ const RSN0 = { visit: VR, cancel: ["Do'kon yopiq", 'Mijoz rad etdi', "Pul yo'q",
 const RST = { new: 'Kutilmoqda', done: 'Qabul qilindi', cancelled: 'Bekor qilingan' }, RK = { return: 'Qaytarish', exchange: 'Almashtirish' };
 const DIST = ['Bektemir', 'Chilonzor', 'Mirobod', "Mirzo Ulug'bek", 'Olmazor', 'Sergeli', 'Shayxontohur', 'Uchtepa', 'Yakkasaroy', 'Yangihayot', 'Yashnobod', 'Yunusobod', 'Toshkent viloyati'];
 const DAYS = ['Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh', 'Ya'], DAYN = ['Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba', 'Yakshanba'];
-const isoDay = () => (new Date().getDay() + 6) % 7 + 1; // 1 = Monday ... 7 = Sunday, as the visit days are kept
+const isoDay = () => (tkNow().getUTCDay() + 6) % 7 + 1; // 1 = Monday ... 7 = Sunday, as the visit days are kept
 const daysTxt = a => a.length === 7 ? 'har kuni' : a.map(d => DAYS[d - 1]).join(', ');
 const DEPOT = [41.2995, 69.2401];
 const PM = { cash: 'Naqd', transfer: "O'tkazma", click: 'Click / Payme' };
@@ -56,7 +62,7 @@ function rate(r, m) {
   return r >= .85 ? ['warn', 'Yaqin'] : ['bad', 'Orqada'];
 }
 const NAV = {
-  rahbar: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['foyda', 'Foyda'], ['hisobot', 'Hisobotlar'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['ishhaqi', 'Ish haqi'], ['malumot', "Ma'lumotnomalar"], ['sozlama', 'Sozlamalar']],
+  rahbar: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['foyda', 'Foyda'], ['hisobot', 'Hisobotlar'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['ishhaqi', 'Ish haqi'], ['malumot', "Ma'lumotnomalar"], ['sozlama', 'Sozlamalar'], ['nazorat', 'Nazorat']],
   operator: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['hisobot', 'Hisobotlar'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['malumot', "Ma'lumotnomalar"]],
   agent: [['buyurtma', 'Buyurtmalarim'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlarim'], ['qaytarish', 'Qaytarish'], ['natija', 'Natijam'], ['vazifa', 'Vazifalarim']],
   driver: [['yetkazish', 'Yetkazish'], ['qaytarish', 'Qaytarish'], ['hisob', 'Kassam'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlar'], ['vazifa', 'Vazifalarim']],
@@ -64,7 +70,7 @@ const NAV = {
   supervisor: [['buyurtma', 'Buyurtmalar'], ['mijoz', 'Mijozlar'], ['kpi', 'KPI'], ['aksiya', 'Ruxsatlar']],
 };
 // screens that need a database update: shown once its tables have loaded
-const NEED = { vazifa: 'task', kpi: 'kpi', ishhaqi: 'sal', hisobot: 'rep6', farq: 'iss', jihoz: 'eq', aksiya: 'promo' };
+const NEED = { vazifa: 'task', kpi: 'kpi', ishhaqi: 'sal', hisobot: 'rep6', farq: 'iss', jihoz: 'eq', aksiya: 'promo', nazorat: 'watch' };
 const navOf = r => (NAV[r] || []).filter(([k]) => !NEED[k] || HAS[NEED[k]]);
 
 const DEV = new URLSearchParams(location.search).has('dev');
@@ -75,9 +81,25 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
   pays: [], exps: [], hands: [], cash: new Map(), stock: new Map(), receipts: [], costs: new Map(), plan: null, prevPlan: null, target: 0, rep: null, routes: [], closed: new Set(), arch: null, tg: new Map(),
   terr: [], cats: [], ptypes: [], pp: new Map(), rets: [], reasons: [], boxes: [], ecats: [], boxrep: new Map(), moves: [], pnl: null,
   sups: [], sdebt: new Map(), spays: [], woffs: [], counts: [], tasks: [], tshops: new Map(), kpi: [], sal: [], srules: [], sadj: [], reqs: [], shopTg: new Map(), aging: new Map(), iss: [], equip: [], s30: null,
-  promos: [], grants: [] };
+  promos: [], grants: [], watch: null };
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
+// the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
+const VER = 'dist-v16';
+/* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
+const ERRS = new Map(); let errOff = false;
+function logErr(e, where) {
+  try {
+    if (errOff || DEV || !sb || !S.me) return;
+    const msg = String(e?.message || e || '?').slice(0, 500), now = Date.now();
+    if (/ResizeObserver loop|^Script error\.?$/.test(msg) || now - (ERRS.get(msg) || 0) < 6e4 || ERRS.size > 100) return;
+    ERRS.set(msg, now);
+    sb.rpc('log_error', { p: { msg, stack: String(e?.stack || '').slice(0, 2000), ver: VER, view: where || S.view || '', ua: navigator.userAgent.slice(0, 300) } })
+      .then(({ error }) => { if (error && /Could not find|does not exist|schema cache/i.test(error.message)) errOff = true; }, () => { });
+  } catch (x) { }
+}
+window.addEventListener('error', ev => logErr(ev.error || ev.message));
+window.addEventListener('unhandledrejection', ev => logErr(ev.reason));
 const NOREP = { sales: 0, n: 0, gross: null, exp: null, days: {}, prod: {}, ag: {}, ap: {}, pay: { cash: 0, transfer: 0, click: 0 }, paydays: {}, ret: 0, retn: 0, ret_ag: {} };
 const rsn = k => { const l = D.reasons.filter(r => r.kind === k && r.active).map(r => r.name); return l.length ? l : RSN0[k]; };
 D.rep = NOREP;
@@ -151,7 +173,21 @@ async function rpcOnce(name, p) { const r = await q(sb.rpc(name, { p: { ...p, ri
 
 /* ---------- toasts, confirm, sheets ---------- */
 function toast(t, err) { const d = document.createElement('div'); if (err) d.className = 'e'; d.innerHTML = `<span>${esc(t)}</span><button aria-label="Yopish">×</button>`; d.querySelector('button').onclick = () => d.remove(); $('#toast').append(d); setTimeout(() => d.remove(), err ? 7000 : 3500); }
-function ask(t) { return new Promise(res => { $('#askT').textContent = t; $('#ask').hidden = false; const done = v => { $('#ask').hidden = true; res(v); }; $('#askY').onclick = () => done(true); $('#askN').onclick = () => done(false); }); }
+// a yes/no question; with why it also asks the reason (the deleted document keeps it for the owner) and gives the reason back
+function ask(t, why) {
+  return new Promise(res => {
+    $('#askT').textContent = t;
+    if (!$('#askW')) $('#askT').insertAdjacentHTML('afterend', `<label class="fld" id="askW"><span>Sababi (rahbar ko'radi)</span><input id="askR" maxlength="300" autocomplete="off"><small class="red" id="askE"></small></label>`);
+    $('#askW').style.display = why ? '' : 'none'; $('#askR').value = ''; $('#askE').textContent = '';
+    $('#ask').hidden = false; if (why) setTimeout(() => $('#askR').focus(), 50);
+    const done = v => { $('#ask').hidden = true; res(v); };
+    $('#askY').onclick = () => { if (!why) return done(true); const r = $('#askR').value.trim(); if (r.length < 3) { $('#askE').textContent = "Nega o'chirilayotganini yozing"; $('#askR').focus(); return; } done(r); };
+    $('#askR').onkeydown = e => { if (e.key === 'Enter') $('#askY').click(); };
+    $('#askN').onclick = () => done(false);
+  });
+}
+// money and stock documents are deleted on the server with their reason; the document and its lines stay for the owner (Nazorat)
+const delDoc = async (tbl, id, reason) => { await q(sb.rpc('delete_doc', { p: { tbl, id, reason } })); if (HAS.watch) await load('watch').catch(() => { }); };
 function openSheet(html) { S.nid = null; sbox.innerHTML = html; sheet.hidden = false; document.body.classList.add('lock'); }
 function closeSheet() { const f = S.onClose; S.onClose = null; f?.(); sheet.hidden = true; sbox.innerHTML = ''; document.body.classList.remove('lock'); }
 // closed by hand: not while it is saving (closed then, it could be written again in a new window)
@@ -165,7 +201,7 @@ const staleWin = e => /o'zgargan: oynani yopib/.test(e?.message || '');
 async function busy(btn, f) {
   const box = btn?.closest('.sh-f'), bs = (box ? [...box.querySelectorAll('button')] : btn ? [btn] : []).filter(b => !b.disabled);
   bs.forEach(b => { b.disabled = true; }); S.saving = true;
-  try { return await f(); } catch (e) { toast(errText(e), 1); if (staleWin(e)) { S.saving = false; closeSheet(); await load('orders', 'clients').catch(() => { }); render(); } } finally { S.saving = false; bs.forEach(b => { b.disabled = false; }); }
+  try { return await f(); } catch (e) { toast(errText(e), 1); if (e?.constructor !== Error || /bazani yangilash kerak/.test(e.message)) logErr(e, S.view); if (staleWin(e)) { S.saving = false; closeSheet(); await load('orders', 'clients').catch(() => { }); render(); } } finally { S.saving = false; bs.forEach(b => { b.disabled = false; }); }
 }
 
 /* ---------- GPS: real, or simulated in test mode ---------- */
@@ -361,6 +397,7 @@ const LOAD = {
   // the reports screen asks the server again next time it is shown
   hrep: async () => { H.key = ''; EF.at = 0; RD.at = 0; }, // reports read again when shown (the promotion effect keeps its figures until the new ones come)
   // cash differences (the office): all of them, newest first (until the database update is run there are none)
+  watch: async () => { if (S.role !== 'rahbar') return; try { D.watch = await q(sb.rpc('watch_info')); HAS.watch = !!D.watch; } catch (e) { console.warn('watch', e); D.watch = null; HAS.watch = false; } },
   iss: async () => { if (!isBoss()) return; try { D.iss = await all(() => sb.from('cash_issues').select('*').order('date', { ascending: false }).order('created_at', { ascending: false })); HAS.iss = true; }
     catch (e) { console.warn('iss', e); if (!HAS.iss || /42P01|PGRST20\d|does not exist|schema cache|bazani yangilash/i.test(`${e.code || ''} ${e.message || ''}`)) { D.iss = []; HAS.iss = false; } } },
   // the month's results of agents and drivers (the office: everyone; others: their own)
@@ -410,13 +447,25 @@ const LOAD = {
 };
 async function load(...keys) { await Promise.all(keys.map(k => LOAD[k]())); }
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
-  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo'];
+  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch'];
 const pending = new Set(); let pTimer = null;
 function reloadSoon(k) { pending.add(k); clearTimeout(pTimer); pTimer = setTimeout(async () => { const ks = [...pending]; pending.clear(); try { await load(...ks); if (sheet.hidden) render(); } catch (e) { } }, 400); }
 // Live updates. The tables every database has share one channel; the tables of each later database update get a channel
 // of their own, opened only when they loaded: a channel that names a missing table stops all its live updates.
+const LIVE = { bad: new Set(), t: null, r: null };
 function subscribe() {
-  const mk = (name, f) => { const ch = sb.channel(name), on = (t, ...ks) => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => ks.forEach(reloadSoon)); f(on, ch); ch.subscribe(); };
+  const mk = (name, f) => {
+    const ch = sb.channel(name), on = (t, ...ks) => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => ks.forEach(reloadSoon)); f(on, ch);
+    ch.subscribe(st => {
+      if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') {
+        LIVE.bad.add(name);
+        if (!LIVE.t) LIVE.t = setTimeout(() => { LIVE.t = null; if (LIVE.bad.size) logErr({ message: "Jonli yangilanish 2 daqiqadan ko'p uzilib qoldi", stack: [...LIVE.bad].join(', ') }, 'live'); }, 12e4);
+      } else if (st === 'SUBSCRIBED' && LIVE.bad.delete(name) && !LIVE.bad.size) {
+        clearTimeout(LIVE.t); LIVE.t = null; clearTimeout(LIVE.r);
+        LIVE.r = setTimeout(() => load(...ALL).then(() => { if (sheet.hidden) render(); }, () => { }), 1500);   // what changed meanwhile
+      }
+    });
+  };
   mk('live', (on, ch) => {
     for (const t of ['clients', 'staff']) on(t, t);
     on('visits', 'visits', ...(HAS.kpi ? ['kpi'] : []));
@@ -443,6 +492,7 @@ function subscribe() {
   if (HAS.promo) mk('live-promo', on => { on('promos', 'promo'); on('grants', 'promo'); });
   if (HAS.task) mk('live-task', on => on('tasks', 'tasks', 'kpi'));
   if (HAS.sal && S.role === 'rahbar') mk('live-sal', on => { on('salary_rules', 'sal'); on('salary_adj', 'sal'); });
+  if (HAS.watch) mk('live-watch', on => on('deleted_docs', 'watch'));
   if (HAS.sup) mk('live-sup', on => { on('suppliers', 'sup'); on('supplier_payments', 'sup', 'spays', 'boxrep'); on('write_offs', 'woffs', 'stock', 'rep', 'pnl'); on('stock_counts', 'counts', 'stock', 'rep', 'pnl'); });
 }
 
@@ -483,13 +533,24 @@ async function start(user) {
   if (!me.active) return gate("Akkauntingiz o'chirilgan. Rahbarga murojaat qiling.");
   S.me = me; S.role = me.role;
   $('#who').textContent = `${me.name} · ${RL[me.role]}`;
+  await Promise.race([clockSync().catch(() => { }), new Promise(r => setTimeout(r, 3000))]);
   await load(...ALL);
   if (D.settings.company) $('#cname').textContent = D.settings.company;
   subscribe();
   if (S.role === 'agent' || S.role === 'driver') track.start();
+  if (S.role === 'rahbar' && !S.wt) { S.wt = setInterval(watchTick, 6e5); document.addEventListener('visibilitychange', () => { if (!document.hidden) watchTick(); }); }
   const want = location.hash.slice(1);
   S.view = navOf(S.role).some(([k]) => k === want) ? want : navOf(S.role)[0][0];
   render();
+}
+// the server's clock: «today» follows it; the month and the date filters set when the app opened move with it
+async function clockSync() {
+  const t0 = Date.now(), { data, error } = await sb.rpc('server_time'), t1 = Date.now();
+  if (error || !Number.isFinite(+data) || t1 - t0 > 1e4) return;
+  const was = today(); SKEW = +data - (t0 + t1) / 2; const now = today();
+  if (now === was) return;
+  if (S.month === was.slice(0, 7)) S.month = now.slice(0, 7);
+  for (const f of Object.values(S.f)) for (const [k, v] of Object.entries(f)) { if (v === was) f[k] = now; else if (v === was.slice(0, 7)) f[k] = now.slice(0, 7); }
 }
 const gate = t => { menuClear(); main.innerHTML = `<div class="login"><h1>Kirish cheklangan</h1><p>${esc(t)}</p><button class="btn" data-a="logout">Chiqish</button></div>`; };
 function claimView() {
@@ -522,7 +583,7 @@ const ICO = {
 };
 // [id, title, views]: a group with one view is a plain link, with more it opens a list
 const RAIL = [['plan', 'Reja', ['reja']], ['ord', 'Buyurtmalar', ['buyurtma', 'yetkazish', 'qaytarish', 'marshrut', 'aksiya']], ['stock', 'Ombor', ['ombor']],
-  ['cli', 'Mijozlar', ['mijoz', 'jihoz', 'keldim']], ['team', 'Jamoa', ['xodim', 'vazifa', 'kpi', 'ishhaqi', 'natija']], ['set', 'Sozlamalar', ['malumot', 'sozlama']]];
+  ['cli', 'Mijozlar', ['mijoz', 'jihoz', 'keldim']], ['team', 'Jamoa', ['xodim', 'vazifa', 'kpi', 'ishhaqi', 'natija']], ['set', 'Sozlamalar', ['malumot', 'sozlama', 'nazorat']]];
 const TOP = [['panel', 'Panel', ['panel']], ['hisobot', 'Hisobotlar', ['hisobot']], ['money', 'Kassa', ['kassa', 'hisob', 'farq', 'foyda']], ['gps', 'GPS', ['xarita', 'tashrif']]];
 function menuGroups(list) {
   const have = new Map(navOf(S.role)), used = new Set(list.flatMap(g => g[2]));
@@ -682,7 +743,7 @@ function setRange(r) {
   const t = today(), f = S.f.o; f.r = r;
   if (r === 'today') f.from = f.to = t;
   else if (r === 'yest') f.from = f.to = addDays(t, -1);
-  else if (r === 'week') { f.from = addDays(t, -((new Date().getDay() + 6) % 7)); f.to = t; }
+  else if (r === 'week') { f.from = addDays(t, -((tkNow().getUTCDay() + 6) % 7)); f.to = t; }
   else if (r === 'month') { f.from = t.slice(0, 8) + '01'; f.to = t; }
 }
 function ordersF() {
@@ -909,7 +970,7 @@ function orderSheet(id, preset = {}) {
   openSheet(`${shHead(o ? 'Buyurtma ' + o.no : 'Yangi buyurtma')}<div class="sh-b">
     ${o ? `<div>${badge(o.status)}</div>` : ''}
     <div class="fld"><span>Mijoz</span><div class="pick" id="o_pick">${pickHtml()}</div></div>
-    <div class="row2"><label class="fld"><span>Sana</span><input type="date" id="o_date" value="${esc(o?.date || today())}"${ro ? ' readonly' : ''}></label>
+    <div class="row2"><label class="fld"><span>Sana</span><input type="date" id="o_date" value="${esc(o?.date || today())}"${S.role === 'agent' && !(o?.date < today()) ? ` min="${today()}"` : ''}${ro ? ' readonly' : ''}></label>
     ${isBoss() ? `<label class="fld"><span>Holat</span><select id="o_st"${ro || o?.status === 'delivered' ? ' disabled' : ''}>${opts(Object.entries(ST).filter(([k]) => (k !== 'delivered' && k !== 'cancelled') || o?.status === k), o?.status || 'new')}</select></label>` : ''}</div>
     ${isBoss() ? `<div class="row2"><label class="fld"><span>Agent</span><select id="o_ag"${ro ? ' disabled' : ''}>${opts(staffBy('agent').map(s => [s.id, s.name]), o?.agent_id || '', "Mijozning agenti")}</select></label><label class="fld"><span>Dostavshik</span><select id="o_dr"${ro ? ' disabled' : ''}>${opts(staffBy('driver').map(s => [s.id, s.name]), o ? o.driver_id || '' : M.clients.get(preset.client_id)?.driver_id || '', 'Biriktirilmagan')}</select></label></div>` : ''}
     <div class="fld"><span>Mahsulotlar</span>${itemsHtml(lines, { editPrice, ro, bonus: pOn && isBoss(), notes: ro ? savedNotes(o) : null })}</div>
@@ -939,7 +1000,7 @@ async function oSave(btn) {
   if (items.some(i => Number.isNaN(i.price))) return toast("Narxni to'g'ri yozing: masalan 12000 yoki 12 000", 1);
   if (!items.length) return toast('Kamida bitta mahsulot sonini kiriting', 1);
   // seen: the version this window showed; if someone changed the order since, the server refuses (no silent overwrite)
-  const p = { id: d.id || null, client_id: d.client_id, date: $('#o_date').value || today(), items, note: $('#o_note').value.trim(), ...(d.id && d.o ? { seen: d.o.updated_at || d.o.created_at } : {}) };
+  const dt = $('#o_date').value || today(), p = { id: d.id || null, client_id: d.client_id, date: S.role === 'agent' && !d.id && dt < today() ? today() : dt, items, note: $('#o_note').value.trim(), ...(d.id && d.o ? { seen: d.o.updated_at || d.o.created_at } : {}) };
   if ($('#o_fix')) { p.reason = $('#o_fix').value.trim(); if (!p.reason) { $('#o_fix').focus(); return toast('Tuzatish sababini yozing', 1); } }
   if (isBoss()) Object.assign(p, { agent_id: $('#o_ag').value, driver_id: $('#o_dr').value, status: $('#o_st').value });
   const pf = promoForm();
@@ -2282,7 +2343,7 @@ VIEWS.panel = {
     // an agent's sales count net of the returns from its shops (what was taken back is not sold)
     // an agent switched off this month who still sold is listed too, so the rows add up to the month's sales
     const ags = [...staffBy('agent'), ...D.staff.filter(s => !(s.role === 'agent' && s.active) && (F.ag[s.id] || +F.ret_ag?.[s.id]))].map(a => { const g = F.ag[a.id] || { n: 0, s: 0, akb: 0 }, rt = +F.ret_ag?.[a.id] || 0; return { a, ...g, rt, s: g.s - rt, pl: +pl?.agents?.[a.id] || 0 }; }).sort((x, y) => y.s - x.s), na = F.ag['-'];
-    return `<div class="vh"><h1>Panel</h1>${monthSel(true)}<button class="btn" data-a="xlsx">Excel'ga yuklab olish</button></div>${closedNote(m)}${newAlert()}${issAlert()}${lowStock()}
+    return `<div class="vh"><h1>Panel</h1>${monthSel(true)}<button class="btn" data-a="xlsx">Excel'ga yuklab olish</button></div>${closedNote(m)}${watchAlert()}${newAlert()}${issAlert()}${lowStock()}
       <section class="kpis">
       <div class="kpi"><span>Savdo · ${monthName(m)}</span><b class="acc">${fm(F.sales)}</b><small>${ps ? `Reja ${fm(ps)} · <b>${pctTxt(F.sales, ps)}</b>` : 'Reja kiritilmagan'}${fc ? ` · prognoz ${fm(fc)}` : ''}${+F.ret ? `<br><a href="#qaytarish">Qaytarildi ${fm(F.ret)} (${F.retn} ta)</a> · sof savdo ${fm(F.sales - F.ret)}` : ''}</small>${ps ? bar(pct, rate(pct, m)[0], m) : ''}</div>
       <div class="kpi"><span>Pul tushumi</span><b>${fm(inc)}</b><small>Naqd ${fm(F.pay.cash)} · O'tkazma ${fm(F.pay.transfer)} · Click ${fm(F.pay.click)}</small></div>
@@ -3579,6 +3640,70 @@ VIEWS.sozlama = {
   after() { archFill(true); demoFill(); },
 };
 
+/* ---------- the owner's watch: the nightly copy, deleted documents, errors on the phones ---------- */
+// on the Panel: red when the nightly copy is older than 36 hours; yellow for a big copy, errors of the day, documents deleted this week
+function watchAlert() {
+  const w = HAS.watch && D.watch; if (!w) return '';
+  const out = [];
+  if (w.backup_h == null || +w.backup_h > 36) out.push(['new', w.backup_h == null ? 'Zaxira nusxa haqida xabar yo\'q' : `Zaxira nusxa ${Math.floor(+w.backup_h)} soatdan beri olinmagan`]);
+  else if (+w.backup_mb >= 70) out.push(['explained', `Zaxira fayli katta: ${String(w.backup_mb).replace('.', ',')} MB (GitHub 100 MB dan kattasini olmaydi)`]);
+  if (+w.errors) out.push(['explained', `Telefonlarda ${w.errors} ta xato (oxirgi 24 soat)`]);
+  if (+w.deleted) out.push(['explained', `${w.deleted} ta hujjat o'chirilgan (oxirgi 7 kun)`]);
+  return out.map(([c, t]) => `<a class="iss-al iss-${c}" href="#nazorat"><b>${esc(t)}</b></a>`).join('');
+}
+async function watchTick() {
+  if (document.hidden || !HAS.watch) return;
+  const was = watchAlert(); await load('watch').catch(() => { });
+  if (S.view === 'panel' && sheet.hidden && watchAlert() !== was) render();
+}
+const DOCN = { payments: "To'lov", expenses: 'Xarajat', handovers: 'Pul topshirish', cash_moves: "Kassalar o'rtasida o'tkazma", receipts: 'Kirim (ombor)',
+  supplier_payments: "Ta'minotchiga to'lov", write_offs: 'Hisobdan chiqarish', stock_counts: "Ombor sanog'i", cash_issues: 'Kassa farqi' };
+function docLine(r) {
+  const d = r.doc || {}, bits = [];
+  if (d.date) bits.push(dFull(d.date));
+  if (d.client_id) bits.push(cName(d.client_id));
+  if (d.staff_id) bits.push(sName(d.staff_id));
+  if (d.supplier_id) bits.push(supName(d.supplier_id));
+  if (d.category) bits.push(d.category);
+  if (d.method) bits.push(PM[d.method] || d.method);
+  if (r.tbl === 'cash_moves') bits.push(`${d.from_id ? boxName(d.from_id) : 'tashqaridan'} → ${d.to_id ? boxName(d.to_id) : 'tashqariga'}`);
+  if (r.tbl === 'cash_issues') bits.push(`kutilgan ${fm(d.expected)}, sanalgan ${fm(d.actual)}`);
+  if (r.tbl === 'write_offs' && d.reason) bits.push(d.reason);
+  if (d.note) bits.push(d.note);
+  const ls = r.lines || [], pn = id => M.products.get(id)?.name || '—';
+  const lt = ls.slice(0, 6).map(l => `${pn(l.product_id)}: ${l.qty != null ? fm(l.qty) : `${fm(l.expected)} → ${fm(l.actual)}`}`).join(', ');
+  return esc(bits.join(' · ')) + (lt ? `<br><small class="mut">${esc(lt)}${ls.length > 6 ? ` va yana ${ls.length - 6} ta` : ''}</small>` : '');
+}
+const uaShort = ua => ((ua || '').match(/Android [\d.]+|iPhone OS [\d_]+|iPad; CPU OS [\d_]+|Windows NT [\d.]+|Mac OS X [\d_.]+/)?.[0] || '').replace(/_/g, '.');
+function bkHtml() {
+  const w = D.watch || {}, wait = w.backup_note === 'kuzatuv boshlandi', old = w.backup_h == null || +w.backup_h > 36, big = +w.backup_mb >= 70;
+  const [c, t] = old ? ['bad', 'Eskirgan'] : wait ? ['warn', 'Kutilmoqda'] : big ? ['warn', 'Fayl katta'] : ['ok', 'Joyida'];
+  return `<p>${!w.backup_at ? "Nusxa haqida xabar hali kelmagan" : wait ? `Kuzatuv boshlangan: <b>${dFull(tkDay(w.backup_at))} ${tkHm(w.backup_at)}</b>, nusxa hali xabar bermagan`
+      : `Oxirgi nusxa: <b>${dFull(tkDay(w.backup_at))} ${tkHm(w.backup_at)}</b>${w.backup_mb != null ? ` · fayl ${String(w.backup_mb).replace('.', ',')} MB` : ''}`} <span class="bdg ${c}">${t}</span></p>`;
+}
+VIEWS.nazorat = {
+  html() {
+    return `<div class="vh"><h1>Nazorat</h1></div>
+      <section class="sec"><h2>Zaxira nusxa</h2><div id="nz_bk">${bkHtml()}</div>
+        <p class="sub">Nusxa har kecha 02:00 da GitHub'da (Distributsiya_zahira) olinadi va shu yerga xabar beradi. 36 soatdan eski bo'lsa, Panelda qizil ogohlantirish chiqadi: GitHub → Actions → «Kunlik zaxira»da xatoni ko'ring yoki «Run workflow» tugmasini bosing.</p></section>
+      <section class="sec"><h2>O'chirilgan yozuvlar</h2><p class="sub">To'lov, xarajat, pul topshirish, kassa va ombor hujjatlari o'chirilganda shu yerda butunligicha qoladi: kim, qachon, nimani, nega. Hech kim o'zgartira olmaydi.</p><div id="nz_del"><p class="mut">Yuklanmoqda…</p></div></section>
+      <section class="sec"><h2>Telefonlardagi xatolar</h2><p class="sub">Ilova xodimning telefonida xato bersa, shu yerga yoziladi (60 kun saqlanadi). Bir xil xato bir soat ichida bir qatorda sanaladi.</p><div id="nz_err"><p class="mut">Yuklanmoqda…</p></div></section>`;
+  },
+  async after() {
+    load('watch').then(() => { const k = $('#nz_bk'); if (k) k.innerHTML = bkHtml(); }, () => { });
+    const [dl, er] = await Promise.all([q(sb.from('deleted_docs').select('*').order('at', { ascending: false }).limit(300)).catch(e => e),
+      q(sb.from('app_errors').select('*').order('last_at', { ascending: false }).limit(200)).catch(e => e)]);
+    const a = $('#nz_del'), b = $('#nz_err'); if (!a || !b) return;
+    a.innerHTML = dl instanceof Error ? `<p class="red">${esc(errText(dl))}</p>` : !dl.length ? `<p class="empty">Hech narsa o'chirilmagan</p>`
+      : `<div class="scroll"><table class="stack"><thead><tr><th>Qachon</th><th>Kim</th><th>Nima</th><th class="n">Summa</th><th>Sababi</th></tr></thead><tbody>
+        ${dl.map(r => `<tr><td>${dFull(tkDay(r.at))} ${tkHm(r.at)}</td><td>${r.actor ? esc(sName(r.actor)) : 'SQL Editor'}</td><td><b>${esc(DOCN[r.tbl] || r.tbl)}</b><br>${docLine(r)}</td><td class="n">${r.amount != null ? fm(r.amount) : '—'}</td><td>${esc(r.reason)}</td></tr>`).join('')}</tbody></table></div>`;
+    b.innerHTML = er instanceof Error ? `<p class="red">${esc(errText(er))}</p>` : !er.length ? '<p class="empty">Xato yozilmagan</p>'
+      : `<div class="scroll"><table class="stack"><thead><tr><th>Oxirgi marta</th><th>Xodim</th><th>Ilova</th><th>Xato</th><th class="n">Necha marta</th></tr></thead><tbody>
+        ${er.map(r => `<tr><td>${dFull(tkDay(r.last_at))} ${tkHm(r.last_at)}</td><td>${r.staff_id ? esc(sName(r.staff_id)) : '—'}</td><td>${esc(r.ver || '')}${r.view ? ` · ${esc(r.view)}` : ''}<br><small class="mut">${esc(uaShort(r.ua))}</small></td>
+          <td><span style="word-break:break-word">${esc(r.msg)}</span>${r.stack ? `<details><summary class="mut">batafsil</summary><pre style="white-space:pre-wrap;font-size:11px;margin:4px 0 0">${esc(r.stack)}</pre></details>` : ''}</td><td class="n">${r.n}</td></tr>`).join('')}</tbody></table></div>`;
+  },
+};
+
 /* ---------- Telegram: live location keeps arriving while the app is closed ---------- */
 const tgLive = l => !!(l?.live_until && new Date(l.live_until) > Date.now());
 const tgBadge = l => tgLive(l) ? `<span class="bdg ok">Jonli, ${hm(l.live_until)} gacha</span>` : (l?.linked || l?.tg_user_id) ? '<span class="bdg warn">Ulangan, jonli emas</span>' : '<span class="mut">Ulanmagan</span>';
@@ -3791,10 +3916,10 @@ const A = {
   kHand: id => handSheet(id),
   kHandSave: (id, b) => handSave(b),
   kPayDel: (id, b) => busy(b, async () => { const p = D.pays.find(x => x.id === id), o = p.order_id && D.orders.find(x => x.id === p.order_id);
-    if (!(await ask(`${cName(p.client_id)}: ${fm(p.amount)} so'm (${PM[p.method]}${p.order_id ? `, ${o ? o.no + ' ' : ''}yetkazishda olingan` : ''}) to'lovi o'chirilsinmi? Do'konning qarzi shuncha oshadi.`))) return;
-    await q(sb.from('payments').delete().eq('id', id)); toast("To'lov o'chirildi"); await load('pays', 'debts', 'cash', 'boxrep'); render(); }),
-  kExpDel: (id, b) => busy(b, async () => { const e = D.exps.find(x => x.id === id); if (!(await ask(`«${e.category}» xarajati, ${fm(e.amount)} so'm, o'chirilsinmi?`))) return; await q(sb.from('expenses').delete().eq('id', id)); toast("Xarajat o'chirildi"); await load('exps', 'boxrep', 'rep', 'pnl', 'sal'); render(); }),
-  kHandDel: (id, b) => busy(b, async () => { const h = D.hands.find(x => x.id === id); if (!(await ask(`${sName(h.staff_id)} topshirgan ${fm(h.amount)} so'm o'chirilsinmi? Pul yana uning qo'lida hisoblanadi.`))) return; await q(sb.from('handovers').delete().eq('id', id)); toast("O'chirildi"); await load('hands', 'cash', 'boxrep'); render(); }),
+    const why = await ask(`${cName(p.client_id)}: ${fm(p.amount)} so'm (${PM[p.method]}${p.order_id ? `, ${o ? o.no + ' ' : ''}yetkazishda olingan` : ''}) to'lovi o'chirilsinmi? Do'konning qarzi shuncha oshadi.`, 1); if (!why) return;
+    await delDoc('payments', id, why); toast("To'lov o'chirildi"); await load('pays', 'debts', 'cash', 'boxrep'); render(); }),
+  kExpDel: (id, b) => busy(b, async () => { const e = D.exps.find(x => x.id === id); const why = await ask(`«${e.category}» xarajati, ${fm(e.amount)} so'm, o'chirilsinmi?`, 1); if (!why) return; await delDoc('expenses', id, why); toast("Xarajat o'chirildi"); await load('exps', 'boxrep', 'rep', 'pnl', 'sal'); render(); }),
+  kHandDel: (id, b) => busy(b, async () => { const h = D.hands.find(x => x.id === id); const why = await ask(`${sName(h.staff_id)} topshirgan ${fm(h.amount)} so'm o'chirilsinmi? Pul yana uning qo'lida hisoblanadi.`, 1); if (!why) return; await delDoc('handovers', id, why); toast("O'chirildi"); await load('hands', 'cash', 'boxrep'); render(); }),
   // cashboxes and money moves
   mvNew: id => moveSheet(id),
   mvFix: id => moveSheet('fix', id),
@@ -3821,16 +3946,16 @@ const A = {
   isReopen: (id, b) => busy(b, async () => { if (!(await ask("Farq qayta ochilsinmi? U sariq bo'ladi: sababini va summalarini yana o'zgartirish mumkin. Jarima o'z holicha qoladi."))) return;
     await q(sb.rpc('cash_issue_resolve', { iid: id, ok: false })); closeSheet(); toast('Qayta ochildi'); await load('iss'); render(); }),
   isDel: (id, b) => busy(b, async () => { const x = D.iss.find(y => y.id === id); if (!x) return;
-    if (!(await ask(`${dFull(x.date)}, ${boxName(x.cashbox_id)}: ${issDiff(x) < 0 ? 'kamomad' : 'ortiqcha'} ${fm(Math.abs(issDiff(x)))} so'm o'chirilsinmi? Kassadagi tuzatish ham o'chadi. Faqat xato yozilgan bo'lsa o'chiring.`))) return;
-    await q(sb.rpc('cash_issue_delete', { iid: id })); closeSheet(); toast("O'chirildi"); await load('iss', 'moves', 'boxrep'); render(); }),
+    const why = await ask(`${dFull(x.date)}, ${boxName(x.cashbox_id)}: ${issDiff(x) < 0 ? 'kamomad' : 'ortiqcha'} ${fm(Math.abs(issDiff(x)))} so'm o'chirilsinmi? Kassadagi tuzatish ham o'chadi. Faqat xato yozilgan bo'lsa o'chiring.`, 1); if (!why) return;
+    await q(sb.rpc('cash_issue_delete', { iid: id, why })); if (HAS.watch) await load('watch').catch(() => { }); closeSheet(); toast("O'chirildi"); await load('iss', 'moves', 'boxrep'); render(); }),
   isSt: id => { S.f.is.st = id; render(); },
   isTab: id => { S.f.is.tab = S.role === 'rahbar' ? id : 'list'; render(); },
   // a person in the statistics: their cases, all of them
   isWho: id => { if (S.f.is.tab === 'stat' && S.role === 'rahbar') { S.f.is = { ...S.f.is, tab: 'list', st: 'all', who: id }; } else S.f.is.who = S.f.is.who === id ? '' : id; render(); },
   mvSave: (id, b) => mvSave(id, b),
   mvDel: (id, b) => busy(b, async () => { const x = D.moves.find(y => y.id === id); if (!x) return;
-    if (!(await ask(`${x.from_id ? boxName(x.from_id) : 'Tashqaridan'} → ${x.to_id ? boxName(x.to_id) : 'tashqariga'}, ${fm(x.amount)} so'm: yozuv o'chirilsinmi?`))) return;
-    await q(sb.from('cash_moves').delete().eq('id', id)); toast("O'chirildi"); await load('moves', 'boxrep'); render(); }),
+    const why = await ask(`${x.from_id ? boxName(x.from_id) : 'Tashqaridan'} → ${x.to_id ? boxName(x.to_id) : 'tashqariga'}, ${fm(x.amount)} so'm: yozuv o'chirilsinmi?`, 1); if (!why) return;
+    await delDoc('cash_moves', id, why); toast("O'chirildi"); await load('moves', 'boxrep'); render(); }),
   // a shop's reconciliation act
   cAct: id => actSheet(id),
   actShow: (id, b) => actShow(id, b),
@@ -3839,7 +3964,7 @@ const A = {
   // stock
   rNew: () => recSheet(),
   rSave: (id, b) => recSave(b),
-  rDel: (id, b) => busy(b, async () => { const r = D.receipts.find(x => x.id === id); if (!(await ask(`${dFull(r.date)} kirimi${r.note ? ` («${r.note}»)` : ''} o'chirilsinmi? Ombor qoldig'i shuncha kamayadi${r.supplier_id && +r.total ? `, ${supName(r.supplier_id)}ga qarzimiz ${fm(r.total)} so'mga kamayadi` : ''}.`))) return; await q(sb.from('receipts').delete().eq('id', id)); toast("Kirim o'chirildi"); await load('receipts', 'stock', 'sup'); render(); }),
+  rDel: (id, b) => busy(b, async () => { const r = D.receipts.find(x => x.id === id); const why = await ask(`${dFull(r.date)} kirimi${r.note ? ` («${r.note}»)` : ''} o'chirilsinmi? Ombor qoldig'i shuncha kamayadi${r.supplier_id && +r.total ? `, ${supName(r.supplier_id)}ga qarzimiz ${fm(r.total)} so'mga kamayadi` : ''}.`, 1); if (!why) return; await delDoc('receipts', id, why); toast("Kirim o'chirildi"); await load('receipts', 'stock', 'sup'); render(); }),
   // suppliers, write-offs, stock counts
   supNew: () => supSheet(''),
   supEdit: id => supSheet(id),
@@ -3847,16 +3972,16 @@ const A = {
   supDel: (id, b) => busy(b, async () => { if (!(await ask(`«${supName(id)}» ro'yxatdan o'chirilsinmi?`))) return; await q(sb.from('suppliers').delete().eq('id', id)); closeSheet(); toast("O'chirildi"); await load('sup'); render(); }),
   spNew: id => spSheet(id),
   spSave: (id, b) => spSave(id, b),
-  spDel: (id, b) => busy(b, async () => { const p = D.spays.find(x => x.id === id); if (!p) return; if (!(await ask(`${supName(p.supplier_id)}ga ${fm(p.amount)} so'm to'lov o'chirilsinmi? Qarzimiz shuncha oshadi, pul kassaga qaytadi.`))) return;
-    await q(sb.from('supplier_payments').delete().eq('id', id)); toast("O'chirildi"); await load('sup', 'spays', 'boxrep'); render(); }),
+  spDel: (id, b) => busy(b, async () => { const p = D.spays.find(x => x.id === id); if (!p) return; const why = await ask(`${supName(p.supplier_id)}ga ${fm(p.amount)} so'm to'lov o'chirilsinmi? Qarzimiz shuncha oshadi, pul kassaga qaytadi.`, 1); if (!why) return;
+    await delDoc('supplier_payments', id, why); toast("O'chirildi"); await load('sup', 'spays', 'boxrep'); render(); }),
   woNew: () => woSheet(),
   woSave: (id, b) => woSave(b),
-  woDel: (id, b) => busy(b, async () => { const w = D.woffs.find(x => x.id === id); if (!w) return; if (!(await ask(`${dFull(w.date)}, «${w.reason}»: hisobdan chiqarish bekor qilinsinmi? Mollar omborga qaytadi.`))) return;
-    await q(sb.from('write_offs').delete().eq('id', id)); toast('Bekor qilindi'); await load('woffs', 'stock', 'rep', 'pnl'); render(); }),
+  woDel: (id, b) => busy(b, async () => { const w = D.woffs.find(x => x.id === id); if (!w) return; const why = await ask(`${dFull(w.date)}, «${w.reason}»: hisobdan chiqarish bekor qilinsinmi? Mollar omborga qaytadi.`, 1); if (!why) return;
+    await delDoc('write_offs', id, why); toast('Bekor qilindi'); await load('woffs', 'stock', 'rep', 'pnl'); render(); }),
   cntNew: () => cntSheet(),
   cntSave: (id, b) => cntSave(b),
-  cntDel: (id, b) => busy(b, async () => { const c = D.counts.find(x => x.id === id); if (!c) return; if (!(await ask(`${dFull(c.date)} sanog'i bekor qilinsinmi? Ombor qoldig'i sanoqdan oldingi holiga qaytadi.`))) return;
-    await q(sb.from('stock_counts').delete().eq('id', id)); toast('Bekor qilindi'); await load('counts', 'stock', 'rep', 'pnl'); render(); }),
+  cntDel: (id, b) => busy(b, async () => { const c = D.counts.find(x => x.id === id); if (!c) return; const why = await ask(`${dFull(c.date)} sanog'i bekor qilinsinmi? Ombor qoldig'i sanoqdan oldingi holiga qaytadi.`, 1); if (!why) return;
+    await delDoc('stock_counts', id, why); toast('Bekor qilindi'); await load('counts', 'stock', 'rep', 'pnl'); render(); }),
   // Telegram
   async tgSetup(id, b) { await busy(b, async () => { const r = await fn('telegram', { action: 'setup' }); await load('settings'); render(); toast(`Bot ulandi: @${r.bot}`); }); },
   async tgLink(id, b) {
