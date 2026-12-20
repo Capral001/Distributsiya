@@ -82,11 +82,11 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
   pays: [], exps: [], hands: [], cash: new Map(), stock: new Map(), receipts: [], costs: new Map(), plan: null, prevPlan: null, target: 0, rep: null, routes: [], pins: [], closed: new Set(), arch: null, tg: new Map(),
   terr: [], cats: [], ptypes: [], pp: new Map(), rets: [], reasons: [], boxes: [], ecats: [], boxrep: new Map(), moves: [], pnl: null,
   sups: [], sdebt: new Map(), spays: [], woffs: [], counts: [], tasks: [], tshops: new Map(), kpi: [], sal: [], srules: [], sadj: [], reqs: [], shopTg: new Map(), aging: new Map(), iss: [], equip: [], s30: null,
-  promos: [], grants: [], watch: null, chains: [], rpend: [], racc: [], rstock: new Map() };
+  promos: [], grants: [], watch: null, chains: [], rpend: [], racc: [], rstock: new Map(), cols: [] };
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v23';
+const VER = 'dist-v24';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -209,8 +209,8 @@ async function busy(btn, f) {
 }
 
 /* ---------- GPS: real, or simulated in test mode ---------- */
-function simPos() {
-  const c = (S.ck?.cid && M.clients.get(S.ck.cid)) || (S.dl && M.clients.get(D.orders.find(o => o.id === S.dl.id)?.client_id)) || D.clients.find(hasLL);
+function simPos(cid) {
+  const c = (cid && hasLL(M.clients.get(cid)) && M.clients.get(cid)) || (S.ck?.cid && M.clients.get(S.ck.cid)) || (S.dl && M.clients.get(D.orders.find(o => o.id === S.dl.id)?.client_id)) || D.clients.find(hasLL);
   const b = c ? [+c.lat, +c.lng] : DEPOT, off = S.dev.gps === 'far' ? 0.0036 : 0.00009;
   return { lat: b[0] + off, lng: b[1] + off * 0.6, acc: S.dev.gps === 'weak' ? 120 : 14, at: Date.now() };
 }
@@ -396,6 +396,18 @@ const LOAD = {
     try { D.rstock = new Map(((await q(sb.rpc('ret_stock'))) || []).map(r => [r.product_id, { b: +r.brak, c: +r.car }])); }
     catch (e) { console.warn('rstock', e); D.rstock = new Map(); }
   },
+  // cash collection (0022): the open assignments and those of the last week (a driver: his own). Before that database
+  // update there are none, and the screens are as before
+  cols: async () => {
+    if (!isBoss() && S.role !== 'driver') return;
+    try {
+      const sel = () => sb.from('collections').select('*'), d = addDays(today(), -7);
+      const L = await Promise.all([all(() => sel().eq('status', 'open').order('date').order('id')), all(() => sel().gte('date', d).order('date').order('id')),
+        all(() => sel().gte('done_at', dayRange(d)[0]).order('done_at').order('id'))]);   // and done in the week, whatever day it was for
+      const m = new Map(); for (const x of L.flat()) m.set(x.id, x);
+      D.cols = [...m.values()].sort((x, y) => (x.date + x.created_at).localeCompare(y.date + y.created_at)); HAS.col = true;
+    } catch (e) { console.warn('cols', e); D.cols = []; if (/bazani yangilash/.test(e.message)) HAS.col = false; }
+  },
   // cashboxes, expense types, money moves and the boxes' figures for the month on screen: office only
   // (until the database update is run they do not exist: the cash screen then works as before)
   boxes: async () => {
@@ -500,16 +512,16 @@ const LOAD = {
 };
 async function load(...keys) { await Promise.all(keys.map(k => LOAD[k]())); }
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
-  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock'];
+  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols'];
 const pending = new Set(); let pTimer = null;
 // the database has no driver's list yet (before stage 17, or after its way back): q() turns that into «bazani yangilash»
 const DSHOP_OLD = /driver_shops|PGRST202|does not exist|schema cache|bazani yangilash/i;
 function reloadSoon(k) { pending.add(k); clearTimeout(pTimer); pTimer = setTimeout(async () => { const ks = [...pending]; pending.clear(); try { await load(...ks); if (sheet.hidden) render(); } catch (e) { } }, 400); }
 async function drvTick() {
   if (S.role !== 'driver' || document.hidden) return;
-  const was = JSON.stringify([D.clients, [...(D.debt || new Map())], D.rpend, D.racc]);
-  try { await load('clients', 'debts', ...(HAS.qb ? ['rpend', 'racc'] : [])); } catch (e) { return; }   // and what the office took in of his van
-  if (JSON.stringify([D.clients, [...D.debt], D.rpend, D.racc]) !== was && sheet.hidden) render();
+  const was = JSON.stringify([D.clients, [...(D.debt || new Map())], D.rpend, D.racc, D.cols]);
+  try { await load('clients', 'debts', ...(HAS.qb ? ['rpend', 'racc'] : []), ...(HAS.col !== false ? ['cols'] : [])); } catch (e) { return; }   // and what the office took in of his van, and his shops to collect from
+  if (JSON.stringify([D.clients, [...D.debt], D.rpend, D.racc, D.cols]) !== was && sheet.hidden) render();
 }
 // Live updates. The tables every database has share one channel; the tables of each later database update get a channel
 // of their own, opened only when they loaded: a channel that names a missing table stops all its live updates.
@@ -558,6 +570,8 @@ function subscribe() {
   if (HAS.chain !== false) mk('live-chain', on => on('chains', 'chains'));   // also when the first loading had no internet
   if (HAS.pin !== false && S.role !== 'agent') mk('live-pin', on => on('stop_times', 'pins'));
   // the office takes in a van: the goods leave it and go into the stock or the brak (0021); a driver hears his own evenings
+  // an assignment reaches the driver (with its shop, its debt and its time for the day), its result the office (0022)
+  if (HAS.col !== false && (isBoss() || S.role === 'driver')) mk('live-col', on => on('collections', 'cols', ...(S.role === 'driver' ? ['clients', 'debts', ...(HAS.pin !== false ? ['pins'] : [])] : [])));
   if (HAS.qb && (isBoss() || S.role === 'driver')) mk('live-qb', on => { on('ret_accepts', 'rpend', 'racc', ...(isBoss() ? ['rstock', 'stock', 'rep', 'pnl'] : [])); if (isBoss()) on('ret_accept_items', 'rpend', 'racc', 'rstock', 'stock'); });
   if (HAS.sup) mk('live-sup', on => { on('suppliers', 'sup'); on('supplier_payments', 'sup', 'spays', 'boxrep'); on('write_offs', 'woffs', 'stock', 'rep', 'pnl'); on('stock_counts', 'counts', 'stock', 'rep', 'pnl'); });
 }
@@ -957,13 +971,13 @@ VIEWS.yetkazish = {
       : D.orders.filter(o => o.driver_id === me && o.status === 'delivered' && new Date(o.delivered_at) >= t0);
     const goods = {}; for (const o of l) for (const i of itemsOf(o)) goods[i.product_id] = (goods[i.product_id] || 0) + +i.qty + +(i.bonus || 0);
     // the goods to take back are stops of the same route: at one shop, the order and the return come one after the other
-    const rl = act ? retsOf(me) : [], sn = id => stopNo(me, id) ?? 1e4;
-    const jobs = [...l.map((x, i) => ({ k: 'o', x, i })), ...rl.map((x, i) => ({ k: 'r', x, i: 1e5 + i }))];
+    const rl = act ? retsOf(me) : [], cl = act ? colsOf(me) : [], sn = id => stopNo(me, id) ?? 1e4;
+    const jobs = [...l.map((x, i) => ({ k: 'o', x, i })), ...rl.map((x, i) => ({ k: 'r', x, i: 1e5 + i })), ...cl.map((x, i) => ({ k: 'c', x, i: 2e5 + i }))];
     if (act) jobs.sort((a, b) => sn(a.x.client_id) - sn(b.x.client_id) || a.i - b.i);
     return `<div class="vh"><h1>Yetkazish</h1></div><div class="tools"><div class="seg" role="group"><button data-a="dTab" data-id="act" class="${act ? 'on' : ''}">Yetkazilishi kerak</button><button data-a="dTab" data-id="done" class="${act ? '' : 'on'}">Bugun yetkazilgan</button></div></div>
-      <p class="sumline"><span>Buyurtmalar: <b>${l.length}</b></span><span>Summa: <b>${fm(sum(l, o => o.total))}</b> so'm</span>${act ? `<span>Mahsulot: <b>${esc(Object.entries(goods).map(([p, n]) => pShort(p) + ' × ' + fm(n)).join(', ') || '—')}</b></span>` : ''}${rl.length ? `<span>Qaytarib olish: <b>${rl.length}</b></span>` : ''}</p>
+      <p class="sumline"><span>Buyurtmalar: <b>${l.length}</b></span><span>Summa: <b>${fm(sum(l, o => o.total))}</b> so'm</span>${act ? `<span>Mahsulot: <b>${esc(Object.entries(goods).map(([p, n]) => pShort(p) + ' × ' + fm(n)).join(', ') || '—')}</b></span>` : ''}${rl.length ? `<span>Qaytarib olish: <b>${rl.length}</b></span>` : ''}${cl.length ? `<span>Qarz yig'ish: <b>${cl.length}</b> · ${fm(sum(cl, x => x.amount))} so'm</span>` : ''}</p>
       ${act && jobs.length ? routeHtml(me, true) : ''}
-      ${jobs.length ? `<div class="cards" style="margin-top:14px">${jobs.map(({ k, x: o }) => k === 'r' ? drvRetCard(o, r ? stopNo(me, o.client_id) || 0 : null)
+      ${jobs.length ? `<div class="cards" style="margin-top:14px">${jobs.map(({ k, x: o }) => k === 'c' ? drvColCard(o, r ? stopNo(me, o.client_id) || 0 : null) : k === 'r' ? drvRetCard(o, r ? stopNo(me, o.client_id) || 0 : null)
         : oCard(o, act ? `${pinLine(o.client_id)}<div class="acts">${o.status === 'confirmed' ? `<button class="btn" data-a="oOnway" data-id="${esc(o.id)}">Yo'lga chiqdim</button>` : ''}<button class="btn pri" data-a="dOpen" data-id="${esc(o.id)}">Yetkazildi</button></div>` : '', act && r ? stopNo(me, o.client_id) || 0 : null)).join('')}</div>`
       : `<p class="empty">${act ? "Sizga biriktirilgan faol buyurtma yoki qaytarish yo'q" : "Bugun hali yetkazilmagan"}</p>`}${drvCar(me)}`;
   },
@@ -972,9 +986,11 @@ VIEWS.yetkazish = {
 
 /* ---------- routes: the order a driver visits today's shops in ---------- */
 const pendingOf = did => D.orders.filter(o => o.driver_id === did && (o.status === 'confirmed' || o.status === 'onway'));
-// the goods a driver is to take back (a return or an exchange), and every shop he has a job at
+// the goods a driver is to take back (a return or an exchange), the shops he is to collect an old debt from today
+// (0022; one given for a later day waits for its day), and every shop he has a job at
 const retsOf = did => D.rets.filter(x => x.driver_id === did && x.status === 'new');
-const jobCids = did => [...new Set([...pendingOf(did).map(o => o.client_id), ...retsOf(did).map(x => x.client_id)])];
+const colsOf = did => (D.cols || []).filter(x => x.driver_id === did && x.status === 'open' && x.date <= today());
+const jobCids = did => [...new Set([...pendingOf(did).map(o => o.client_id), ...retsOf(did).map(x => x.client_id), ...colsOf(did).map(x => x.client_id)])];
 // the office's time for a shop today: «… gacha» goes first (0), «… dan keyin» last (2), the rest between (1)
 const pinOf = cid => D.pins.find(p => p.client_id === cid && p.date === today());
 const pinTxt = p => p ? `${String(p.at).slice(0, 5)} ${p.mode === 'after' ? 'dan keyin' : 'gacha'}` : '';
@@ -982,11 +998,140 @@ const pinGrp = cid => ({ before: 0, after: 2 })[pinOf(cid)?.mode] ?? 1;
 // two stops can change places by hand when neither has a time, or both have the same one
 const pinSame = (a, b) => pinGrp(a) === pinGrp(b) && (pinGrp(a) === 1 || String(pinOf(a)?.at) === String(pinOf(b)?.at));
 const pinLine = cid => { const p = pinOf(cid); return p ? `<div class="m"><span class="bdg warn">${esc(pinTxt(p))}</span>${p.note ? ' ' + esc(p.note) : ''}</div>` : ''; };
-const jobsTxt = s => [...s.orders.map(o => o.no), ...s.rets.map(x => (x.kind === 'exchange' ? 'Almashtirish ' : 'Qaytarish ') + x.no)].join(', ');
+const jobsTxt = s => [...s.orders.map(o => o.no), ...s.rets.map(x => (x.kind === 'exchange' ? 'Almashtirish ' : 'Qaytarish ') + x.no), ...(s.cols || []).map(x => "Qarz yig'ish " + fm(x.amount))].join(', ');
 const drvRetCard = (x, n) => { const c = M.clients.get(x.client_id); return `<div class="card" style="cursor:default"><div class="t"><span class="nm">${n != null ? `<span class="num${n ? '' : ' x'}" title="${n ? 'Marshrutdagi tartib raqami' : 'Marshrutga kirmagan'}">${n || '+'}</span>` : ''}<b>${esc(c?.name || '—')}</b></span><span class="bdg warn">${x.kind === 'exchange' ? 'Almashtirish' : 'Qaytarish'}</span></div>
   <div class="m">${esc(cAddr(c))} · ${esc(x.no)}</div>${c?.phone ? `<div class="m">Tel: ${telA(c.phone)}${c.contact ? ' · ' + esc(c.contact) : ''}</div>` : ''}
   <div class="m">${esc(rItems(x))}${x.reason ? ' · ' + esc(x.reason) : ''}</div>${x.note ? `<div class="m">Izoh: ${esc(x.note)}</div>` : ''}<div class="links" style="margin-top:6px">${navLinks(c)}</div>
   ${pinLine(x.client_id)}<div class="acts"><button class="btn pri" data-a="rtOpen" data-id="${esc(x.id)}">Mollarni olish</button></div></div>`; };
+/* ---------- cash collection (0022): the office gives a driver shops to collect an old debt from; at the shop he writes
+   the cash he took (a cash payment of the shop, in his hands until handed in) or why he could not ---------- */
+const capDebt = (a, d) => a > d && a <= Math.round(d) ? d : a;
+const COL_WHY = ["Do'kon yopiq", "Pul yo'q", 'Summaga rozi emas', "Mas'ul yo'q", 'Boshqa sabab'];
+const colOpenOf = cid => HAS.col ? D.cols.find(x => x.client_id === cid && x.status === 'open') : null;
+// the stop card: the sum asked for, the shop's debt now, the person in charge there (a branch has its own)
+const drvColCard = (x, n) => { const c = M.clients.get(x.client_id), d = debtOf(x.client_id), o = pendingOf(x.driver_id).some(y => y.client_id === x.client_id);
+  return `<div class="card" style="cursor:default"><div class="t"><span class="nm">${n != null ? `<span class="num${n ? '' : ' x'}" title="${n ? 'Marshrutdagi tartib raqami' : 'Marshrutga kirmagan'}">${n || '+'}</span>` : ''}<b>${esc(c?.name || '—')}</b></span><span class="bdg warn">${o ? 'Yetkazish + qarz' : "Qarz yig'ish"}</span></div>
+  <div class="m">${esc(cAddr(c))}</div>${c?.contact || c?.phone ? `<div class="m">Mas'ul: ${esc(c.contact || '—')}${c.phone ? ' · ' + telA(c.phone) : ''}</div>` : ''}
+  <div class="m">Yig'ish: <b>${fm(x.amount)}</b> so'm · hozirgi qarzi: <b class="red">${fm(d)}</b> so'm${x.date < today() ? ` · <span class="red">${dFull(x.date)} uchun edi</span>` : ''}</div>${x.note ? `<div class="m">Ofis: ${esc(x.note)}</div>` : ''}
+  <div class="links" style="margin-top:6px">${navLinks(c)}</div>${pinLine(x.client_id)}<div class="acts"><button class="btn pri" data-a="colOpen" data-id="${esc(x.id)}">Qarz yig'ish</button></div></div>`; };
+function colSheet(id) {
+  const x = D.cols.find(y => y.id === id); if (!x || x.status !== 'open') { closeSheet(); render(); return toast('Bu topshiriq yopilgan yoki bekor qilingan', 1); }
+  const c = M.clients.get(x.client_id), d = debtOf(x.client_id), v = Math.max(0, Math.min(+x.amount, d));
+  openSheet(`${shHead("Qarz yig'ish · " + (c?.name || ''))}<div class="sh-b">
+    <section class="kpis"><div class="kpi"><span>Topshirilgan</span><b>${fm(x.amount)}</b><small>so'm</small></div><div class="kpi"><span>Hozirgi qarzi</span><b class="red">${fm(d)}</b><small>so'm</small></div></section>
+    ${c?.contact || c?.phone ? `<p style="margin:0">Mas'ul: <b>${esc(c.contact || '—')}</b>${c.phone ? ' · ' + telA(c.phone) : ''}</p>` : ''}${x.note ? `<p class="note" style="margin:0">Ofis: ${esc(x.note)}</p>` : ''}
+    <label class="fld"><span>Olingan naqd pul, so'm</span><input id="cl_amt" inputmode="numeric" autocomplete="off" value="${v > 0.5 ? fmi(v) : ''}"></label>
+    <p class="mut" style="margin:0;font-size:13px">Faqat naqd pul. Do'kon topshirilgandan ko'p bersa — qarzigacha olsa bo'ladi; kam bersa — borini yozing, qolgani qarz bo'lib qoladi. Pul qo'lingizda hisoblanadi: kechqurun kassaga topshirasiz.</p></div>
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="colNo" data-id="${esc(id)}">Ololmadim</button><button class="btn pri" data-a="colGot" data-id="${esc(id)}">Oldim</button></div>`);
+}
+function colFailSheet(id) {
+  const x = D.cols.find(y => y.id === id); if (!x || x.status !== 'open') return colSheet(id);
+  openSheet(`${shHead('Ololmadim · ' + cName(x.client_id))}<div class="sh-b">
+    <label class="fld"><span>Nega?</span><select id="cl_why">${opts(COL_WHY.map(w => [w, w]), COL_WHY[0])}</select></label>
+    <label class="fld"><span>Izoh</span><input id="cl_note" maxlength="190" autocomplete="off" placeholder="Masalan: ertaga 17:00 dan keyin keling"></label>
+    <p class="mut" style="margin:0;font-size:13px">Topshiriq ofisga qaytadi: ofis qaytadan beradi yoki bekor qiladi. Do'kon qarzi o'zgarmaydi.</p></div>
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="colOpen" data-id="${esc(id)}">Orqaga</button><button class="btn danger" data-a="colFail" data-id="${esc(id)}">Saqlash</button></div>`);
+}
+// where the phone is: the tracker's last point when fresh and fine, else asked once (up to 15 s); none is all right
+// (the report then says «joylashuvsiz»)
+async function colPos(cid) { if (DEV && S.dev.gps !== 'real') return simPos(cid);   // the test mode: by the shop being collected from
+  const p = S.pos; if (p && Date.now() - p.at < 120e3 && p.acc <= 50) return p; try { return await hereOnce(); } catch (e) { return null; } }
+const colLL = p => p ? { lat: +p.lat, lng: +p.lng, acc: Math.round(+p.acc) } : {};
+// the office cancelled it, or the shop's card changed, meanwhile: the sheet closes and the list comes again
+async function colSend(name, p) {
+  try { return await rpcOnce(name, p); }
+  catch (e) { if (/yopilgan|berilmagan|kartasi o'zgargan/.test(e?.message || '')) { closeSheet(); await load('cols', 'debts').catch(() => { }); render(); } throw e; }
+}
+async function colGot(id, btn) {
+  const x = D.cols.find(y => y.id === id); if (!x) return;
+  const d = debtOf(x.client_id), v = amt($('#cl_amt')?.value);
+  if (Number.isNaN(v)) return toast("Summani to'g'ri yozing, masalan: 1 500 000", 1);
+  const a = capDebt(Math.round(v * 100) / 100, d);
+  if (!(a > 0)) return toast('Olingan summani kiriting', 1);
+  if (a > d + 0.005) return toast(`Do'konning qarzi ${fm(d)} so'm: undan ko'p olib bo'lmaydi`, 1);
+  await busy(btn, async () => {
+    if (a < +x.amount - 0.5 && !(await ask(`Topshirilgan ${fm(x.amount)} so'm, olindi ${fm(a)} so'm. Qolgan ${fm(d - a)} so'm qarz bo'lib qoladi. Shunday yozilsinmi?`))) return;
+    const p = await colPos(x.client_id);
+    await colSend('col_collect', { id, amount: a, ...colLL(p) });
+    closeSheet(); toast(`${fm(a)} so'm yozildi: pul qo'lingizda (Kassam)`); await load('cols', 'debts', 'pays', 'cash', 'clients'); render();
+  });
+}
+async function colFail(id, btn) {
+  const why = $('#cl_why')?.value, note = ($('#cl_note')?.value || '').trim(); if (!why) return;
+  if (why === 'Boshqa sabab' && !note) return toast('Sababini izohga yozing', 1);
+  const cid = D.cols.find(y => y.id === id)?.client_id;
+  await busy(btn, async () => { const p = await colPos(cid); await colSend('col_fail', { id, reason: why, note, ...colLL(p) }); closeSheet(); toast("Yozildi: ofis ko'radi"); await load('cols', 'clients'); render(); });
+}
+// an assignment's result and where it was written, in words (the screens) and as plain text (the report, Excel)
+const colStT = x => x.status === 'open' ? 'Kutilmoqda' : x.status === 'cancelled' ? 'Bekor' : x.status === 'failed' ? 'Ololmadi'
+  : !x.payment_id ? "To'lov o'chirilgan" : +x.got < +x.amount - 0.5 ? 'Qisman' : 'Olindi';
+const colSt = x => { const s = colStT(x), c = { Kutilmoqda: 'warn', Qisman: 'warn', Olindi: 'ok' }[s] || (s === 'Bekor' ? '' : 'bad');
+  return `<span class="bdg ${c}">${esc(s)}</span>${(x.status === 'failed' || x.status === 'cancelled') && x.reason ? ` <small>${esc(x.reason)}</small>` : ''}`; };
+const colPlaceT = x => x.status !== 'done' && x.status !== 'failed' ? '' : x.lat == null ? 'joylashuvsiz' : x.distance_m == null ? "do'kon joylashuvi yo'q"
+  : x.far ? `${fmDist(x.distance_m)} uzoqda${+x.accuracy > 50 ? ` (GPS ±${Math.round(+x.accuracy)} m)` : ''}` : "do'kon yonida";
+const colPlace = x => { const s = colPlaceT(x); return !s ? '' : `<span class="${x.far || x.lat == null ? 'red' : x.distance_m == null ? 'mut' : 'grn'}">${esc(s)}</span>`; };
+const colNoGps = x => (x.status === 'done' || x.status === 'failed') && x.lat == null;
+// the driver's day: what is left to collect, what he did
+function colDrvHtml(did) {
+  const t0 = new Date(dayRange(today())[0]), open = colsOf(did), done = D.cols.filter(x => x.driver_id === did && x.done_at && new Date(x.done_at) >= t0 && x.status !== 'cancelled');
+  if (!open.length && !done.length) return '';
+  const got = done.filter(x => x.status === 'done' && x.payment_id), no = done.filter(x => x.status === 'failed');
+  return `<section class="sec"><h2>Inkassatsiya · bugun</h2><p class="sumline"><span>Yig'ish kerak: <b>${open.length}</b> ta · ${fm(sum(open, x => x.amount))} so'm</span><span>Olindi: <b>${got.length}</b> ta · ${fm(sum(got, x => x.got))} so'm</span>${no.length ? `<span>Ololmadim: <b class="red">${no.length}</b></span>` : ''}</p>
+    ${done.length ? `<table class="stack"><thead><tr><th>Do'kon</th><th>Natija</th><th class="n">Topshirilgan</th><th class="n">Olindi</th></tr></thead><tbody>${done.map(x => `<tr><td>${esc(cName(x.client_id))}</td><td>${colSt(x)}</td><td class="n">${fm(x.amount)}</td><td class="n">${x.got ? fm(x.got) : '—'}</td></tr>`).join('')}</tbody></table>` : ''}</section>`;
+}
+// the office: the open assignments (cancel one with a reason) and the results of the last week
+function colOfficeHtml() {
+  const open = D.cols.filter(x => x.status === 'open').sort((a, b) => a.date.localeCompare(b.date) || sName(a.driver_id).localeCompare(sName(b.driver_id)));
+  const t7 = new Date(dayRange(addDays(today(), -7))[0]), last = D.cols.filter(x => x.status !== 'open' && x.done_at && new Date(x.done_at) >= t7).sort((a, b) => String(b.done_at).localeCompare(String(a.done_at)));
+  if (!open.length && !last.length) return '';
+  return `<section class="sec"><h2>Inkassatsiya</h2><p class="sub">Dostavshiklarga topshirilgan qarzlar. Olingan naqd uning qo'lida hisoblanadi — kassaga topshirgach «Qabul qildim». To'liq hisobot: Hisobotlar → Inkassatsiya.</p>
+    ${open.length ? `<table class="stack"><thead><tr><th>Kun</th><th>Dostavshik</th><th>Do'kon</th><th class="n">Yig'ish</th><th class="n">Hozirgi qarzi</th><th></th></tr></thead><tbody>${open.map(x => `<tr><td>${dFull(x.date)}${x.date < today() ? ' <span class="red">kechikdi</span>' : ''}</td><td>${esc(sName(x.driver_id))}</td><td><b>${esc(cName(x.client_id))}</b>${x.note ? `<br><small>${esc(x.note)}</small>` : ''}</td><td class="n">${fm(x.amount)}</td><td class="n">${fm(debtOf(x.client_id))}</td><td><button class="btn sm" data-a="colCancel" data-id="${esc(x.id)}">Bekor qilish</button></td></tr>`).join('')}</tbody></table>` : '<p class="mut">Ochiq topshiriq yo\'q</p>'}
+    ${last.length ? `<h3 style="margin:14px 0 6px;font-size:15px">Oxirgi 7 kun</h3><table class="stack"><thead><tr><th>Kun</th><th>Dostavshik</th><th>Do'kon</th><th>Natija</th><th class="n">Topshirilgan</th><th class="n">Olindi</th><th>Joy</th></tr></thead><tbody>${last.slice(0, 100).map(x => `<tr><td>${dFull(x.date)}</td><td>${esc(sName(x.driver_id))}</td><td>${esc(cName(x.client_id))}</td><td>${colSt(x)}</td><td class="n">${fm(x.amount)}</td><td class="n">${x.got ? fm(x.got) : '—'}</td><td>${colPlace(x)}</td></tr>`).join('')}</tbody></table>` : ''}</section>`;
+}
+const colBadge = cid => { const x = colOpenOf(cid); return x ? `<br><span class="bdg warn">Inkassatsiyada: ${esc(sName(x.driver_id))} · ${fm(x.amount)}</span>` : ''; };
+// the office picks the shops (the whole debt unless changed), the driver and the day
+function colNewSheet(cid = '') {
+  const drv = staffBy('driver'); if (!drv.length) return toast("Faol dostavshik yo'q", 1);
+  S.cn = { sel: new Set(cid && !colOpenOf(cid) && debtOf(cid) > 0.5 ? [cid] : []), amt: new Map() };
+  openSheet(`${shHead('Inkassatsiya topshirish')}<div class="sh-b">
+    <div class="row2"><label class="fld"><span>Dostavshik</span><select id="cn_dr">${opts(drv.map(s => [s.id, s.name]), drv[0].id)}</select></label>
+    <label class="fld"><span>Qaysi kuni</span><input type="date" id="cn_d" value="${today()}" min="${today()}"></label></div>
+    <label class="fld"><span>Qarzdor do'konlar</span><input id="cn_q" autocomplete="off" placeholder="Nomi, tumani yoki manzili bo'yicha qidirish"></label>
+    <div id="cn_list" class="cnl"></div>
+    <p class="mut" style="margin:0;font-size:13px">Summa — to'liq qarz; kerak bo'lsa o'zgartiring. Dostavshik do'konda faqat naqd oladi, qarzdan ko'p emas. Do'kon uning marshrutiga «Qarz yig'ish» bo'lib qo'shiladi.</p></div>
+    <div class="sh-f"><span class="tot" id="cn_t"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="colGive" id="cn_go">Topshirish</button></div>`);
+  cnList();
+}
+function cnList() {
+  const box = $('#cn_list'); if (!box || !S.cn) return;
+  const qq = ($('#cn_q')?.value || '').trim().toLowerCase(), l = D.clients.filter(c => !c.merged_into && debtOf(c.id) > 0.5);
+  const sel = l.filter(c => S.cn.sel.has(c.id)), rest = l.filter(c => !S.cn.sel.has(c.id) && (!qq || `${c.name} ${c.district || ''} ${c.address || ''}`.toLowerCase().includes(qq))).sort((a, b) => debtOf(b.id) - debtOf(a.id)).slice(0, 60);
+  box.innerHTML = [...sel, ...rest].map(c => { const o = colOpenOf(c.id), on = S.cn.sel.has(c.id), a = S.cn.amt.get(c.id) ?? debtOf(c.id);
+    return `<div class="cnr${on ? ' on' : ''}"><label class="chk"><input type="checkbox" class="cn_c" value="${esc(c.id)}"${on ? ' checked' : ''}${o ? ' disabled' : ''}> <span><b>${esc(c.name)}</b><br><small class="mut">${esc([c.district, c.agent_id ? sName(c.agent_id) : ''].filter(Boolean).join(' · '))}</small>${o ? `<small class="red"> · inkassatsiyada: ${esc(sName(o.driver_id))}</small>` : ''}</span></label>
+      <span class="n">qarzi <b class="red">${fm(debtOf(c.id))}</b></span><input class="cn_a" data-id="${esc(c.id)}" inputmode="numeric" autocomplete="off" value="${Number.isNaN(a) ? '' : esc(fmi(a))}"${o ? ' disabled' : ''} aria-label="Yig'iladigan summa"></div>`; }).join('')
+    || `<p class="mut" style="margin:6px 10px">${l.length ? 'Topilmadi' : "Qarzdor do'kon yo'q"}</p>`;
+  cnTot();
+}
+function cnTot() {
+  const ids = [...(S.cn?.sel || [])], t = sum(ids, id => S.cn.amt.get(id) ?? debtOf(id)), el = $('#cn_t'), b = $('#cn_go'), bad = ids.some(id => Number.isNaN(S.cn.amt.get(id)));
+  if (el) el.textContent = bad ? "Summani to'g'ri yozing" : ids.length ? `${ids.length} ta do'kon · ${fm(t)} so'm` : '';
+  if (b) { b.textContent = ids.length ? `Topshirish (${ids.length} ta do'kon)` : 'Topshirish'; b.disabled = !ids.length; }
+}
+async function colGive(btn) {
+  const did = $('#cn_dr').value, d = $('#cn_d').value || today(), ids = [...(S.cn?.sel || [])];
+  if (!ids.length) return toast("Do'konlarni belgilang", 1);
+  if (d < today()) return toast("Kun bugundan oldin bo'lmasin", 1);
+  const items = [];
+  for (const id of ids) {
+    const v = S.cn.amt.get(id) ?? debtOf(id), dbt = debtOf(id);
+    if (Number.isNaN(v)) return toast(`${cName(id)}: summani to'g'ri yozing, masalan: 1 500 000`, 1);
+    const a = capDebt(Math.round(v * 100) / 100, dbt);
+    if (!(a > 0)) return toast(`${cName(id)}: summani kiriting`, 1);
+    if (a > dbt + 0.005) return toast(`${cName(id)}: summa qarzidan (${fm(dbt)} so'm) ko'p bo'lmasin`, 1);
+    items.push({ client_id: id, amount: a });
+  }
+  await busy(btn, async () => { const n = await rpcOnce('col_assign', { driver_id: did, date: d, items }); closeSheet(); toast(`${sName(did)}: ${n} ta do'kon topshirildi${d > today() ? ` (${dFull(d)})` : ''}`); await load('cols'); render(); });
+}
 // the goods taken back (0021): a quantity may have a fraction; grouped by shop, and the totals by product
 const fmq = n => Math.abs(+n % 1) > 1e-9 ? String(Math.round(+n * 100) / 100).replace('.', ',') : fm(n);
 const qbTot = l => { const m = new Map(); for (const x of l) m.set(x.product_id, (m.get(x.product_id) || 0) + +x.qty); return m; };
@@ -1074,12 +1219,13 @@ async function saveRoute(did, quiet = false, fresh = false, hold = false) {
   }
 }
 const routeRace = e => /boshqa telefonda o'zgardi/.test(e?.message || '');
-// shops of the driver's jobs (orders to take, goods to take back) in route order; several jobs at one shop are one
-// stop; shops added after the route was made come last, without a number
+// shops of the driver's jobs (orders to take, goods to take back, debts to collect) in route order; several jobs at
+// one shop are one stop; shops added after the route was made come last, without a number
 function routeStops(did) {
-  const byC = new Map(), add = (cid, k, x) => { if (!byC.has(cid)) byC.set(cid, { orders: [], rets: [] }); byC.get(cid)[k].push(x); };
+  const byC = new Map(), add = (cid, k, x) => { if (!byC.has(cid)) byC.set(cid, { orders: [], rets: [], cols: [] }); byC.get(cid)[k].push(x); };
   for (const o of pendingOf(did)) add(o.client_id, 'orders', o);
   for (const x of retsOf(did)) add(x.client_id, 'rets', x);
+  for (const x of colsOf(did)) add(x.client_id, 'cols', x);
   const r = routeOf(did), ids = r ? r.stops.filter(id => byC.has(id)).concat([...byC.keys()].filter(id => !r.stops.includes(id))) : [...byC.keys()];
   return ids.map(id => ({ id, c: M.clients.get(id), n: stopNo(did, id), pin: pinOf(id), ...byC.get(id) }));
 }
@@ -1154,9 +1300,9 @@ VIEWS.marshrut = {
     return `<div class="vh"><h1>Marshrutlar</h1><button class="btn" data-a="rtSplit">Yangi buyurtmalarni bo'lish</button><button class="btn pri" data-a="rtAll">Hammasi uchun marshrut tuzish</button></div>
       <p class="note">Marshrut ${hasDepot() ? 'ombordan' : 'Toshkent markazidan (ombor joylashuvini <a href="#sozlama">Sozlamalar</a>da kiriting)'} boshlanib, do'konlar orasidagi eng qisqa tartibda tuziladi: yetkaziladigan buyurtmalar va qaytarib olinadigan mollar birga, bitta do'kondagi ishlar — bitta to'xtash. Masofa to'g'ri chiziq bo'yicha hisoblanib, ko'chalar uchun 1,3 ga ko'paytiriladi, shuning uchun taxminiy. Do'konni ↑ ↓ bilan suring yoki «Vaqt» bilan soatini belgilang (masalan, «17:00 dan keyin» — marshrut oxiriga): marshrut yangilanganda ham shunday qoladi. Dostavshik shu tartibni o'z telefonida «Yetkazish» bo'limida ko'radi.</p>
       ${un.length ? `<p class="note"><b>${un.length} ta yangi buyurtma</b> hali dostavshikka biriktirilmagan. «Yangi buyurtmalarni bo'lish» ularni hududlar bo'yicha teng taqsimlaydi.</p>` : ''}
-      ${drs.length ? `<table class="stack"><thead><tr><th>Dostavshik</th><th class="n">Buyurtmalar</th><th class="n">Qaytarish</th><th class="n">Do'konlar</th><th class="n">Summa</th><th>Marshrut</th><th></th></tr></thead><tbody>
-      ${drs.map(d => { const os = pendingOf(d.id), rs = retsOf(d.id), r = routeOf(d.id), nc = jobCids(d.id).length, stale = r && routeStale(d.id);
-        return `<tr class="click" data-a="rtShow" data-id="${esc(d.id)}"${sel === d.id ? ' style="background:var(--soft)"' : ''}><td><b>${esc(d.name)}</b></td><td class="n">${os.length}</td><td class="n">${rs.length}</td><td class="n">${nc}</td><td class="n">${fm(sum(os, o => o.total))}</td>
+      ${drs.length ? `<table class="stack"><thead><tr><th>Dostavshik</th><th class="n">Buyurtmalar</th><th class="n">Qaytarish</th>${HAS.col ? '<th class="n">Qarz yig\'ish</th>' : ''}<th class="n">Do'konlar</th><th class="n">Summa</th><th>Marshrut</th><th></th></tr></thead><tbody>
+      ${drs.map(d => { const os = pendingOf(d.id), rs = retsOf(d.id), cs = colsOf(d.id), r = routeOf(d.id), nc = jobCids(d.id).length, stale = r && routeStale(d.id);
+        return `<tr class="click" data-a="rtShow" data-id="${esc(d.id)}"${sel === d.id ? ' style="background:var(--soft)"' : ''}><td><b>${esc(d.name)}</b></td><td class="n">${os.length}</td><td class="n">${rs.length}</td>${HAS.col ? `<td class="n">${cs.length ? `${cs.length} · ${fm(sum(cs, x => x.amount))}` : '0'}</td>` : ''}<td class="n">${nc}</td><td class="n">${fm(sum(os, o => o.total))}</td>
         <td>${r ? `<span class="bdg ${stale ? 'warn' : 'ok'}">~${kmTxt(+r.km)} km</span> <small>${hm(r.created_at)}${stale ? ' · eskirgan' : ''}${r.manual ? " · qo'lda" : ''}</small>` : nc ? '<span class="mut">Tuzilmagan</span>' : ''}</td>
         <td>${nc ? `<button class="btn sm" data-a="rtMake" data-id="${esc(d.id)}">${r ? 'Yangilash' : 'Tuzish'}</button>` : ''}</td></tr>`; }).join('')}</tbody></table>
       ${sel ? `<section class="sec" style="margin-top:24px"><h2>${esc(sName(sel))} marshruti</h2>${routeHtml(sel, false)}${routeOf(sel) ? routeList(sel) : ''}</section>` : '<p class="mut" style="margin-top:14px">Dostavshiklarda faol buyurtma yoki qaytarish yo\'q.</p>'}`
@@ -1949,8 +2095,9 @@ VIEWS.kassa = {
       <section class="sec"><h2>Xodimlar qo'lidagi naqd pul</h2><p class="sub">Yig'ilgan naqd minus kassaga topshirilgan, butun davr uchun</p>
       ${hold.length ? `<table class="stack"><thead><tr><th>Xodim</th><th class="n">Yig'gan naqd</th><th class="n">Topshirgan</th><th class="n">Qo'lida</th><th></th></tr></thead><tbody>${hold.map(s => { const c = D.cash.get(s.id), h = c.got - c.gave;
         return `<tr><td><b>${esc(s.name)}</b> <small>${RL[s.role]}</small></td><td class="n">${fm(c.got)}</td><td class="n">${fm(c.gave)}</td><td class="n"><b class="${h > 0.5 ? 'red' : ''}">${fm(h)}</b></td><td>${h > 0.5 ? `<button class="btn sm" data-a="kHand" data-id="${esc(s.id)}">Qabul qildim</button>` : ''}</td></tr>`; }).join('')}</tbody></table>` : '<p class="empty">Hali hech kim naqd yig\'magan</p>'}</section>
-      <section class="sec"><h2>Qarzdor do'konlar</h2><p class="sub">Jami qarz: <b>${fm(sum(debtors, c => debtOf(c.id)))}</b> so'm · ${debtors.length} ta do'kon</p>
-      ${debtors.length ? `<table class="stack"><thead><tr><th>Do'kon</th><th>Agent</th><th>Oxirgi buyurtma</th><th class="n">Qarz</th><th></th></tr></thead><tbody>${debtors.slice(0, 50).map(c => `<tr><td><b>${esc(c.name)}</b><br><small>${esc([c.district, c.phone].filter(Boolean).join(' · '))}</small></td><td>${c.agent_id ? esc(sName(c.agent_id)) : '—'}</td><td>${dFull(D.lastOrd.get(c.id) || '')}</td><td class="n"><b class="red">${fm(debtOf(c.id))}</b></td><td><button class="btn sm" data-a="kPay" data-id="${esc(c.id)}">To'lov</button></td></tr>`).join('')}</tbody></table>${debtors.length > 50 ? '<p class="mut">Eng katta 50 tasi ko\'rsatildi.</p>' : ''}` : '<p class="empty">Qarzdor do\'kon yo\'q</p>'}</section>
+      <section class="sec"><h2>Qarzdor do'konlar</h2><p class="sub">Jami qarz: <b>${fm(sum(debtors, c => debtOf(c.id)))}</b> so'm · ${debtors.length} ta do'kon</p>${HAS.col && debtors.length ? `<div class="acts" style="margin:0 0 10px"><button class="btn pri" data-a="colNew">Inkassatsiya topshirish</button></div>` : ''}
+      ${debtors.length ? `<table class="stack"><thead><tr><th>Do'kon</th><th>Agent</th><th>Oxirgi buyurtma</th><th class="n">Qarz</th><th></th></tr></thead><tbody>${debtors.slice(0, 50).map(c => `<tr><td><b>${esc(c.name)}</b><br><small>${esc([c.district, c.phone].filter(Boolean).join(' · '))}</small>${colBadge(c.id)}</td><td>${c.agent_id ? esc(sName(c.agent_id)) : '—'}</td><td>${dFull(D.lastOrd.get(c.id) || '')}</td><td class="n"><b class="red">${fm(debtOf(c.id))}</b></td><td><button class="btn sm" data-a="kPay" data-id="${esc(c.id)}">To'lov</button></td></tr>`).join('')}</tbody></table>${debtors.length > 50 ? '<p class="mut">Eng katta 50 tasi ko\'rsatildi.</p>' : ''}` : '<p class="empty">Qarzdor do\'kon yo\'q</p>'}</section>
+      ${HAS.col ? colOfficeHtml() : ''}
       <section class="sec"><h2>To'lovlar · ${monthName(m)}</h2>${D.pays.length ? `<table class="stack"><thead><tr><th>Sana</th><th>Mijoz</th><th>Usul</th><th>Kim oldi / qayerga</th><th class="n">Summa</th><th></th></tr></thead><tbody>
       ${D.pays.slice(0, 300).map(p => `<tr><td>${dFull(p.date)}</td><td>${esc(cName(p.client_id))}${p.note ? `<br><small>${esc(p.note)}</small>` : ''}</td><td>${esc(PM[p.method] || p.method)}</td><td>${p.staff_id && p.method === 'cash' ? esc(sName(p.staff_id)) : D.boxes.length ? esc(boxOf(p.cashbox_id, p.method)) : p.staff_id ? esc(sName(p.staff_id)) : 'Ofis'}</td><td class="n">${fm(p.amount)}</td><td>${delBtn('kPayDel', p.id)}</td></tr>`).join('')}</tbody></table>${D.pays.length > 300 ? '<p class="mut">Oxirgi 300 tasi ko\'rsatildi.</p>' : ''}` : '<p class="empty">Bu oyda to\'lov yo\'q</p>'}</section>
       <section class="sec"><h2>Xarajatlar · ${monthName(m)}</h2>${D.exps.length ? `<table class="stack"><thead><tr><th>Sana</th><th>Turi</th><th>Izoh</th><th class="n">Summa</th><th></th></tr></thead><tbody>
@@ -2433,7 +2580,7 @@ VIEWS.hisob = {
       <div class="kpi"><span>Bugun yetkazildi</span><b>${dl.length}</b><small>${fm(sale)} so'm</small></div>
       <div class="kpi"><span>Bugun olingan pul</span><b>${fm(got)}</b><small>Naqd ${fm(by('cash'))} · O'tkazma ${fm(by('transfer'))} · Click ${fm(by('click'))}</small></div>
       <div class="kpi"><span>Bugun qarzga berildi</span><b class="${owe > 0.5 ? 'red' : ''}">${fm(owe)}</b><small>bugungi yetkazishlarning to'lanmagan qismi${old > 0.5 ? ` · eski qarzlardan olindi ${fm(old)}` : ''}</small></div></section>
-      <section class="sec"><h2>Bugungi to'lovlar</h2>${D.pays.length ? `<table class="stack"><thead><tr><th>Mijoz</th><th>Usul</th><th class="n">Summa</th></tr></thead><tbody>${D.pays.map(p => `<tr><td>${esc(cName(p.client_id))}</td><td>${esc(PM[p.method])}</td><td class="n">${fm(p.amount)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">Bugun to\'lov olinmagan</p>'}</section>
+      ${HAS.col ? colDrvHtml(me) : ''}<section class="sec"><h2>Bugungi to'lovlar</h2>${D.pays.length ? `<table class="stack"><thead><tr><th>Mijoz</th><th>Usul</th><th class="n">Summa</th></tr></thead><tbody>${D.pays.map(p => `<tr><td>${esc(cName(p.client_id))}${p.note ? `<br><small>${esc(p.note)}</small>` : ''}</td><td>${esc(PM[p.method])}</td><td class="n">${fm(p.amount)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">Bugun to\'lov olinmagan</p>'}</section>
       <section class="sec"><h2>Kassaga topshirganlarim</h2>${D.hands.length ? `<table class="stack"><thead><tr><th>Sana</th><th>Kim qabul qildi</th><th class="n">Summa</th></tr></thead><tbody>${D.hands.map(h => `<tr><td>${dFull(h.date)}</td><td>${h.created_by ? esc(sName(h.created_by)) : 'Ofis'}</td><td class="n">${fm(h.amount)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">Hali topshirilmagan</p>'}</section>`;
   },
 };
@@ -3440,10 +3587,10 @@ async function hLoad() {
 const abc = (l, k = 's') => { const t = sum(l, x => x[k]) || 1; let c = 0; return [...l].sort((a, b) => b[k] - a[k]).map(x => { const before = c; c += +x[k]; return { ...x, sh: +x[k] / t, cls: before / t < 0.8 ? 'A' : before / t < 0.95 ? 'B' : 'C' }; }); };
 const pc1 = v => (v * 100).toFixed(1) + '%';
 const H_TABS0 = [['prod', 'Mahsulotlar'], ['agent', 'Agentlar'], ['client', "Do'konlar (ABC)"], ['area', 'Hududlar'], ['day', 'Kunlar'], ['cmp', 'Solishtirish'], ['rfm', "RFM (do'kon segmentlari)"],
-  ['turn', "Do'konlar aylanmasi"], ['chain', 'Tarmoqlar'], ['debt', 'Qarzlar yoshi'], ['sleep', "Uxlab qolgan do'konlar"], ['ret', 'Qaytarishlar'], ['rq', 'Qaytgan mollar'], ['refuse', 'Buyurtmasiz tashriflar'], ['driver', 'Dostavshiklar'], ['road', "Yo'l va yoqilg'i"],
+  ['turn', "Do'konlar aylanmasi"], ['chain', 'Tarmoqlar'], ['debt', 'Qarzlar yoshi'], ['sleep', "Uxlab qolgan do'konlar"], ['ret', 'Qaytarishlar'], ['rq', 'Qaytgan mollar'], ['refuse', 'Buyurtmasiz tashriflar'], ['driver', 'Dostavshiklar'], ['ink', 'Inkassatsiya'], ['road', "Yo'l va yoqilg'i"],
   ['move', 'Ombor harakati'], ['sup', 'Yetkazib beruvchilar'], ['equip', 'Jihozlar'], ['eff', 'Aksiya samarasi'], ['bonus', 'Aksiya va bonuslar'], ['perm', 'Ruxsat bilan berilganlar'], ['farq', 'Kassa farqlari']];
 // tabs that need a database update show once it is run: cash differences (0008), the rest (0009)
-const H_NEED = { chain: 'chain', farq: 'iss', turn: 'eq', refuse: 'eq', driver: 'eq', move: 'eq', sup: 'eq', equip: 'eq', bonus: 'promo', perm: 'promo', eff: 'promo', road: 'road', rq: 'qb' };
+const H_NEED = { chain: 'chain', farq: 'iss', turn: 'eq', refuse: 'eq', driver: 'eq', move: 'eq', sup: 'eq', equip: 'eq', bonus: 'promo', perm: 'promo', eff: 'promo', road: 'road', rq: 'qb', ink: 'col' };
 const hTabSet = id => { const f = S.f.h; if ((f.tab === 'refuse') !== (id === 'refuse')) f.ag = ''; f.tab = id; };
 const hTabs = () => H_TABS0.filter(([k]) => (!H_NEED[k] || HAS[H_NEED[k]]) && (k !== 'sup' || HAS.sup));
 // the period to compare with: for a ready period the same days a month (a year) before, else the days just before
@@ -3757,6 +3904,7 @@ function hTables() {
   if (HAS.promo && EF.data && EF.k === efKey()) { const E = efTables(); for (const [k] of EFV) out['eff_' + k] = E[k]; out.eff = E[f.ek] || E.sum; }
   if (HAS.road && RD.data && RD.k === rdKey()) { const E = rdTables(); for (const [k] of RDV) out['road_' + k] = E[k]; out.road = E[f.rk] || E.dr; }
   if (HAS.qb && QR.data && QR.k === rdKey()) { const E = qrTables(); for (const [k] of QRV) out['rq_' + k] = E[k]; out.rq = E[f.qv] || E.prod; }
+  if (HAS.col && IC.data && IC.k === rdKey()) out.ink = icTable();
   if (HAS.iss) out.farq = ['Kassa farqlari', ISS_H, D.iss.filter(x => x.date >= f.from && x.date <= f.to).map(x => Object.assign(issRow(x), { cls: 'iss-' + x.status, id: x.id }))];
   if (out.farq) { const l = out.farq[2], sh = sum(l.filter(r => r[5] < 0), r => -r[5]), open = l.filter(r => r.cls !== 'iss-resolved').length;
     out.farq.x = !l.length ? [['ok', "Shu davrda kassa farqi yo'q."]] : [[sh > 0.5 ? 'warn' : '', `${l.length} ta farq, kamomad jami ${fm(sh)} so'm.`], [open ? 'bad' : 'ok', open ? `${open} tasi hali hal qilinmagan.` : 'Hammasi hal qilingan.']]; }
@@ -3912,6 +4060,45 @@ function qrHead() {
   return sel + `<p class="sumline"><span>Olindi: <b>${fmq(s('q'))}</b></span><span>Sotuvga: <b>${fmq(s('g'))}</b></span><span>Brak: <b>${fmq(s('b'))}</b></span><span>Kam: <b class="${s('l') > 1e-9 ? 'red' : ''}">${fmq(s('l'))}</b> (${fm(s('ls'))} so'm)</span><span>Mashinada: <b>${fmq(s('w'))}</b></span></p>`;
 }
 
+
+/* ---------- cash collection report (0022): the period's assignments, by the day they were for ---------- */
+const IC = { k: '', at: 0, data: null, err: '', busy: null };
+function icLoad() {
+  const f = S.f.h, k = rdKey(), fresh = Date.now() - IC.at < (IC.err ? 30e3 : 5 * 60e3);
+  if (IC.k === k && (IC.busy || fresh)) return IC.busy || Promise.resolve();
+  if (IC.k !== k) IC.data = null;
+  Object.assign(IC, { k, at: Date.now(), err: '' });
+  return IC.busy = all(() => sb.from('collections').select('*').gte('date', f.from).lte('date', f.to).order('date').order('created_at').order('id'))
+    .then(d => { if (IC.k === k) IC.data = d; },
+      e => { if (IC.k === k) IC.data = null, IC.err = /bazani yangilash/i.test(e.message) ? "Bu hisobot uchun bazani yangilash kerak: Supabase'da «22-inkassa.sql» faylini ishga tushiring." : e.message; })
+    .finally(() => { if (IC.k === k) IC.busy = null; if (S.view === 'hisobot' && S.f.h.tab === 'ink' && sheet.hidden) render(); });
+}
+// money taken counts while its payment stands (a payment deleted since is not money taken)
+const icGot = x => x.status === 'done' && x.payment_id ? +x.got : 0;
+const icRows = () => (IC.data || []).filter(x => !S.f.h.icd || x.driver_id === S.f.h.icd);
+function icTable() {
+  const L = icRows(), act = L.filter(x => x.status !== 'cancelled'), asked = sum(act, x => +x.amount), got = sum(L, icGot);
+  const t = ['Inkassatsiya', ['Kun', 'Dostavshik', "Do'kon", 'Natija', "Topshirilgan, so'm", "Olindi, so'm", 'Joy', 'Sabab / izoh'],
+    L.map(x => Object.assign([dFull(x.date), sName(x.driver_id), cName(x.client_id), colStT(x), Math.round(+x.amount), Math.round(icGot(x)), colPlaceT(x), x.reason || x.note || ''],
+      { cls: x.far || colNoGps(x) || x.status === 'failed' || (x.status === 'done' && !x.payment_id) ? 'iss-new' : x.status === 'done' && +x.got < +x.amount - 0.5 ? 'iss-explained' : '' }))];
+  const fail = L.filter(x => x.status === 'failed'), far = L.filter(x => x.far), gone = L.filter(x => x.status === 'done' && !x.payment_id), open = L.filter(x => x.status === 'open'), x = [];
+  if (!act.length) x.push(['ok', 'Shu davrda inkassatsiya topshirilmagan.']);
+  else x.push([got >= asked - 0.5 ? 'ok' : 'warn', `Topshirilgan ${fm(asked)} so'mdan ${fm(got)} so'm olindi (${asked ? pc1(got / asked) : '—'}).`]);
+  if (fail.length) x.push(['warn', `${fail.length} ta do'kondan olinmadi: ${[...new Set(fail.map(y => String(y.reason || '').split(' — ')[0]))].join(', ')}.`]);
+  if (far.length) x.push(['bad', `${far.length} tasi do'kondan uzoqda turib yozilgan — tekshiring.`]);
+  { const ng = L.filter(colNoGps).length; if (ng) x.push(['bad', `${ng} tasi joylashuvsiz yozilgan (telefonda GPS o'chiq yoki ruxsat berilmagan) — tekshiring.`]); }
+  if (gone.length) x.push(['warn', `${gone.length} tasining to'lovi keyin o'chirilgan.`]);
+  if (open.length) x.push(['', `${open.length} tasi hali ochiq.`]);
+  t.x = x;
+  return t;
+}
+function icHead() {
+  const f = S.f.h, sel = `<div class="tools"><label class="fld"><span>Dostavshik</span><select id="h_icd">${opts(staffBy('driver').map(s => [s.id, s.name]), f.icd || '', 'Hammasi')}</select></label></div>`;
+  if (IC.err) return sel + `<p class="note red">${esc(IC.err)}</p>`;
+  if (!IC.data) return sel + '<p class="mut">Hisoblanmoqda…</p>';
+  const L = icRows(), act = L.filter(x => x.status !== 'cancelled'), done = L.filter(x => icGot(x) > 0), part = done.filter(x => +x.got < +x.amount - 0.5), fail = L.filter(x => x.status === 'failed'), far = L.filter(x => x.far);
+  return sel + `<p class="sumline"><span>Topshirildi: <b>${act.length}</b> ta · ${fm(sum(act, x => x.amount))} so'm</span><span>Olindi: <b>${done.length}</b> ta · ${fm(sum(done, icGot))} so'm</span><span>Qisman: <b>${part.length}</b></span><span>Ololmadi: <b class="${fail.length ? 'red' : ''}">${fail.length}</b></span><span>Uzoqda yozilgan: <b class="${far.length ? 'red' : ''}">${far.length}</b></span>${L.some(colNoGps) ? `<span>Joylashuvsiz: <b class="red">${L.filter(colNoGps).length}</b></span>` : ''}<span>Ochiq: <b>${L.filter(x => x.status === 'open').length}</b></span></p>`;
+}
 /* ---------- what the promotions did: sales against the period before, debts, how fast shops pay ---------- */
 const EF = { k: '', at: 0, data: null, err: '', busy: null };
 // read when its tab is opened (or for Excel); the period to compare with is the one «Solishtirish» uses
@@ -4050,7 +4237,7 @@ function efHead() {
 
 VIEWS.hisobot = {
   html() {
-    const f = S.f.h, R = H.data; hLoad(); if (f.tab === 'eff') efLoad(); if (f.tab === 'road') rdLoad(); if (f.tab === 'rq') qrLoad();
+    const f = S.f.h, R = H.data; hLoad(); if (f.tab === 'eff') efLoad(); if (f.tab === 'road') rdLoad(); if (f.tab === 'rq') qrLoad(); if (f.tab === 'ink') icLoad();
     const T = hTables(), cur = T[f.tab], num_ = v => typeof v === 'number', dirs = cur ? cur[1].map(hDir) : [];
     const tdc = (v, i, r) => { const c = [i && (num_(v) || /%$| kun$|^—$|^yangi$/.test(v)) ? 'n' : '', i && dirs[i] && sgnOf(v) ? (sgnOf(v) * dirs[i] * (r.neg ? -1 : 1) > 0 ? 'grn' : 'red') : ''].filter(Boolean).join(' '); return c ? ` class="${c}"` : ''; };
     const period = !['debt', 'sleep', 'equip'].includes(f.tab), needX = ['turn', 'chain', 'driver', 'refuse', 'move', 'sup'].includes(f.tab), needP = ['bonus', 'perm'].includes(f.tab);
@@ -4081,7 +4268,7 @@ VIEWS.hisobot = {
       <label class="fld"><span>Dan</span><input type="date" id="h_from" value="${esc(f.from)}"></label><label class="fld"><span>Gacha</span><input type="date" id="h_to" value="${esc(f.to)}"></label></div>` : ''}
       ${period && f.tab !== 'farq' ? (H.err ? `<p class="note red">${esc(H.err)}</p>` : R ? kp : '<p class="mut">Yuklanmoqda…</p>') : ''}
       <div class="tools"><div class="seg" role="group" aria-label="Hisobot">${hTabs().map(([k, t]) => `<button data-a="hTab" data-id="${k}" class="${f.tab === k ? 'on' : ''}">${t}${k === 'farq' && T.farq && fwait ? ` <b class="red">(${fwait})</b>` : ''}</button>`).join('')}</div></div>${fsum}
-      ${needX && R && (!R.x || R.x.err) ? `<p class="note red">${esc(R.x?.err || 'Yuklanmoqda…')}</p>` : ''}${needP && R && (!R.pr || R.pr.err) ? `<p class="note red">${esc(R.pr?.err || 'Yuklanmoqda…')}</p>` : ''}${f.tab === 'eff' ? efHead() : ''}${f.tab === 'road' ? rdHead() : ''}${f.tab === 'rq' ? qrHead() : ''}
+      ${needX && R && (!R.x || R.x.err) ? `<p class="note red">${esc(R.x?.err || 'Yuklanmoqda…')}</p>` : ''}${needP && R && (!R.pr || R.pr.err) ? `<p class="note red">${esc(R.pr?.err || 'Yuklanmoqda…')}</p>` : ''}${f.tab === 'eff' ? efHead() : ''}${f.tab === 'road' ? rdHead() : ''}${f.tab === 'rq' ? qrHead() : ''}${f.tab === 'ink' ? icHead() : ''}
       ${ag ? `<div class="tools"><label class="fld"><span>${f.tab === 'refuse' ? 'Xodim' : 'Agent'}</span><select id="h_ag">${opts(f.tab === 'refuse' ? D.staff.filter(s => s.role === 'agent' || s.role === 'driver').map(s => [s.id, s.name]) : [['-', 'Agentsiz'], ...staffBy('agent').map(s => [s.id, s.name])], f.ag, 'Hammasi')}</select></label>
         ${f.tab === 'sleep' ? `<label class="fld"><span>Buyurtma bermaganiga</span><select id="h_sleep">${opts([['14', '14 kundan ko\'p'], ['30', '30 kundan ko\'p'], ['60', '60 kundan ko\'p'], ['90', '90 kundan ko\'p']], String(f.sleep))}</select></label>` : ''}</div>` : ''}${dsum}
       ${xulBox(cur?.x)}${cur ? (cur[2].length ? `<div class="scroll"><table class="stack"><thead><tr>${cur[1].map((h, i) => `<th${i && (num_(cur[2][0]?.[i]) || /%|Ulush|Ustama|O'zgarish|sish|muddat|to'la|Oldingi|Qamrov/.test(h)) ? ' class="n"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>
@@ -4093,6 +4280,7 @@ VIEWS.hisobot = {
       turn: "Davr boshidagi qarz + olgan − qaytargan − to'lagan = davr oxiridagi qarz (minus — do'kon oldindan to'lagan, avans). Yuqorida qarz va avans alohida: qarz Panel va «Qarzlar yoshi»dagidek faqat qarzdor do'konlar bo'yicha. Qatorni bosing — do'konning solishtirma dalolatnomasi.",
       refuse: "Agent borgan, lekin buyurtma yozilmagan tashriflar va natijasi (sababi). Sabablar ro'yxati «Ma'lumotnomalar → Tashrif natijasi»da.",
       driver: "Yetkazilgan buyurtmalar dostavshik bo'yicha; qaytarib olgani va do'konlardan yig'gan naqd puli.",
+      ink: "Dostavshiklarga topshirilgan inkassatsiya, topshirilgan kuni bo'yicha: qancha so'raldi va qancha olindi, qisman olinganlari, olinmaganlari sababi bilan. Joy — dostavshik «Oldim» yoki «Ololmadim»ni bosgan joy: do'kondan uzoqda bo'lsa, qator qizil. Olingan pul — oddiy naqd to'lov: dostavshik qo'lida, kassaga topshirgach «Qabul qildim».",
       road: `GPS bo'yicha km — telefon yuborgan nuqtalar bo'yicha (40 m dan kichik siljishlar va GPS sakrashlari hisobga olinmaydi; ilova yopiq bo'lsa, faqat Telegram jonli joylashuvi keladi). Marshrut bo'yicha km — ombordan do'konlarga, yetkazgan tartibida, va omborga qaytish: to'g'ri chiziq × ${String(roadK()).replace('.', ',')} (yo'llar egriligi), taxminiy. Kun — mol yetkazilgan kun. «GPS bo'yicha bormagan» — yetkazish paytida GPS yoniq bo'lgan, lekin o'sha kuni yo'li do'kondan 150 m ga ham yaqinlashmagan. Yoqilg'i — dostavshik tanlab yozilgan xarajatlar, quyilgan kuni yoziladi: 1 km narxi hafta va oy kesimida aniqroq. Qizil — GPS bo'yicha bormagan yetkazish bor; sariq — GPS uzilgan, marshrutdan 30% ko'p yurgan yoki do'kondan uzoqda belgilangan. Dostavshik qatorini bosing — uning kunlari; kun qatorini bosing — o'sha kun xaritada («Borilgan joylar»).`,
       rq: "Dostavshiklar do'konlardan qaytarib olgan mollar (qaytarish sanasi bo'yicha) va ularning omborda qabuli: sotuvga — sotuv omboriga qaytgan, brak — Brak omboriga, kam — yetmagani (tannarxda), mashinada — hali qabul qilinmagan. «Kam chiqqanlar» — qabul sanasi bo'yicha, sababi bilan. Ilova yangilanishidan oldingi qaytarishlar «sotishga yaroqli» belgisi bo'yicha: belgisi bor — sotuvga, yo'q — brak.",
       move: "Davr boshidagi qoldiq + kirimlar − chiqimlar = davr oxiridagi qoldiq, har mahsulot bo'yicha (sotilgan — yetkazilgan va yo'ldagi buyurtmalar).",
@@ -4106,6 +4294,7 @@ async function hXls(btn) {
     if (HAS.promo) await efLoad();
     if (HAS.road) await rdLoad();
     if (HAS.qb) await qrLoad();
+    if (HAS.col) await icLoad();
     const T = hTables(), f = S.f.h, { xlsx } = await import('./xlsx.js');
     const sheets = hTabs().flatMap(([k]) => k === 'eff' ? EFV.map(([e]) => 'eff_' + e) : k === 'road' ? RDV.map(([e]) => 'road_' + e) : k === 'rq' ? QRV.map(([e]) => 'rq_' + e) : [k]).filter(k => T[k]).map(k => ({ name: T[k][0].slice(0, 31), rows: [T[k][1], ...T[k][2]] }));
     const xr = hTabs().flatMap(([k]) => { const t = T[k === 'eff' ? 'eff_sum' : k === 'road' ? 'road_dr' : k === 'rq' ? 'rq_prod' : k]; return (t?.x || []).map(([, x], i) => [i ? '' : t[0], x]); });
@@ -4420,6 +4609,17 @@ function fileSheet(blob, name) {
 
 /* ---------- actions ---------- */
 const A = {
+  // cash collection (0022)
+  colNew: id => colNewSheet(id || ''),
+  colGive: (id, b) => colGive(b),
+  colOpen: id => colSheet(id),
+  colNo: id => colFailSheet(id),
+  colGot: (id, b) => colGot(id, b),
+  colFail: (id, b) => colFail(id, b),
+  colCancel: (id, b) => busy(b, async () => { const x = D.cols.find(y => y.id === id); if (!x) return;
+    const why = await ask(`${cName(x.client_id)}: ${sName(x.driver_id)}ga topshirilgan ${fm(x.amount)} so'm inkassatsiya bekor qilinsinmi?`, 1); if (!why) return;
+    try { await q(sb.rpc('col_cancel', { cid: id, reason: why })); } catch (e) { await load('cols').catch(() => { }); render(); throw e; }
+    toast('Bekor qilindi'); await load('cols'); render(); }),
   prTab(id) { S.f.pr.tab = id; render(); },
   pmNew: () => promoSheet(''), pmOpen: id => promoSheet(id), pmCopy: id => promoSheet(id, true), pmSave: (id, b) => pmSave(id, b), pmDel: (id, b) => pmDel(id, b),
   grNew: () => grantSheet(''), grOpen: id => grantSheet(id), grSave: (id, b) => grSave(id, b), grDel: (id, b) => grDel(id, b),
@@ -4812,7 +5012,7 @@ const A = {
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const f = A[b.dataset.a]; if (f) { e.preventDefault(); f(b.dataset.id ?? '', b, e); } });
 // under a money field: how much was understood («= 500 000 so'm»), so a slip is seen before it is saved
-const MONEY = '#pc, #pt, #pk, #p_amt, #e_amt, #h_amt, #pr_price, #pr_cost, #mv_amt, #sp_amt, #spy_a, #sa_a';
+const MONEY = '#pc, #pt, #pk, #p_amt, #cl_amt, #e_amt, #h_amt, #pr_price, #pr_cost, #mv_amt, #sp_amt, #spy_a, #sa_a';
 function sumHint(t) {
   const v = t.value.trim(), a = amt(v); let h = t.parentElement.querySelector('.sumh');
   if (!h) { h = document.createElement('small'); h.style.cssText = 'display:block;font-size:12px;margin-top:2px'; t.after(h); }
@@ -4834,6 +5034,8 @@ document.addEventListener('input', e => {
   else if (t.id === 'is_ex' || t.id === 'is_ac') isRes();
   else if (t.matches('.it .q, .it .pr, .it .bq, #o_disc, #pc, #pt, #pk')) $('#pl_tot') ? planTot() : recalc();
   else if (t.id === 'gr_cq') grShops();
+  else if (t.id === 'cn_q') cnList();
+  else if (t.classList.contains('cn_a') && S.cn) { S.cn.amt.set(t.dataset.id, amt(t.value)); cnTot(); }   // a collection's sum, as it is typed
   else if (/^pm_(step|gq|mg|pct|mq|mp)$/.test(t.id)) pmEx();
   else if (t.id === 't_cq') { // a task's shop: pick from the shops whose name or address match
     const s = t.value.trim().toLowerCase(), sel = $('#t_c'), cur = sel.value;
@@ -4860,6 +5062,8 @@ document.addEventListener('change', async e => {
   else if (t.id === 'h_ag') { S.f.h.ag = t.value; render(); }
   else if (t.id === 'h_rs') { S.f.h.rs = t.value; render(); }
   else if (t.id === 'h_sleep') { S.f.h.sleep = +t.value || 30; render(); }
+  else if (t.id === 'h_icd') { S.f.h.icd = t.value; render(); }
+  else if (t.classList.contains('cn_c') && S.cn) { t.checked ? S.cn.sel.add(t.value) : S.cn.sel.delete(t.value); t.closest('.cnr')?.classList.toggle('on', t.checked); cnTot(); }
   else if (t.id === 'is_fm' || t.id === 'is_fb' || t.id === 'is_fw2') { S.f.is[{ is_fm: 'm', is_fb: 'box', is_fw2: 'who' }[t.id]] = t.value; render(); }
   else if (t.id === 'a_date' && t.value) { S.f.a.date = t.value; await load('orders'); render(); }
   else if (t.id === 'k_m') { S.month = t.value; await load('pays', 'exps', 'hands', 'rep', 'plan', 'boxrep', 'moves', 'pnl', 'kpi', 'sal'); render(); }

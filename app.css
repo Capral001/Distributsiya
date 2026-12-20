@@ -295,3 +295,10 @@ tr.grp td{font-weight:600;background:var(--soft)}
 .acr label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mut)}.acr input{width:100%;text-align:right;min-height:42px;font-weight:600}
 .acr .al{font-size:13px;font-weight:600;padding-bottom:11px}
 @media(max-width:600px){.acr{grid-template-columns:1fr 1fr 70px}.acr .it-n{grid-column:1/-1}}
+/* cash collection: the office picks debtors and the sums (0022) */
+.cnl{display:grid;border:1px solid var(--line);border-radius:14px;overflow:hidden;max-height:52vh;overflow-y:auto}
+.cnr{display:grid;grid-template-columns:minmax(0,1fr) auto 120px;gap:4px 10px;align-items:center;padding:4px 10px;border-bottom:1px solid var(--line)}
+.cnr:last-child{border-bottom:0}.cnr.on{background:var(--soft)}
+.cnr .chk{min-height:40px;font-size:14px}.cnr .n{font-size:13px;white-space:nowrap}
+.cnr .cn_a{width:100%;text-align:right;min-height:40px;font-weight:600}
+@media(max-width:600px){.cnr{grid-template-columns:minmax(0,1fr) 120px}.cnr .chk{grid-column:1/-1}}
