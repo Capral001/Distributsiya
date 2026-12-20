@@ -66,15 +66,15 @@ function rate(r, m) {
   return r >= .85 ? ['warn', 'Yaqin'] : ['bad', 'Orqada'];
 }
 const NAV = {
-  rahbar: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['foyda', 'Foyda'], ['hisobot', 'Hisobotlar'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['ishhaqi', 'Ish haqi'], ['malumot', "Ma'lumotnomalar"], ['sozlama', 'Sozlamalar'], ['nazorat', 'Nazorat']],
-  operator: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['hisobot', 'Hisobotlar'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['malumot', "Ma'lumotnomalar"]],
+  rahbar: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['foyda', 'Foyda'], ['hisobot', 'Hisobotlar'], ['narx', 'Narx siyosati'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['ishhaqi', 'Ish haqi'], ['malumot', "Ma'lumotnomalar"], ['sozlama', 'Sozlamalar'], ['nazorat', 'Nazorat']],
+  operator: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['hisobot', 'Hisobotlar'], ['narx', 'Narx siyosati'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['malumot', "Ma'lumotnomalar"]],
   agent: [['buyurtma', 'Buyurtmalarim'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlarim'], ['qaytarish', 'Qaytarish'], ['aksiya', 'Aksiyalar'], ['natija', 'Natijam'], ['vazifa', 'Vazifalarim']],
   driver: [['yetkazish', 'Yetkazish'], ['qaytarish', 'Qaytarish'], ['hisob', 'Kassam'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlar'], ['vazifa', 'Vazifalarim']],
   // a supervisor watches their agents: their orders and shops, their figures, and gives them permissions
-  supervisor: [['buyurtma', 'Buyurtmalar'], ['mijoz', 'Mijozlar'], ['kpi', 'KPI'], ['aksiya', 'Ruxsatlar']],
+  supervisor: [['buyurtma', 'Buyurtmalar'], ['mijoz', 'Mijozlar'], ['kpi', 'KPI'], ['narx', 'Narx siyosati'], ['aksiya', 'Ruxsatlar']],
 };
 // screens that need a database update: shown once its tables have loaded
-const NEED = { vazifa: 'task', kpi: 'kpi', ishhaqi: 'sal', hisobot: 'rep6', farq: 'iss', jihoz: 'eq', aksiya: 'promo', nazorat: 'watch' };
+const NEED = { vazifa: 'task', kpi: 'kpi', ishhaqi: 'sal', hisobot: 'rep6', farq: 'iss', jihoz: 'eq', aksiya: 'promo', nazorat: 'watch', narx: 'opt' };
 const navOf = r => (NAV[r] || []).filter(([k]) => !NEED[k] || HAS[NEED[k]]);
 
 const DEV = new URLSearchParams(location.search).has('dev');
@@ -89,7 +89,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v26';
+const VER = 'dist-v27';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -710,7 +710,7 @@ const ICO = {
 // [id, title, views]: a group with one view is a plain link, with more it opens a list
 const RAIL = [['plan', 'Reja', ['reja']], ['ord', 'Buyurtmalar', ['buyurtma', 'yetkazish', 'qaytarish', 'marshrut', 'aksiya']], ['stock', 'Ombor', ['ombor']],
   ['cli', 'Mijozlar', ['mijoz', 'jihoz', 'keldim']], ['team', 'Jamoa', ['xodim', 'vazifa', 'kpi', 'ishhaqi', 'natija']], ['set', 'Sozlamalar', ['malumot', 'sozlama', 'nazorat']]];
-const TOP = [['panel', 'Panel', ['panel']], ['hisobot', 'Hisobotlar', ['hisobot']], ['money', 'Kassa', ['kassa', 'hisob', 'farq', 'foyda']], ['gps', 'GPS', ['xarita', 'tashrif']]];
+const TOP = [['panel', 'Panel', ['panel']], ['hisobot', 'Hisobotlar', ['hisobot']], ['narx', 'Narx siyosati', ['narx']], ['money', 'Kassa', ['kassa', 'hisob', 'farq', 'foyda']], ['gps', 'GPS', ['xarita', 'tashrif']]];
 function menuGroups(list) {
   const have = new Map(navOf(S.role)), used = new Set(list.flatMap(g => g[2]));
   const out = list.map(([id, t, ks]) => [id, t, ks.filter(k => have.has(k)).map(k => [k, have.get(k)])]).filter(g => g[2].length);
@@ -4429,6 +4429,148 @@ async function hXls(btn) {
   });
 }
 
+/* ---------- «Narx siyosati» (stage 3g, item 3b): at what price each product sells — usual, wholesale, special or by
+   hand — by district, supervisor, agent and the shop's trade kind, one period against the one before. The figures come
+   from the server (price_policy), which gives a supervisor his own agents only and the revenue to the office only;
+   the office may hide the revenue on the screen and in the Excel file («Tushum bilan»), to show the rest to others. ---------- */
+S.f.np = { r: 'month', from: today().slice(0, 7) + '-01', to: today(), cut: 'pr', pid: '', rev: true };
+const NP = { key: '', at: 0, data: null, err: '' };
+const NPK = [['oddiy', 'Oddiy'], ['optom', 'Optom'], ['maxsus', 'Maxsus'], ['qolda', "Qo'lda"]];
+const NPH = { pr: 'Mahsulot', ar: 'Hudud', sv: 'Supervayzer', ag: 'Agent', tk: "Do'kon turi" };
+const npCuts = () => [['pr', 'Mahsulotlar'], ['ar', 'Hududlar'], ...(isBoss() ? [['sv', 'Supervayzerlar']] : []), ['ag', 'Agentlar'], ['tk', "Do'kon turi"]];
+const NPC = { all: () => '', pr: x => x.p, ar: x => x.r || '', sv: x => x.v || '', ag: x => x.a || '', tk: x => x.t || '' };
+const npName = (cut, k) => cut === 'pr' ? M.products.get(k)?.name || '—' : cut === 'ar' ? k || 'Hududsiz' : cut === 'tk' ? { ulgurji: 'Ulgurji (optom)', nuqta: 'Oddiy nuqta' }[k] || 'Belgilanmagan'
+  : k ? sName(k) : cut === 'sv' ? 'Supervayzersiz' : 'Agentsiz';
+async function npLoad(force) {
+  const f = S.f.np; if (f.r) [f.from, f.to] = hPer(f.r); // a ready period follows the calendar
+  const [p1, p2] = hPrevP(f), k = [S.me?.id, f.from, f.to, p1, p2].join('|');   // whose answer: another user never sees it
+  if (!force && NP.key === k && Date.now() - NP.at < (NP.err ? 30e3 : 10 * 60e3)) return;
+  NP.key = k; NP.at = Date.now(); if (NP.data?.k !== k) NP.data = null; NP.err = '';
+  try { const d = await q(sb.rpc('price_policy', { d1: f.from, d2: f.to, p1, p2 })); if (NP.key === k) NP.data = { ...d, k, p1, p2 }; }
+  catch (e) { if (NP.key === k) NP.err = /bazani yangilash|Could not find|schema cache|does not exist/i.test(e.message) ? "Bu yorliq uchun bazani yangilash kerak: Supabase'da «27-narx.sql» faylini ishga tushiring." : e.message; }
+  if (NP.key === k && S.view === 'narx' && sheet.hidden) render();
+}
+// the server's rows added up by a cut (one product only, if chosen): this period (q, s, k by price) and the one before
+function npAgg(cut, pid) {
+  const G = new Map();
+  for (const x of NP.data?.rows || []) {
+    if (pid && x.p !== pid) continue;
+    const key = NPC[cut](x); let g = G.get(key);
+    if (!g) G.set(key, g = { key, name: npName(cut, key), q: 0, s: 0, nr: 0, ok: 0, k: {}, pq: 0, ps: 0, pk: {} });
+    if (x.c) { g.q += +x.q; g.s += +x.s || 0; g.nr += +x.nr; g.ok += +x.ok; g.k[x.k] = (g.k[x.k] || 0) + +x.q; }
+    else { g.pq += +x.q; g.ps += +x.s || 0; g.pk[x.k] = (g.pk[x.k] || 0) + +x.q; }
+  }
+  return G;
+}
+// the product chosen applies where its list is shown: under «Mahsulotlar» (no list) nothing is filtered, the summary and Excel too
+const npPid = cut => cut === 'pr' || S.f.np.cut === 'pr' ? '' : S.f.np.pid;
+const npRows = cut => [...npAgg(cut, npPid(cut)).values()].filter(r => r.q || r.pq).sort((a, b) => b.q - a.q || b.pq - a.pq || a.name.localeCompare(b.name));
+const npTot = cut => ({ ...(npAgg('all', npPid(cut)).get('') || { key: '', q: 0, s: 0, nr: 0, ok: 0, k: {}, pq: 0, ps: 0, pk: {} }), name: 'Jami', tot: true });
+// a price's share of the blocks whose price was written ('-': a line saved before the wholesale price, not written)
+const npRec = m => sum(Object.entries(m).filter(([k]) => k !== '-'), e => e[1]);
+const npShare = (m, k) => { const t = npRec(m); return t ? (m[k] || 0) / t : null; };
+const npPp = (a, b) => a == null || b == null ? null : Math.round((a - b) * 100);   // a change of a share, in points
+const pc0 = v => v == null ? '—' : Math.round(v * 100) + '%';
+// the columns of a cut: [title, value, change against the period before, kind of value]
+function npCols(cut) {
+  const R = NP.data, f = S.f.np, pid = npPid(cut), rev = !!R.rev && f.rev, cmp = !!R.p1, avg = rev && (cut === 'pr' || !!pid);
+  const un = (R.rows || []).some(x => x.c && x.k === '-' && (!pid || x.p === pid));
+  return [[NPH[cut], r => r.name, null, 't'], ['Miqdor', r => r.q, cmp ? r => grw(r.q, r.pq) : null, 'n'],
+    ...NPK.map(([k, t]) => [t + ', %', r => npShare(r.k, k), cmp ? r => npPp(npShare(r.k, k), npShare(r.pk, k)) : null, '%']),
+    ...(un ? [['Yozilmagan', r => r.k['-'] || 0, null, 'n']] : []),
+    ...(rev ? [['Tushum', r => r.s, cmp ? r => grw(r.s, r.ps) : null, 'n']] : []),
+    // (the total of all products has no average price: blocks of different products do not add up to one price)
+    ...(avg ? [["O'rtacha narx", r => r.q && !(r.tot && !pid) ? r.s / r.q : null, cmp ? r => r.q && r.pq && !(r.tot && !pid) ? grw(r.s / r.q, r.ps / r.pq) : '—' : null, 'n']] : []),
+    ['Optomga ≤10 yetmadi', r => r.nr, null, 'n'], ['Optom mumkin edi', r => r.ok, null, 'n']];
+}
+function npCell([, v, d, kind], r) {
+  const x = v(r), t = kind === '%' ? pc0(x) : kind === 'n' ? (x == null ? '—' : fm(x)) : esc(x), c = d ? d(r) : null;
+  if (c == null || c === '—') return t;
+  const n = typeof c === 'number' ? c : null, sg = n != null ? Math.sign(n) : /^[+−-]0\.0%$/.test(c) ? 0 : sgnOf(c);
+  return `${t} <small class="${sg > 0 ? 'grn' : sg < 0 ? 'red' : 'mut'}">${n != null ? (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n) : esc(c)}</small>`;
+}
+// the same columns for Excel: a change goes to a column of its own
+const npXh = C => C.flatMap(([h, , d]) => d ? [h, h.replace(/, %$/, '') + (/%$/.test(h) ? " o'zgarishi, punkt" : " o'zgarishi")] : [h]);
+const npXr = (C, r) => C.flatMap(([, v, d, kind]) => { const x = v(r), y = kind === '%' ? (x == null ? '' : Math.round(x * 1000) / 10) : kind === 'n' ? (x == null ? '' : Math.round(x * 100) / 100) : x;
+  if (!d) return [y]; const c = d(r); return [y, c == null || c === '—' ? '' : c]; });
+// the short answer over the table
+function npXul() {
+  const R = NP.data, f = S.f.np, pid = npPid(f.cut), T = npTot(f.cut), L = [], pn = pid ? ` (${M.products.get(pid)?.name || '—'})` : '';
+  const so = npShare(T.k, 'optom'), sp = npShare(T.pk, 'optom');
+  if (!T.q) return [['', "Bu davrda yetkazilgan sotuv yo'q."]];
+  if (so != null) L.push(['', `Optom narxda: ${pc0(so)} miqdor${pn}${sp != null ? `, oldingi davrda ${pc0(sp)}` : ''}; maxsus narxda: ${pc0(npShare(T.k, 'maxsus'))}.`]);
+  if (T.nr) { const w = npRows(f.cut === 'pr' ? 'ag' : f.cut).filter(r => r.nr).sort((a, b) => b.nr - a.nr)[0];
+    L.push(['warn', `Optomga 10 tagacha yetmagan qatorlar: ${fm(T.nr)} ta${w ? ` — eng ko'p: ${w.name} (${fm(w.nr)})` : ''}. Agent bir oz qo'shib sotsa, do'kon optom oladi.`]); }
+  if (T.ok) L.push(['', `Chegaraga yetgan, lekin oddiy yoki maxsus narxda sotilgan qatorlar: ${fm(T.ok)} ta (agent shunday tanlashi mumkin).`]);
+  const tk = new Map(npRows('tk').map(r => [r.key, npShare(r.k, 'optom')]));
+  if (tk.get('ulgurji') != null || tk.get('nuqta') != null) L.push(['', `Optom ulushi: ulgurji do'konlarda ${pc0(tk.get('ulgurji') ?? null)}, oddiy nuqtalarda ${pc0(tk.get('nuqta') ?? null)}.`]);
+  if (R.rev && f.rev && pid) { const a = npRows('ar').filter(r => r.q > 0).map(r => ({ ...r, av: r.s / r.q })), lo = hiOf(a, r => -r.av), hi = hiOf(a, r => r.av);
+    if (lo && hi && hi.av - lo.av > 0.5) L.push(['', `O'rtacha narx${pn}: eng arzon — ${lo.name} (${fm(lo.av)} so'm), eng qimmat — ${hi.name} (${fm(hi.av)} so'm).`]); }
+  if (T.k['-']) L.push(['', `Yozilmagan: ${fm(T.k['-'])} — narx turi yozilishidan (21.12.2026) oldin saqlangan buyurtmalar; foizlar faqat yozilganlardan.`]);
+  return L;
+}
+// the rules now: each product's prices and threshold; the shops with their own conditions
+function npRules() {
+  const ps = D.products.filter(p => p.active), pts = D.ptypes.filter(t => t.active);
+  return [['Mahsulot', 'Oddiy narx', 'Optom narx', 'Optom: kamida', ...pts.map(t => t.name)],
+    ...ps.map(p => [p.name, +p.price, p.opt_price != null ? +p.opt_price : '', p.opt_price != null ? +p.opt_min : '', ...pts.map(t => D.pp.get(t.id + '|' + p.id) ?? '')])];
+}
+function npShops() {
+  const own = new Map();
+  for (const [k, v] of D.copt || []) { const [c, p] = k.split('|'); if (!own.has(c)) own.set(c, []); own.get(c).push(`${M.products.get(p)?.name || '—'}: ${fm(v)} dan`); }
+  return D.clients.filter(c => c.active !== false && !c.merged_into && (ptOf(c) || own.has(c.id))).sort((a, b) => a.name.localeCompare(b.name))
+    .map(c => ({ c, row: [c.name, c.district || '—', c.agent_id ? sName(c.agent_id) : '—', ptOf(c)?.name || '—', (own.get(c.id) || []).join('; ') || '—'] }));
+}
+VIEWS.narx = {
+  html() {
+    npLoad();   // first: a new period or another user drops the answer kept before
+    const f = S.f.np, R = NP.data, boss = isBoss(), cuts = npCuts();
+    if (!cuts.some(([k]) => k === f.cut)) f.cut = 'pr';
+    const head = `<div class="vh"><h1>Narx siyosati</h1><button class="btn" data-a="npRe" title="Serverdan qayta olish">Yangilash</button><button class="btn" data-a="npXls">Excel</button></div>
+      <div class="tools"><div class="seg" role="group" aria-label="Davr">${H_PER.map(([k, t]) => `<button data-a="npPer" data-id="${k}" class="${f.r === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <label class="fld"><span>Dan</span><input type="date" id="np_from" value="${esc(f.from)}"></label><label class="fld"><span>Gacha</span><input type="date" id="np_to" value="${esc(f.to)}"></label>
+      ${boss ? `<label class="chk"><input type="checkbox" id="np_rev"${f.rev ? ' checked' : ''}> Tushum bilan</label>` : ''}</div>`;
+    if (NP.err) return head + `<p class="note red">${esc(NP.err)}</p>`;
+    if (!R) return head + '<p class="mut">Yuklanmoqda…</p>';
+    const pid = npPid(f.cut), T = npTot(f.cut), rev = !!R.rev && f.rev, C = npCols(f.cut), rows = npRows(f.cut);
+    const so = npShare(T.k, 'optom'), sm = npShare(T.k, 'maxsus'), d = (a, b) => { const n = npPp(a, b); return n == null ? '' : ` · <span class="${n > 0 ? 'grn' : n < 0 ? 'red' : ''}">${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)} punkt</span>`; };
+    const vs = (a, b) => R.p1 ? `<br>oldingi davrda ${fm(b)} · <span class="${sgnOf(grw(a, b)) > 0 ? 'grn' : sgnOf(grw(a, b)) < 0 ? 'red' : ''}">${grw(a, b)}</span>` : '';
+    const prods = D.products.filter(p => p.active || (R.rows || []).some(x => x.p === p.id));
+    const sh = npShops(), rl = npRules();
+    return `${head}<p class="mut" style="margin:-4px 0 8px;font-size:13px">${dFull(f.from)} – ${dFull(f.to)}${R.p1 ? ` · taqqoslash: ${dFull(R.p1)} – ${dFull(R.p2)}` : ''} · yetkazilgan buyurtmalar${S.role === 'supervisor' ? " · faqat o'z agentlaringiz" : ''}</p>
+      <section class="kpis"><div class="kpi"><span>Sotildi${pid ? ' · ' + esc(M.products.get(pid)?.name || '') : ''}</span><b class="acc">${fm(T.q)}</b><small>blok va dona${vs(T.q, T.pq)}</small></div>
+      <div class="kpi"><span>Optom narxda</span><b>${pc0(so)}</b><small>${R.p1 ? `oldingi davrda ${pc0(npShare(T.pk, 'optom'))}${d(so, npShare(T.pk, 'optom'))}` : 'yozilgan miqdordan'}</small></div>
+      <div class="kpi"><span>Maxsus narxda</span><b>${pc0(sm)}</b><small>${R.p1 ? `oldingi davrda ${pc0(npShare(T.pk, 'maxsus'))}${d(sm, npShare(T.pk, 'maxsus'))}` : 'narx turi bo\'yicha'}</small></div>
+      ${rev ? `<div class="kpi"><span>Tushum</span><b>${fm(T.s)}</b><small>miqdor × narx${vs(T.s, T.ps)}</small></div>` : ''}</section>
+      <div class="tools"><div class="seg" role="group" aria-label="Kesim">${cuts.map(([k, t]) => `<button data-a="npCut" data-id="${k}" class="${f.cut === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      ${f.cut !== 'pr' ? `<label class="fld"><span>Mahsulot</span><select id="np_p">${opts(prods.map(p => [p.id, p.name]), f.pid, 'Hammasi')}</select></label>` : ''}</div>
+      ${xulBox(npXul())}
+      <div class="scroll"><table class="stack"><thead><tr>${C.map(([h], i) => `<th${i ? ' class="n"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>
+      ${rows.map(r => `<tr>${C.map((c, i) => `<td${i ? ' class="n"' : ''}>${npCell(c, r)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${C.length}" class="mut">Bu davrda sotuv yo'q</td></tr>`}</tbody>
+      ${rows.length > 1 ? `<tfoot><tr>${C.map((c, i) => `<td${i ? ' class="n"' : ''}>${i ? npCell(c, T) : 'Jami'}</td>`).join('')}</tr></tfoot>` : ''}</table></div>
+      <p class="mut" style="font-size:13px">Foizlar — narx turi yozilgan miqdordan; yashil yoki qizil son — oldingi davrga nisbatan o'zgarish (foiz punktlarda). Miqdor — sotilgan blok va dona (aksiya bonusi kirmaydi, qaytarishlar ayirilmagan).${rev ? " O'rtacha narx — tushum ÷ miqdor (bitta mahsulot tanlanganda)." : ''}
+        «Optomga ≤10 yetmadi» — optom chegarasiga 10 tagacha yetmay oddiy yoki maxsus narxda sotilgan qatorlar; «Optom mumkin edi» — chegaraga yetgan, lekin oddiy yoki maxsus narxda sotilganlar (ikkalasi ham hozirgi optom narx va chegara bo'yicha).</p>
+      <section class="sec"><h2>Qoidalar</h2><p class="sub">Optom narx — mahsulotning buyurtmadagi miqdori chegaraga yetsa; agent oddiy narxni ham tanlashi mumkin. Do'konga alohida chegara — do'kon kartasida. Bir nechta narx to'g'ri kelsa, eng pasti olinadi.${boss ? " O'zgartirish: «Ma'lumotnomalar → Narx turlari»." : ''}</p>
+      <div class="scroll"><table class="stack"><thead><tr>${rl[0].map((h, i) => `<th${i ? ' class="n"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>
+      ${rl.slice(1).map(r => `<tr>${r.map((v, i) => `<td${i ? ' class="n"' : ''}>${typeof v === 'number' ? fm(v) : esc(v || '—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
+      <section class="sec"><h2>Maxsus shartli do'konlar · ${sh.length} ta</h2><p class="sub">Narx turi berilgan yoki o'z optom chegarasi bor do'konlar${S.role === 'supervisor' ? " (o'z agentlaringizniki)" : ''}.</p>
+      ${sh.length ? `<details class="req"${sh.length <= 15 ? ' open' : ''}><summary>Ro'yxat</summary><div class="scroll"><table class="stack"><thead><tr><th>Do'kon</th><th>Hudud</th><th>Agent</th><th>Narx turi</th><th>O'z optom chegarasi</th></tr></thead><tbody>
+      ${sh.map(({ c, row }) => `<tr><td><a href="#" data-a="cEdit" data-id="${esc(c.id)}">${esc(row[0])}</a></td>${row.slice(1).map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details>` : '<p class="mut">Hozircha yo\'q.</p>'}</section>`;
+  },
+};
+async function npXls(btn) {
+  await busy(btn, async () => {
+    await npLoad(); const R = NP.data; if (!R) throw new Error(NP.err || "Ma'lumot hali yuklanmadi, birozdan keyin qayta bosing");
+    const f = S.f.np, { xlsx } = await import('./xlsx.js'), pp = npPid('ag'), pn = pp ? M.products.get(pp)?.name || '' : '';
+    const sheets = npCuts().map(([k, t]) => { const C = npCols(k), rows = npRows(k);
+      return { name: t, rows: [npXh(C), ...rows.map(r => npXr(C, r)), ...(rows.length > 1 ? [{ bold: true, v: ['Jami', ...npXr(C, npTot(k)).slice(1)] }] : [])] }; });
+    sheets.push({ name: 'Qoidalar', rows: npRules() }, { name: "Maxsus shartli do'konlar", rows: [["Do'kon", 'Hudud', 'Agent', 'Narx turi', "O'z optom chegarasi"], ...npShops().map(x => x.row)] });
+    sheets.unshift({ name: 'Xulosa', rows: [[`Narx siyosati ${dFull(f.from)}–${dFull(f.to)}${R.p1 ? `, taqqoslash ${dFull(R.p1)}–${dFull(R.p2)}` : ''}`],
+      ...(pn ? [[`Hududlar, supervayzerlar, agentlar va do'kon turi — faqat «${pn}»`]] : []), ...(R.rev && !f.rev ? [['Tushumsiz']] : []), ...npXul().map(([, t]) => [t])] });
+    fileSheet(await xlsx(sheets), `Narx_siyosati_${f.from}_${f.to}.xlsx`);
+  });
+}
+
 VIEWS.reja = {
   html() {
     const m = S.month, pl = D.plan, F = D.rep, owner = S.role === 'rahbar';
@@ -5100,6 +5242,10 @@ const A = {
   hPer: id => { const [a, b] = hPer(id); Object.assign(S.f.h, { r: id, from: a, to: b }); render(); },
   hTab: id => { hTabSet(id); render(); },
   hEk: id => { S.f.h.ek = id; render(); },
+  npPer: id => { const [a, b] = hPer(id); Object.assign(S.f.np, { r: id, from: a, to: b }); render(); },
+  npCut: id => { S.f.np.cut = id; render(); },
+  npRe: () => { NP.at = 0; npLoad(true); render(); },
+  npXls: (id, b) => npXls(b),
   hRk: id => { S.f.h.rk = id; render(); },
   hQv: id => { S.f.h.qv = id; render(); },
   rdSt: id => { Object.assign(S.f.h, { rk: 'day', rs: id }); render(); },
@@ -5201,6 +5347,9 @@ document.addEventListener('change', async e => {
   else if ((t.id === 'h_from' || t.id === 'h_to') && t.value) { S.f.h[t.id.slice(2)] = t.value; S.f.h.r = ''; render(); }
   else if (t.id === 'qb_dr') qbSheet(t.value);
   else if (t.id === 'h_ag') { S.f.h.ag = t.value; render(); }
+  else if ((t.id === 'np_from' || t.id === 'np_to') && t.value) { S.f.np[t.id.slice(3)] = t.value; S.f.np.r = ''; render(); }
+  else if (t.id === 'np_p') { S.f.np.pid = t.value; render(); }
+  else if (t.id === 'np_rev') { S.f.np.rev = t.checked; render(); }
   else if (t.id === 'h_rs') { S.f.h.rs = t.value; render(); }
   else if (t.id === 'h_sleep') { S.f.h.sleep = +t.value || 30; render(); }
   else if (t.id === 'h_icd') { S.f.h.icd = t.value; render(); }
