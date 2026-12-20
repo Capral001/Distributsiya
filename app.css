@@ -310,3 +310,31 @@ tr.grp td{font-weight:600;background:var(--soft)}
 .btn.big{white-space:normal;line-height:1.25;padding-block:8px;text-align:center}
 @media(max-width:600px){.ftog{display:inline-flex}.tools.folded .fold{display:none}}
 @media(max-width:480px){.sh-f .tot{flex:1 0 100%;margin-right:0}.sh-f .tot:empty{display:none}.sh-f .btn{flex:1 0 auto;padding:0 12px}}
+/* stage 29: the agent's «Xarita» — his shops as dots (the right half red with a debt), his own dot, the list of the nearest, today's way; a shop's history */
+.lmap.yq{height:min(48vh,440px)}
+.dp{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.45);color:#fff;font:700 12px/1 Inter,sans-serif;box-sizing:border-box;flex:none}
+.dp.n{width:26px;height:26px}
+.dme{display:block;width:18px;height:18px;border-radius:50%;background:#2f7fd8;border:3px solid #fff;box-shadow:0 0 0 3px rgba(47,127,216,.3),0 1px 4px rgba(0,0,0,.4);box-sizing:border-box}
+.lmap .ytip{display:none;font-size:12px;padding:1px 5px}.lmap.names .ytip{display:block}
+.yleg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mut);margin:8px 0 0}
+.yleg>span{display:inline-flex;align-items:center;gap:6px}.yleg .dp{width:14px;height:14px;border-width:1.5px}
+.ylist{display:grid;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.yr{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding-right:10px;background:var(--bg)}
+.yr:last-child{border-bottom:0}.yr.dn{background:var(--soft)}
+.yr>.yb{flex:1;display:flex;gap:10px;align-items:flex-start;text-align:left;border:0;background:none;padding:12px 0 12px 12px;cursor:pointer;min-width:0;font:inherit;font-size:15px;color:inherit}
+.yr>.yb>.yt{flex:1;min-width:0}.yr>.yb b{font-size:16px}
+.yr>.yb small{display:block;color:var(--mut);font-size:13px;margin-top:2px}
+.yr>.yb .yd{color:var(--acc);font-weight:600;font-size:14px;white-space:nowrap;align-self:center;margin:0}
+.yr>.btn,.ymv{flex:none}.ymv{display:flex;gap:4px}
+.ynl{margin-top:12px}.ynl>summary{cursor:pointer;font-weight:600;padding:6px 0}
+.ytags{display:flex;flex-wrap:wrap;gap:6px;margin:0}.ytags .tag{margin:0}
+.bdg.plan{background:light-dark(#ece8fd,#2c2559);color:light-dark(#4a35b0,#c9bffc)}
+.yinfo{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0;font-size:15px}.yinfo dt{color:var(--mut)}.yinfo dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.yacts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.yacts>.pri{grid-column:1/-1}.yacts .btn{justify-content:center;text-align:center}
+.hsum{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.hsum>div{background:var(--soft);border-radius:10px;padding:10px 12px}.hsum span{display:block;font-size:13px;color:var(--mut)}.hsum b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.hsum small{color:var(--mut);font-size:12px}
+.ho{border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.ho>summary{display:flex;justify-content:space-between;gap:4px 10px;padding:10px 12px;cursor:pointer;list-style:none;flex-wrap:wrap}
+.ho>summary::-webkit-details-marker{display:none}.ho>summary>span:first-child::before{content:'▸ ';color:var(--mut)}.ho[open]>summary>span:first-child::before{content:'▾ '}
+.ho[open]>summary{border-bottom:1px solid var(--line)}.ho>div{padding:8px 12px}.ho .hi{width:100%;font-size:14px}
+.hbar{height:8px;border-radius:4px;background:var(--acc);min-width:2px}

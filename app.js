@@ -68,7 +68,7 @@ function rate(r, m) {
 const NAV = {
   rahbar: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['foyda', 'Foyda'], ['hisobot', 'Hisobotlar'], ['narx', 'Narx siyosati'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['ishhaqi', 'Ish haqi'], ['malumot', "Ma'lumotnomalar"], ['sozlama', 'Sozlamalar'], ['nazorat', 'Nazorat']],
   operator: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['hisobot', 'Hisobotlar'], ['narx', 'Narx siyosati'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['malumot', "Ma'lumotnomalar"]],
-  agent: [['buyurtma', 'Buyurtmalarim'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlarim'], ['qaytarish', 'Qaytarish'], ['aksiya', 'Aksiyalar'], ['natija', 'Natijam'], ['vazifa', 'Vazifalarim']],
+  agent: [['buyurtma', 'Buyurtmalarim'], ['yaqin', 'Xarita'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlarim'], ['qaytarish', 'Qaytarish'], ['aksiya', 'Aksiyalar'], ['natija', 'Natijam'], ['vazifa', 'Vazifalarim']],
   driver: [['yetkazish', 'Yetkazish'], ['qaytarish', 'Qaytarish'], ['hisob', 'Kassam'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlar'], ['vazifa', 'Vazifalarim']],
   // a supervisor watches their agents: their orders and shops, their figures, and gives them permissions
   supervisor: [['buyurtma', 'Buyurtmalar'], ['mijoz', 'Mijozlar'], ['kpi', 'KPI'], ['narx', 'Narx siyosati'], ['aksiya', 'Ruxsatlar']],
@@ -80,7 +80,7 @@ const navOf = r => (NAV[r] || []).filter(([k]) => !NEED[k] || HAS[NEED[k]]);
 const DEV = new URLSearchParams(location.search).has('dev');
 let sb = null;
 const S = { uid: null, me: null, role: null, view: null, pos: null, month: today().slice(0, 7), urls: new Map(), maps: [], ck: null, ph: null, od: null, dl: null, sel: new Set(), onClose: null, dev: { gps: 'near', cam: 'test' },
-  f: { v: { date: today(), st: '', q: '' }, c: { q: '', dist: '', map: false, cat: '', ag: '', day: '', loc: '', who: 'mine' }, o: { r: 'today', from: today(), to: today(), st: '', ag: '', dr: '', q: '' }, t: { st: 'open', who: '' }, a: { date: today() }, d: { tab: 'act', map: false }, r: { dr: '' }, q: { m: today().slice(0, 7), st: '' } } };
+  f: { v: { date: today(), st: '', q: '' }, c: { q: '', dist: '', map: false, cat: '', ag: '', day: '', loc: '', who: 'mine' }, y: { tab: 'near', who: 'mine', q: '' }, o: { r: 'today', from: today(), to: today(), st: '', ag: '', dr: '', q: '' }, t: { st: 'open', who: '' }, a: { date: today() }, d: { tab: 'act', map: false }, r: { dr: '' }, q: { m: today().slice(0, 7), st: '' } } };
 const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs: [], orders: [], debt: new Map(), lastOrd: new Map(),
   pays: [], exps: [], hands: [], cash: new Map(), stock: new Map(), receipts: [], costs: new Map(), plan: null, prevPlan: null, target: 0, rep: null, routes: [], pins: [], closed: new Set(), arch: null, tg: new Map(),
   terr: [], cats: [], ptypes: [], pp: new Map(), rets: [], reasons: [], boxes: [], ecats: [], boxrep: new Map(), moves: [], pnl: null,
@@ -89,7 +89,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v27';
+const VER = 'dist-v28';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -245,6 +245,7 @@ const track = {
   stop() { geo.clear(this.h); this.h = null; },
   async on(p) {
     S.pos = p; this.show(p.acc <= 100 ? 'on' : 'bad', p.acc <= 100 ? 'GPS yoqilgan' : `GPS ±${Math.round(p.acc)} m`);
+    try { yqGps(p); } catch (e) { logErr(e, 'yaqin'); }   // the agent's «Xarita»: his dot moves, the nearest shops are sorted again (never stops the sending)
     if (p.acc > 100) return;
     const now = Date.now(), moved = this.last ? km([this.last.lat, this.last.lng], [p.lat, p.lng]) * 1000 : Infinity;
     if (this.last && !(moved >= 30 && now - this.sentAt >= 60e3) && now - this.sentAt < 300e3) return;
@@ -321,7 +322,7 @@ const LOAD = {
     if (S.role === 'supervisor') lists.push(all(() => sb.from('orders').select(sel).gte('date', S.f.o.from).lte('date', S.f.o.to).order('date')));
     else if (isBoss()) lists.push(all(() => sb.from('orders').select(sel).gte('date', S.f.o.from).lte('date', S.f.o.to).order('date')),
       all(() => sb.from('orders').select(sel).eq('status', 'delivered').gte('delivered_at', dayRange(today())[0]).order('date'))); // for the Panel's "today" table
-    else if (S.role === 'agent') lists.push(all(() => sb.from('orders').select(sel).eq('date', S.f.a.date).order('date')));
+    else if (S.role === 'agent') lists.push(...[...new Set([S.f.a.date, today()])].map(d => all(() => sb.from('orders').select(sel).eq('date', d).order('date'))));   // and today's: «Xarita» marks the shops of today's orders
     else lists.push(all(() => sb.from('orders').select(sel).eq('status', 'delivered').gte('delivered_at', dayRange(today())[0]).order('date')));
     const m = new Map(); for (const l of await Promise.all(lists)) for (const o of l) m.set(o.id, o);
     D.orders = [...m.values()];
@@ -709,7 +710,7 @@ const ICO = {
 };
 // [id, title, views]: a group with one view is a plain link, with more it opens a list
 const RAIL = [['plan', 'Reja', ['reja']], ['ord', 'Buyurtmalar', ['buyurtma', 'yetkazish', 'qaytarish', 'marshrut', 'aksiya']], ['stock', 'Ombor', ['ombor']],
-  ['cli', 'Mijozlar', ['mijoz', 'jihoz', 'keldim']], ['team', 'Jamoa', ['xodim', 'vazifa', 'kpi', 'ishhaqi', 'natija']], ['set', 'Sozlamalar', ['malumot', 'sozlama', 'nazorat']]];
+  ['cli', 'Mijozlar', ['mijoz', 'yaqin', 'jihoz', 'keldim']], ['team', 'Jamoa', ['xodim', 'vazifa', 'kpi', 'ishhaqi', 'natija']], ['set', 'Sozlamalar', ['malumot', 'sozlama', 'nazorat']]];
 const TOP = [['panel', 'Panel', ['panel']], ['hisobot', 'Hisobotlar', ['hisobot']], ['narx', 'Narx siyosati', ['narx']], ['money', 'Kassa', ['kassa', 'hisob', 'farq', 'foyda']], ['gps', 'GPS', ['xarita', 'tashrif']]];
 function menuGroups(list) {
   const have = new Map(navOf(S.role)), used = new Set(list.flatMap(g => g[2]));
@@ -1865,6 +1866,295 @@ VIEWS.mijoz = {
       .bindPopup(`<b>${esc(c.name)}</b><br>${esc(cAddr(c))}${isBoss() && c.agent_id ? '<br>Agent: ' + esc(sName(c.agent_id)) : ''}`).addTo(m);
   },
 };
+/* ---------- the agent's map «Xarita» (stage 29: stage 3g of the map, item 4; the owner's word of 21.12.2026) ----------
+   His own shops around him (the database gives him no other), the nearest first. A dot's colour is today: in today's
+   plan, an order taken today, another day; a shop with a debt has the dot's right half red. Zoomed in, the names stand
+   by the dots (how the shop is written). A tap opens the shop: photos, address and landmark, the seller's phone, the
+   debt, the last order, and the buttons to write an order, say «Keldim», go there and see its whole history.
+   «Yo'lim»: the shops he picks for today, in the order the program proposes (the shortest way from where he is), or in
+   his own once he moves one. Kept on this phone only, for today: the office does not see it. */
+const YQ_C = { plan: '#6a4fd6', ord: '#1f8a4c', oth: '#2f7fd8', debt: '#d8343a' };
+const yqKm = m => m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
+// today's marks: the shops of today's plan, visited today, an order taken today (by him: dated today, or written today for a later day)
+function yqMarks() {
+  const me = S.me?.id, td = today(), day = isoDay();
+  return { vis: new Set(D.visits.filter(v => v.date === td && v.staff_id === me).map(v => v.client_id)),
+    ord: new Set(D.orders.filter(o => (o.date === td || tkDay(o.created_at) === td) && o.status !== 'cancelled' && o.agent_id === me).map(o => o.client_id)),
+    plan: c => cDays(c, me).includes(day) };
+}
+const yqMine = () => D.clients.filter(c => isMine(c) && c.active !== false && !c.merged_into);
+// the shops on screen: the filter (all his, today's plan, with a debt) and the search; the nearest first, then today's plan, then by name
+function yqList() {
+  const f = S.f.y, qq = f.q.trim().toLowerCase(), k = yqMarks(), pos = S.pos;
+  const l = yqMine().filter(c => (f.who !== 'today' || k.plan(c)) && (f.who !== 'debt' || debtOf(c.id) > 0.5)
+    && (!qq || [c.name, c.firm, c.contact, c.phone, c.phone2, c.address, c.landmark, c.district].join(' ').toLowerCase().includes(qq)));
+  const far = c => pos && hasLL(c) ? distM(pos, c) : Infinity;
+  return { k, l: l.map(c => ({ c, m: far(c), p: k.plan(c) })).sort((a, b) => a.m - b.m || b.p - a.p || a.c.name.localeCompare(b.c.name)) };
+}
+const yqCol = (c, k) => k.ord.has(c.id) ? YQ_C.ord : k.plan(c) ? YQ_C.plan : YQ_C.oth;
+// a dot: its colour, the right half red with a debt, the number of the shop in today's way
+const yqDot = (c, k, n = '') => { const b = yqCol(c, k); return `<span class="dp${n ? ' n' : ''}" style="background:${debtOf(c.id) > 0.5 ? `linear-gradient(90deg,${b} 50%,${YQ_C.debt} 50%)` : b}">${n}</span>`; };
+const yqIcon = (c, k, n) => L.divIcon({ className: '', html: yqDot(c, k, n), iconSize: null, iconAnchor: n ? [13, 13] : [9, 9] });
+const yqGpsTxt = () => S.pos ? (S.pos.acc <= 100 ? `GPS ±${Math.round(S.pos.acc)} m` : `GPS zaif: ±${Math.round(S.pos.acc)} m`) : 'GPS kutilmoqda…';
+const yqLeg = () => `<p class="yleg"><span><span class="dp" style="background:${YQ_C.plan}"></span> bugungi reja</span><span><span class="dp" style="background:${YQ_C.ord}"></span> bugun buyurtma olindi</span><span><span class="dp" style="background:${YQ_C.oth}"></span> boshqa kun</span><span><span class="dp" style="background:linear-gradient(90deg,${YQ_C.oth} 50%,${YQ_C.debt} 50%)"></span> qizil yarmi — qarzi bor</span></p>`;
+function yqRow(c, m, k, no) {
+  const lo = D.lastOrd.get(c.id), dv = debtOf(c.id), n = no.get(c.id) || '';
+  return `<div class="yr"><button class="yb" data-a="yqOpen" data-id="${esc(c.id)}">${yqDot(c, k, n)}<span class="yt"><b>${esc(c.name)}</b>${k.plan(c) ? ' <span class="tag">Bugun</span>' : ''}${k.ord.has(c.id) ? ' <span class="tag">Buyurtma ✓</span>' : k.vis.has(c.id) ? ' <span class="tag">Borildi</span>' : ''}
+    <small>${esc(cAddr(c) || '—')}</small><small>${lo ? 'Oxirgi buyurtma ' + dFull(lo) : "Buyurtma hali yo'q"}${dv > 0.5 ? ` · <span class="red">qarz ${fm(dv)}</span>` : ''}</small></span>${m < Infinity ? `<small class="yd">${yqKm(m)}</small>` : ''}</button>
+    <button class="btn sm" data-a="yolTog" data-id="${esc(c.id)}" aria-pressed="${!!n}">${n ? "✓ Yo'lda" : "+ Yo'lga"}</button></div>`;
+}
+const YQ_MAX = 30;
+function yqRows() {
+  const { l, k } = yqList(), no = new Map(yolGet().stops.map((id, i) => [id, i + 1])), ll = l.filter(x => hasLL(x.c)), nl = l.filter(x => !hasLL(x.c));
+  if (!l.length) return `<p class="empty">${S.f.y.q ? "Topilmadi: boshqacha yozib ko'ring" : yqMine().length ? "Bu ro'yxatda do'kon yo'q" : "Sizga hali do'kon biriktirilmagan: ofisga ayting"}</p>`;
+  return `${ll.length ? `<div class="ylist">${ll.slice(0, YQ_MAX).map(x => yqRow(x.c, x.m, k, no)).join('')}</div>` : ''}
+    ${ll.length > YQ_MAX ? `<p class="mut">Yana ${ll.length - YQ_MAX} ta uzoqroqda: kerakligini qidiruvga yozing yoki xaritada bosing.</p>` : ''}
+    ${nl.length ? `<details class="ynl"${ll.length ? '' : ' open'}><summary>Joylashuvsiz: ${nl.length} ta do'kon</summary><p class="mut" style="margin:6px 0">Xaritada yo'q. Do'kon ichida turib kartasini oching va «Hozirgi joyim»ni bosing.</p><div class="ylist">${nl.map(x => yqRow(x.c, Infinity, k, no)).join('')}</div></details>` : ''}`;
+}
+VIEWS.yaqin = {
+  html() {
+    const f = S.f.y, k = yqMarks(), mine = yqMine(), r = yolGet();
+    const cnt = { mine: mine.length, today: mine.filter(k.plan).length, debt: mine.filter(c => debtOf(c.id) > 0.5).length };
+    return `<div class="vh"><h1>Xarita</h1><span class="mut" id="y_gps">${yqGpsTxt()}</span></div>
+      <div class="tools"><div class="seg" role="group" aria-label="Bo'lim">${[['near', "Yaqin do'konlar"], ['yol', `Yo'lim (${r.stops.length})`]].map(([x, t]) => `<button data-a="yqTab" data-id="${x}" class="${f.tab === x ? 'on' : ''}">${t}</button>`).join('')}</div></div>
+      ${f.tab === 'yol' ? yolHtml(r, k) : `<div class="tools"><div class="seg" role="group" aria-label="Qaysi do'konlar">${[['mine', 'Meniki', cnt.mine], ['today', 'Bugungi reja', cnt.today], ['debt', 'Qarzdorlar', cnt.debt]].map(([x, t, n]) => `<button data-a="yqWho" data-id="${x}" class="${f.who === x ? 'on' : ''}">${t} ${n}</button>`).join('')}</div>
+        <input type="search" id="y_q" placeholder="Nomi, oriyentir, telefon" aria-label="Do'konni qidirish" value="${esc(f.q)}"></div>
+        ${S.pos ? '' : `<p class="note" id="y_nogps">Yaqin do'konlar chiqishi uchun telefonda joylashuvni (GPS) yoqing. Hozircha hamma do'konlaringiz ko'rsatilgan.</p>`}
+        <div id="y_map" class="lmap yq"></div>${yqLeg()}
+        <div class="sec"><h2>Yaqin do'konlar</h2><div id="y_list">${yqRows()}</div></div>`}`;
+  },
+  after() { yqMap(); },
+};
+function yqMap() {
+  const f = S.f.y, k = yqMarks(), r = yolGet(), no = new Map(r.stops.map((id, i) => [id, i + 1]));
+  const shops = (f.tab === 'yol' ? r.stops.map(id => M.clients.get(id)) : yqList().l.map(x => x.c)).filter(hasLL);
+  // drawn again soon after he moved or zoomed it (an update from the office, a tap in the list): the map stays where he left it
+  const v = S.yqView, keep = v && v.tab === f.tab && v.q === f.q && v.who === f.who && Date.now() - v.t < 120e3, near = !keep && f.tab === 'near' && !f.q && S.pos;
+  const m = lmap('y_map', keep || near ? [] : shops.map(llOf)); if (!m) { S.yq = null; return; }
+  if (keep) m.setView(v.c, v.z, { animate: false }); else if (near) m.setView([S.pos.lat, S.pos.lng], 15, { animate: false });
+  m.on('moveend', () => { S.yqView = { tab: f.tab, q: f.q, who: f.who, c: m.getCenter(), z: m.getZoom(), t: Date.now() }; });
+  S.yq = { m, at: S.pos, mk: new Map(), me: null, acc: null, line: null };
+  for (const c of shops) S.yq.mk.set(c.id, L.marker(llOf(c), { title: c.name, icon: yqIcon(c, k, no.get(c.id) || '') })
+    .bindTooltip(esc(c.name), { permanent: true, direction: 'right', offset: [10, 0], className: 'ytip' }).on('click', () => yqOpen(c.id)).addTo(m));
+  // the names by the dots once it is zoomed in enough to read them
+  const el = m.getContainer(), names = () => el.classList.toggle('names', m.getZoom() >= 16); m.on('zoomend', names); names();
+  if (f.tab === 'yol') yolLine();
+  yqMe();
+}
+// where he is: a blue dot (under the shops' dots: a shop where he stands can still be tapped) and how exact the phone is (a light circle)
+function yqMe() {
+  const y = S.yq, p = S.pos; if (!y?.m || !p) return;
+  const ll = [p.lat, p.lng];
+  if (!y.me) { y.acc = L.circle(ll, { radius: p.acc, color: '#2f7fd8', weight: 1, fillOpacity: .1, interactive: false }).addTo(y.m); y.me = L.marker(ll, { icon: L.divIcon({ className: '', html: '<span class="dme"></span>', iconSize: null, iconAnchor: [9, 9] }), zIndexOffset: -1000, title: 'Siz shu yerdasiz', interactive: false }).addTo(y.m); }
+  else { y.me.setLatLng(ll); y.acc.setLatLng(ll).setRadius(p.acc); }
+}
+// a new position from the phone: the dot moves; the list is sorted again after 25 m (not on every small step, so a tap is not lost)
+function yqGps(p) {
+  const y = S.yq; if (S.view !== 'yaqin' || !y?.m || !y.m.getContainer().isConnected) return;
+  const g = $('#y_gps'); if (g) g.textContent = yqGpsTxt();
+  const first = !y.at; yqMe(); if (first) $('#y_nogps')?.remove();
+  if (first && S.f.y.tab === 'near' && !S.f.y.q && !S.yqView) y.m.setView([p.lat, p.lng], 15, { animate: false });
+  if (first || km([y.at.lat, y.at.lng], [p.lat, p.lng]) * 1000 > 25) {
+    y.at = p;
+    if (S.f.y.tab === 'near') { const l = $('#y_list'); if (l) l.innerHTML = yqRows(); } else yolLine();
+  }
+}
+// after a shop goes into or out of the way: the list, the numbers on the dots and the tab's count, without drawing the map again
+function yqRefresh() {
+  const y = S.yq, k = yqMarks(), r = yolGet(), no = new Map(r.stops.map((id, i) => [id, i + 1]));
+  const l = $('#y_list'); if (l) l.innerHTML = yqRows();
+  if (y?.mk) for (const [id, mk] of y.mk) { const c = M.clients.get(id); if (c) mk.setIcon(yqIcon(c, k, no.get(id) || '')); }
+  const b = $('[data-a="yqTab"][data-id="yol"]'); if (b) b.textContent = `Yo'lim (${r.stops.length})`;
+}
+// a shop of his: the card on the map (the office's full card is behind «Kartasi»)
+function yqOpen(id) {
+  const c = M.clients.get(id); if (!c) return;
+  closeSheet();
+  const k = yqMarks(), inWay = yolGet().stops.includes(id), m = S.pos && hasLL(c) ? distM(S.pos, c) : null, dv = debtOf(id), lo = D.lastOrd.get(id), days = cDays(c, S.me.id), cat = M.cats.get(c.category_id)?.name, own = isMine(c) && c.active !== false;
+  openSheet(`${shHead(c.name)}<div class="sh-b">
+    <p class="ytags">${k.plan(c) ? '<span class="bdg plan">Bugungi reja</span>' : ''}${k.ord.has(id) ? '<span class="bdg ok">Bugun buyurtma olindi</span>' : k.vis.has(id) ? '<span class="bdg ok">Bugun borildi</span>' : ''}${cat ? `<span class="tag">${esc(cat)}</span>` : ''}${c.trade_kind ? `<span class="tag">${c.trade_kind === 'ulgurji' ? 'Ulgurji (optom)' : 'Oddiy nuqta'}</span>` : ''}${m != null ? `<span class="tag">${yqKm(m)}</span>` : ''}</p>
+    <div id="c_ph" class="sph"></div>
+    <dl class="yinfo"><dt>Manzil</dt><dd>${esc([c.district, c.address].filter(Boolean).join(', ') || '—')}</dd>
+      ${c.landmark ? `<dt>Oriyentir</dt><dd>${esc(c.landmark)}</dd>` : ''}
+      <dt>Sotuvchi</dt><dd>${esc(c.contact || '—')}${[c.phone, c.phone2].filter(Boolean).map(p => ' · ' + telA(p)).join('')}</dd>
+      <dt>Qarz</dt><dd>${dv > 0.5 ? `<b class="red">${fm(dv)} so'm</b>` : dv < -0.5 ? `Avans: ${fm(-dv)} so'm` : "Yo'q"}</dd>
+      <dt>Oxirgi buyurtma</dt><dd>${lo ? dFull(lo) : "Hali yo'q"}</dd>
+      <dt>Tashrif kunlari</dt><dd>${days.length ? daysTxt(days) : '—'}</dd></dl>
+    <div class="yacts">${own ? `<button class="btn pri big" data-a="yqOrd" data-id="${esc(id)}">Buyurtma yozish</button><button class="btn" data-a="yqCk" data-id="${esc(id)}">Keldim</button>` : ''}
+      ${hasLL(c) ? `<a class="btn" href="${esc(`https://yandex.uz/maps/?rtext=~${c.lat},${c.lng}&rtt=auto`)}" target="_blank" rel="noopener">Yo'l: Yandex</a><a class="btn" href="${esc(`https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}&travelmode=driving`)}" target="_blank" rel="noopener">Yo'l: Google</a>` : ''}
+      <button class="btn" data-a="cHist" data-id="${esc(id)}">Tarixi</button>${own ? `<button class="btn" data-a="yolTog" data-id="${esc(id)}">${inWay ? "Yo'ldan olish" : "Yo'lga qo'shish"}</button>` : ''}
+      <button class="btn" data-a="yqCard" data-id="${esc(id)}">Kartasi</button></div>
+    ${hasLL(c) ? '' : `<p class="note" style="margin:0">Joylashuvi yo'q: do'kon ichida turib «Kartasi» → «Hozirgi joyim»ni bosing.</p>`}</div>
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Yopish</button></div>`);
+  shpOpen(id, false, false);
+}
+
+/* «Yo'lim»: today's way, on this phone (localStorage), only today's key is kept. A shop he no longer has, or one put in
+   the archive, falls out. manual: he moved a shop himself — then the program keeps his order and puts a new shop in
+   where the way gets the least longer; «Eng qisqa tartib» gives the order back to the program. */
+const yolKey = () => `dist.yol.${S.me?.id}.${today()}`;
+function yolGet() {
+  let v = null; try { v = JSON.parse(localStorage.getItem(yolKey()) || 'null'); } catch (e) { }
+  const ok = id => { const c = M.clients.get(id); return !!c && isMine(c) && c.active !== false && !c.merged_into; };
+  return { stops: Array.isArray(v?.stops) ? [...new Set(v.stops)].filter(ok) : [], manual: !!v?.manual };
+}
+function yolSave(r) {
+  try {
+    const pre = `dist.yol.${S.me.id}.`;
+    for (let i = localStorage.length - 1; i >= 0; i--) { const x = localStorage.key(i); if (x?.startsWith(pre) && x !== yolKey()) localStorage.removeItem(x); }
+    localStorage.setItem(yolKey(), JSON.stringify({ stops: r.stops, manual: !!r.manual }));
+  } catch (e) { toast("Telefon xotirasiga yozib bo'lmadi", 1); }
+}
+const yolLL = id => { const c = M.clients.get(id); return hasLL(c) ? llOf(c) : null; };
+const yolDone = (id, k) => k.vis.has(id) || k.ord.has(id);
+// where the way starts: where he is, else the last shop he has been to today, else the warehouse
+const yolFrom = (stops, k) => S.pos ? [S.pos.lat, S.pos.lng] : [...stops].reverse().filter(id => yolDone(id, k)).map(yolLL).find(Boolean) || depot();
+// the program's order: the shops done today first (as they were), the rest the shortest way, the shops without a location last
+function yolSort(stops, k) {
+  const done = stops.filter(id => yolDone(id, k)), rest = stops.filter(id => !yolDone(id, k));
+  return [...done, ...tsp(yolFrom(stops, k), rest.filter(yolLL).map(id => ({ id, ll: yolLL(id) }))).map(p => p.id), ...rest.filter(id => !yolLL(id))];
+}
+// his order kept: a new shop goes in where the way gets the least longer, after the shops done today; the shops without a
+// location stay where he put them; the way starts where the program's order starts it (yolFrom)
+function yolIns(stops, id, k) {
+  const p = yolLL(id); if (!p) return [...stops, id];
+  const from = yolFrom(stops, k), start = Math.max(0, ...stops.map((x, i) => yolDone(x, k) ? i + 1 : 0));
+  let bi = stops.length, bc = Infinity;
+  for (let i = start; i <= stops.length; i++) {
+    const a = stops.slice(0, i).reverse().map(yolLL).find(Boolean) || from, b = stops.slice(i).map(yolLL).find(Boolean), c = km(a, p) + (b ? km(p, b) - km(a, b) : 0);
+    if (c < bc - 1e-9) { bc = c; bi = i; }
+  }
+  return [...stops.slice(0, bi), id, ...stops.slice(bi)];
+}
+function yolTog(id) {
+  const r = yolGet(), k = yqMarks(), i = r.stops.indexOf(id), c = M.clients.get(id);
+  if (i >= 0) r.stops.splice(i, 1);
+  else { if (!c || !isMine(c) || c.active === false) return; r.stops = r.manual ? yolIns(r.stops, id, k) : yolSort([...r.stops, id], k); }
+  yolSave(r);
+  if (!sheet.hidden) { closeSheet(); toast(i >= 0 ? "Yo'ldan olindi" : `Yo'lga qo'shildi: ${r.stops.indexOf(id) + 1}-o'rin`); }
+  if (S.view === 'yaqin') { if (S.f.y.tab === 'yol') render(); else yqRefresh(); }
+}
+function yolMv(id, d) {
+  const r = yolGet(), i = r.stops.indexOf(id), j = i + d; if (i < 0 || j < 0 || j >= r.stops.length) return;
+  [r.stops[i], r.stops[j]] = [r.stops[j], r.stops[i]]; r.manual = true; yolSave(r); render();
+}
+// the shops of today's plan not in the way yet
+const yolPlanLeft = (r, k) => yqMine().filter(c => k.plan(c) && !r.stops.includes(c.id));
+function yolPlan() {
+  const r = yolGet(), k = yqMarks(), add = yolPlanLeft(r, k).map(c => c.id); if (!add.length) return toast("Bugungi rejadagi hamma do'kon yo'lda bor");
+  if (r.manual) for (const id of add) r.stops = yolIns(r.stops, id, k); else r.stops = yolSort([...r.stops, ...add], k);
+  yolSave(r); toast(`${add.length} ta do'kon qo'shildi`); render();
+}
+function yolBest() { const r = yolGet(); if (!r.stops.length) return; r.stops = yolSort(r.stops, yqMarks()); r.manual = false; yolSave(r); toast("Eng qisqa tartibda"); render(); }
+function yolClear() { if (!yolGet().stops.length || !confirm("Bugungi yo'lingizdagi hamma do'konni olib tashlaysizmi?")) return; yolSave({ stops: [], manual: false }); render(); }
+// what is left to go: the shops not done today, with a location, from where he is
+const yolLeft = (r, k) => r.stops.filter(id => !yolDone(id, k) && yolLL(id));
+function yolKm(r, k) { let s = 0, prev = yolFrom(r.stops, k); for (const id of yolLeft(r, k)) { s += km(prev, yolLL(id)); prev = yolLL(id); } return Math.round(s * roadK() * 10) / 10; }
+function yolLine() {
+  const y = S.yq; if (!y?.m) return; const r = yolGet(), k = yqMarks(), pts = [yolFrom(r.stops, k), ...yolLeft(r, k).map(yolLL)];
+  if (y.line) y.line.remove(); y.line = pts.length > 1 ? L.polyline(pts, { color: '#6a4fd6', weight: 3, opacity: .75, dashArray: '6 6', interactive: false }).addTo(y.m) : null;
+}
+function yolHtml(r, k) {
+  const plan = yolPlanLeft(r, k), done = r.stops.filter(id => yolDone(id, k)).length, left = yolLeft(r, k), next = left[0] && M.clients.get(left[0]);
+  const ch = []; for (let i = 0; i < left.length; i += 10) ch.push(left.slice(i, i + 10));
+  const tools = `<button class="btn sm" data-a="yolPlan">+ Bugungi reja${plan.length ? ` (${plan.length})` : ''}</button>${r.stops.length > 1 ? `<button class="btn sm" data-a="yolBest">Eng qisqa tartib</button>` : ''}${r.stops.length ? `<button class="btn sm" data-a="yolClear">Tozalash</button>` : ''}`;
+  if (!r.stops.length) return `<div class="rbar"><span>Bugungi yo'lingizda hali do'kon yo'q. Bugungi rejadagi do'konlarni qo'shing yoki «Yaqin do'konlar»da kerakligini «+ Yo'lga» bilan tanlang: tartibni dastur taklif qiladi, xohlasangiz o'zingiz o'zgartirasiz.</span>${tools}</div>`;
+  return `<div class="rbar"><span><b>Bugungi yo'lim:</b> ${r.stops.length} ta do'kon · borildi ${done}${left.length ? ` · qolgan yo'l taxminan ${kmTxt(yolKm(r, k))} km` : ''} · ${r.manual ? "tartibni o'zingiz belgilagansiz" : 'eng qisqa tartib'}</span>${tools}</div>
+    ${next ? `<div class="tools"><a class="btn pri" href="${esc(ynav([llOf(next)]))}" target="_blank" rel="noopener">Keyingisi: ${esc(next.name)} — yo'l</a></div>` : done === r.stops.length ? `<p class="note">Yo'ldagi hamma do'konga borildi.</p>` : ''}
+    ${ch.length > 1 || left.length > 1 ? `<div class="links" style="margin-bottom:12px"><span>Hammasi navigatorda (Yandex):</span>${ch.map((c, i) => `<a href="${esc(ynav(c.map(yolLL), i ? yolLL(ch[i - 1].at(-1)) : null))}" target="_blank" rel="noopener">${i * 10 + 1}–${i * 10 + c.length}</a>`).join('')}</div>` : ''}
+    <div id="y_map" class="lmap yq"></div>${yqLeg()}
+    <div class="sec"><div class="ylist">${r.stops.map((id, i) => { const c = M.clients.get(id), dn = yolDone(id, k);
+      return `<div class="yr${dn ? ' dn' : ''}"><button class="yb" data-a="yqOpen" data-id="${esc(id)}">${yqDot(c, k, i + 1)}<span class="yt"><b>${esc(c.name)}</b>${k.ord.has(id) ? ' <span class="tag">Buyurtma ✓</span>' : k.vis.has(id) ? ' <span class="tag">Borildi</span>' : ''}<small>${esc(cAddr(c) || '—')}</small>${yolLL(id) ? '' : '<small class="red">Joylashuvsiz: navigator ko\'rsatmaydi</small>'}</span></button>
+        <span class="ymv"><button class="btn sm" data-a="yolUp" data-id="${esc(id)}" aria-label="Yuqoriga"${i ? '' : ' disabled'}>↑</button><button class="btn sm" data-a="yolDn" data-id="${esc(id)}" aria-label="Pastga"${i < r.stops.length - 1 ? '' : ' disabled'}>↓</button><button class="btn sm" data-a="yolTog" data-id="${esc(id)}" aria-label="Yo'ldan olish">×</button></span></div>`; }).join('')}</div>
+    <p class="mut" style="font-size:13px">Yo'l faqat shu telefonda, bugun uchun saqlanadi. ↑ ↓ bilan tartibni o'zingiz o'zgartirasiz; «Eng qisqa tartib» uni dasturga qaytaradi.</p></div>`;
+}
+
+/* a shop's history (0028 shop_history), as Sales Doctor's client profile: its orders with their lines, what it takes,
+   by month, payments and returns. For the office and the shop's own agent (the server refuses anyone else, and gives
+   no purchase cost). S.hs = { cid, per (months), tab, data (null while loading), err, key } */
+const HS_PER = [['3', '3 oy'], ['6', '6 oy'], ['12', '1 yil'], ['36', '3 yil']];
+const HS_TAB = [['o', 'Buyurtmalar'], ['a', 'Assortiment'], ['m', 'Oylar'], ['p', "To'lovlar"]];
+const hsPer = per => [shiftMonth(today().slice(0, 7), 1 - +per) + '-01', today()];
+function histSheet(cid) {
+  const c = M.clients.get(cid); if (!c) return;
+  S.hs = { cid, per: S.hs?.cid === cid ? S.hs.per : '3', tab: 'o', data: null, err: '', key: '' };
+  openSheet(`${shHead('Tarixi: ' + c.name)}<div class="sh-b">
+    <div class="tools" style="margin:0"><label class="fld" style="margin:0"><span>Davr</span><select id="hs_per">${opts(HS_PER, S.hs.per)}</select></label><span class="mut" id="hs_d"></span></div>
+    <div class="seg" role="group" aria-label="Bo'lim">${HS_TAB.map(([k, t]) => `<button data-a="hsTab" data-id="${k}" class="${k === 'o' ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div id="hs_b"></div></div>
+    <div class="sh-f"><span class="tot"></span>${S.view === 'yaqin' ? `<button class="btn" data-a="yqOpen" data-id="${esc(cid)}">Do'konga qaytish</button>` : ''}<button class="btn" data-a="close">Yopish</button></div>`);
+  hsLoad();
+}
+async function hsLoad() {
+  const h = S.hs; if (!h) return;
+  const [d1, d2] = hsPer(h.per), key = [S.me?.id, h.cid, d1, d2].join('|'); h.key = key; h.data = null; h.err = ''; hsDraw();
+  try { const r = await q(sb.rpc('shop_history', { cid: h.cid, d1, d2 })); if (S.hs === h && h.key === key) h.data = r; }
+  catch (e) { if (S.hs === h && h.key === key) h.err = /bazani yangilash|Could not find|schema cache|does not exist/i.test(e.message) ? "Bu bo'lim uchun bazani yangilash kerak: Supabase'da «28-tarix.sql» faylini ishga tushiring." : errText(e); }
+  if (S.hs === h && h.key === key) hsDraw();
+}
+const hsP = id => M.products.get(id)?.name || '—';
+const hsK = k => NPK.find(x => x[0] === k)?.[1] || k;   // NPK is made further down: read when drawn
+const hsDel = d => d.orders.filter(o => o.st === 'delivered');
+// the period's figures: the delivered orders (as «Solishtirma» counts them), the quantity with the bonus apart, the average order
+// and how often it buys (the average days between the days it got an order)
+function hsSum(d) {
+  const del = hsDel(d), s = sum(del, o => o.t), ds = [...new Set(del.map(o => o.d))].sort();
+  return { n: del.length, q: sum(del, o => sum(o.i, i => i.q)), b: sum(del, o => sum(o.i, i => i.b)), s, avg: del.length ? s / del.length : 0,
+    gap: ds.length > 1 ? Math.round((Date.parse(ds.at(-1)) - Date.parse(ds[0])) / 864e5 / (ds.length - 1)) : null };
+}
+// what it takes: every product of the delivered orders, the most first; the last time and the last price
+function hsAsrt(d) {
+  const m = new Map();
+  for (const o of hsDel(d)) for (const i of o.i) {
+    const g = m.get(i.p) || { p: i.p, q: 0, b: 0, n: 0, s: 0, last: '', pr: 0 }; g.q += +i.q; g.b += +i.b; if (+i.q > 0) g.n++; g.s += +i.q * +i.pr;   // a bonus-only line is not an order of it
+    if (o.d > g.last && +i.q > 0) { g.last = o.d; g.pr = +i.pr; } m.set(i.p, g);
+  }
+  return [...m.values()].sort((a, b) => b.q - a.q || hsP(a.p).localeCompare(hsP(b.p)));
+}
+// by month, the newest first: the delivered orders, their quantity and sum
+function hsMonths(d) {
+  const m = new Map();
+  for (const o of hsDel(d)) { const k = o.d.slice(0, 7), g = m.get(k) || { m: k, n: 0, q: 0, s: 0 }; g.n++; g.q += sum(o.i, i => i.q); g.s += +o.t; m.set(k, g); }
+  return [...m.values()].sort((a, b) => b.m.localeCompare(a.m));
+}
+const hsSt = st => `<span class="bdg ${st === 'delivered' ? 'ok' : st === 'cancelled' ? 'bad' : 'warn'}">${esc(ST[st] || st)}</span>`;
+function hsOrder(o) {
+  const q = sum(o.i, i => i.q), b = sum(o.i, i => i.b);
+  return `<details class="ho${o.st === 'cancelled' ? ' stale' : ''}"><summary><span><b>${dFull(o.d)}</b> · ${esc(o.no)} ${hsSt(o.st)}</span><span>${fmq(q)}${b ? ` +${fmq(b)}` : ''} · <b>${fm(o.t)}</b> so'm</span></summary>
+    <div><div class="scroll"><table class="hi"><thead><tr><th>Mahsulot</th><th class="n">Soni</th><th class="n">Narxi</th><th class="n">Summa</th></tr></thead><tbody>
+    ${o.i.map(i => `<tr><td>${esc(hsP(i.p))}${i.k ? ` <span class="tag">${esc(hsK(i.k))}</span>` : ''}</td><td class="n">${fmq(i.q)}${+i.b ? ` <small class="mut">+${fmq(i.b)} bonus</small>` : ''}</td><td class="n">${fm(i.pr)}</td><td class="n">${fm(+i.q * +i.pr)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="mut" style="margin:6px 0 0;font-size:13px">${[o.ag && 'Agent: ' + esc(o.ag), o.dr && 'Dostavshik: ' + esc(o.dr), o.dl && 'Yetkazildi: ' + dFull(tkDay(o.dl)) + ' ' + hm(o.dl), o.n && 'Izoh: ' + esc(o.n), o.cr && 'Bekor sababi: ' + esc(o.cr)].filter(Boolean).join(' · ')}</p></div></details>`;
+}
+function hsDraw() {
+  const h = S.hs, el = $('#hs_b'); if (!h || !el) return;
+  const [d1, d2] = hsPer(h.per), dd = $('#hs_d'); if (dd) dd.textContent = `${dFull(d1)} – ${dFull(d2)}`;
+  for (const b of $$('#sheet [data-a="hsTab"]')) b.classList.toggle('on', b.dataset.id === h.tab);
+  if (h.err) { el.innerHTML = `<p class="note">${esc(h.err)}</p>`; return; }
+  const d = h.data; if (!d) { el.innerHTML = '<p class="mut">Yuklanmoqda…</p>'; return; }
+  const t = hsSum(d), dv = debtOf(h.cid);
+  if (h.tab === 'o') {
+    el.innerHTML = `<div class="hsum"><div><span>Yetkazilgan buyurtma</span><b>${t.n}</b></div><div><span>Miqdori</span><b>${fmq(t.q)}</b>${t.b ? `<small>+${fmq(t.b)} bonus</small>` : ''}</div><div><span>Summa</span><b>${fm(t.s)}</b><small>so'm</small></div><div><span>O'rtacha buyurtma</span><b>${fm(t.avg)}</b><small>so'm</small></div></div>
+      <p class="mut" style="margin:0">${[d.first ? `Birinchi buyurtmasi: ${dFull(d.first)}` : 'Hali buyurtma bermagan', t.gap != null ? `bu davrda odatda har ${t.gap} kunda buyurtma beradi` : ''].filter(Boolean).join(' · ')}</p>
+      ${d.orders.length ? d.orders.map(hsOrder).join('') : '<p class="empty">Bu davrda buyurtma yo\'q</p>'}`;
+  } else if (h.tab === 'a') {
+    const l = hsAsrt(d);
+    el.innerHTML = l.length ? `<p class="mut" style="margin:0">Do'kon nimani qancha oladi (yetkazilgan buyurtmalar, ko'pidan boshlab).</p><div class="scroll"><table class="stack"><thead><tr><th>Mahsulot</th><th class="n">Miqdori</th><th class="n">Buyurtmalar</th><th class="n">Bir buyurtmada</th><th>Oxirgi marta</th><th class="n">Oxirgi narx</th></tr></thead><tbody>
+      ${l.map(g => `<tr><td>${esc(hsP(g.p))}</td><td class="n">${fmq(g.q)}${g.b ? ` <small class="mut">+${fmq(g.b)} bonus</small>` : ''}</td><td class="n">${g.n}</td><td class="n">${g.n ? fmq(Math.round(g.q / g.n * 10) / 10) : '—'}</td><td>${dFull(g.last) || '—'}</td><td class="n">${fm(g.pr)}</td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="empty">Bu davrda yetkazilgan buyurtma yo\'q</p>';
+  } else if (h.tab === 'm') {
+    const l = hsMonths(d), top = Math.max(1, ...l.map(g => g.s));
+    el.innerHTML = l.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Oy</th><th class="n">Buyurtmalar</th><th class="n">Miqdori</th><th class="n">Summa</th><th></th></tr></thead><tbody>
+      ${l.map(g => `<tr><td>${g.m.slice(5)}.${g.m.slice(0, 4)}</td><td class="n">${g.n}</td><td class="n">${fmq(g.q)}</td><td class="n">${fm(g.s)}</td><td style="width:35%"><div class="hbar" style="width:${Math.round(g.s / top * 100)}%"></div></td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="empty">Bu davrda yetkazilgan buyurtma yo\'q</p>';
+  } else {
+    const pd = sum(d.pays, p => p.a), rd = sum(d.rets.filter(r => r.st === 'done'), r => r.t);
+    el.innerHTML = `<p style="margin:0">Hozirgi qarz: ${dv > 0.5 ? `<b class="red">${fm(dv)} so'm</b>` : dv < -0.5 ? `<b>avans ${fm(-dv)} so'm</b>` : "<b>yo'q</b>"}</p>
+      <div class="sec"><h2>To'lovlar</h2><p class="sub">${d.pays.length} ta · ${fm(pd)} so'm</p>${d.pays.length ? `<div class="scroll"><table class="stack"><thead><tr><th>Sana</th><th class="n">Summa</th><th>Turi</th><th>Kim oldi</th></tr></thead><tbody>
+        ${d.pays.map(p => `<tr><td>${dFull(p.d)}</td><td class="n">${fm(p.a)}</td><td>${PM[p.m] || esc(p.m)}</td><td>${p.by ? esc(p.by) : 'Ofis'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="empty">Bu davrda to\'lov yo\'q</p>'}</div>
+      <div class="sec"><h2>Qaytarish va almashtirish</h2><p class="sub">${d.rets.length} ta${rd ? ` · olingan: ${fm(rd)} so'm` : ''}</p>${d.rets.length ? d.rets.map(r => `<details class="ho${r.st === 'cancelled' ? ' stale' : ''}"><summary><span><b>${dFull(r.d)}</b> · ${esc(r.no)} <span class="bdg ${r.st === 'done' ? 'ok' : r.st === 'cancelled' ? 'bad' : 'warn'}">${esc(RST[r.st] || r.st)}</span>${r.kind === 'exchange' ? ' <span class="tag">Almashtirish</span>' : ''}</span><span><b>${fm(r.t)}</b> so'm</span></summary>
+        <div>${r.i.map(i => `<div>${esc(hsP(i.p))}: ${fmq(i.q)} × ${fm(i.pr)}</div>`).join('')}${r.r ? `<p class="mut" style="margin:6px 0 0;font-size:13px">Sababi: ${esc(r.r)}</p>` : ''}</div></details>`).join('') : '<p class="empty">Bu davrda qaytarish yo\'q</p>'}</div>`;
+  }
+}
 // the driver's card of a shop: why he sees it, the address with its landmark, the phone, the way there and the debt
 function drvCard(id) {
   const c = M.clients.get(id); if (!c) return;
@@ -1922,7 +2212,7 @@ function clientSheet(id) {
     ${id && c.merged_into ? `<p class="note" style="margin:0">Bu karta «${esc(cName(c.merged_into))}» bilan birlashtirilgan: hamma yozuvlari o'sha yerda.</p>` : ''}
     ${id && HAS.eq ? eqOfShop(id, boss && !c.merged_into) : ''}
     ${id && S.role === 'rahbar' && HAS.eq && !c.merged_into && c.active !== false ? `<p class="mut" style="margin:0;font-size:13px">Shu do'konning ikkinchi (takror) kartasi bormi? <button class="btn sm" data-a="cMerge" data-id="${esc(id)}">Birlashtirish</button></p>` : ''}</div>
-    <div class="sh-f">${id && boss && !c.merged_into ? (c.active === false ? `<button class="btn" data-a="cBack" data-id="${esc(id)}">Arxivdan qaytarish</button>` : `<button class="btn danger" data-a="cArch" data-id="${esc(id)}">Arxivga olish</button>`) : ''}<span class="tot"></span>${id && boss ? `<button class="btn" data-a="kPay" data-id="${esc(id)}">To'lov qabul qilish</button>` : ''}${id && myShop(c) ? `${c.active !== false ? `<button class="btn" data-a="cOrder" data-id="${esc(id)}">Buyurtma yozish</button>` : ''}<button class="btn" data-a="cRet" data-id="${esc(id)}">Qaytarish</button><button class="btn" data-a="cAct" data-id="${esc(id)}">Solishtirma</button>` : ''}${id && boss && HAS.task ? `<button class="btn" data-a="tFor" data-id="${esc(id)}">Vazifa berish</button>` : ''}${id && HAS.shop && myShop(c) ? `<button class="btn" data-a="cTg" data-id="${esc(id)}">Telegram${D.shopTg.get(id)?.length ? ` (${D.shopTg.get(id).length})` : ''}</button>` : ''}${S.role === 'supervisor' || (ro && locked) ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cSave" data-id="${esc(id || '')}">Saqlash</button>`}</div>`);
+    <div class="sh-f">${id && boss && !c.merged_into ? (c.active === false ? `<button class="btn" data-a="cBack" data-id="${esc(id)}">Arxivdan qaytarish</button>` : `<button class="btn danger" data-a="cArch" data-id="${esc(id)}">Arxivga olish</button>`) : ''}<span class="tot"></span>${id && boss ? `<button class="btn" data-a="kPay" data-id="${esc(id)}">To'lov qabul qilish</button>` : ''}${id && myShop(c) ? `${c.active !== false ? `<button class="btn" data-a="cOrder" data-id="${esc(id)}">Buyurtma yozish</button>` : ''}<button class="btn" data-a="cRet" data-id="${esc(id)}">Qaytarish</button><button class="btn" data-a="cAct" data-id="${esc(id)}">Solishtirma</button><button class="btn" data-a="cHist" data-id="${esc(id)}">Tarixi</button>` : ''}${id && boss && HAS.task ? `<button class="btn" data-a="tFor" data-id="${esc(id)}">Vazifa berish</button>` : ''}${id && HAS.shop && myShop(c) ? `<button class="btn" data-a="cTg" data-id="${esc(id)}">Telegram${D.shopTg.get(id)?.length ? ` (${D.shopTg.get(id).length})` : ''}</button>` : ''}${S.role === 'supervisor' || (ro && locked) ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cSave" data-id="${esc(id || '')}">Saqlash</button>`}</div>`);
   if (ro) $$('input, select', sbox).forEach(x => { if (x.id !== 'c_loc' || locked) x.disabled = true; });
   // the photos: the office adds to a shop (not to a merged card), the agent to his own shop, the supervisor only looks
   if (id || need) shpOpen(id || null, need, boss ? !!id && !c.merged_into : S.role === 'agent' && (need || myShop(c)));
@@ -4926,6 +5216,21 @@ const A = {
   // orders
   oNew: () => orderSheet(''),
   cOrder: id => orderSheet('', { client_id: id }),
+  // the agent's «Xarita» (stage 29)
+  yqTab: id => { S.f.y.tab = id; S.yqView = null; render(); },
+  yqWho: id => { S.f.y.who = id; S.yqView = null; render(); },
+  yqOpen: id => yqOpen(id),
+  yqOrd: id => { closeSheet(); orderSheet('', { client_id: id }); },
+  yqCk: id => { closeSheet(); ckOpen(id); },
+  yqCard: id => { closeSheet(); clientSheet(id); },
+  yolTog: id => yolTog(id),
+  yolUp: id => yolMv(id, -1),
+  yolDn: id => yolMv(id, 1),
+  yolPlan: () => yolPlan(),
+  yolBest: () => yolBest(),
+  yolClear: () => yolClear(),
+  cHist: id => { closeSheet(); histSheet(id); },
+  hsTab: id => { if (S.hs) { S.hs.tab = id; hsDraw(); } },
   oOpen: id => orderSheet(id),
   oPick(id) {
     // pcid: the shop whose prices are on screen (set when the sheet opens, kept while no shop is chosen)
@@ -5334,12 +5639,14 @@ document.addEventListener('input', e => {
   else if (t.id === 'mg_q') shopPick(t, $('#mg_c'), 'Avval qidiring');
   else if (t.id === 'eq_cq') { const e = D.equip.find(x => x.id === $('#sheet [data-a="eqSave"]')?.dataset.id); shopPick(t, $('#eq_c'), e ? 'Qayerga — tanlang' : 'Omborda', e?.client_id ? [['-', 'Omborga qaytarish']] : []); }
   else if (t.id === 'eq_q') { S.f.eq.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { render(); const i = $('#eq_q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); }
+  else if (t.id === 'y_q') { S.f.y.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { if (S.view !== 'yaqin') return; render(); const i = $('#y_q'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); }, 250); }
   else if (t.id === 'c_q') { S.f.c.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { render(); const i = $('#c_q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); }
 });
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'v_date' && t.value) { S.f.v.date = t.value; await load('visits', 'locs'); render(); }
   else if (t.id === 'v_st') { S.f.v.st = t.value; render(); }
+  else if (t.id === 'hs_per' && S.hs) { S.hs.per = t.value; hsLoad(); }
   else if (t.id === 'eq_w' || t.id === 'eq_st') { S.f.eq[t.id === 'eq_w' ? 'where' : 'st'] = t.value; render(); }
   else if ((t.id === 'o_from' || t.id === 'o_to') && t.value) { S.f.o[t.id.slice(2)] = t.value; S.f.o.r = ''; await load('orders'); render(); }
   else if (t.id === 'o_fst' || t.id === 'o_fag' || t.id === 'o_fdr') { S.f.o[t.id.slice(3)] = t.value; render(); }
