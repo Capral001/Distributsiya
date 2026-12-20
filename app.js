@@ -89,7 +89,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v25';
+const VER = 'dist-v26';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -131,6 +131,15 @@ const terrNames = (keep = '') => { const l = D.terr.filter(t => t.active).map(t 
 // the price a shop pays: its price type's price if set, else the product's own price
 const ptOf = c => c?.price_type_id ? D.ptypes.find(t => t.id === c.price_type_id && t.active) : null;
 const priceOf = (pid, cid) => { const t = ptOf(M.clients.get(cid)), v = t ? D.pp.get(t.id + '|' + pid) : undefined; return v ?? +(M.products.get(pid)?.price || 0); };
+// the wholesale price (stage 27, the owner's word of 20.12.2026): a product's own, for a shop whose price for it is higher;
+// allowed when the line reaches the shop's own threshold for the product, else the product's (the server works it out
+// the same way and checks it)
+const optMin = (pid, cid) => D.copt?.get(cid + '|' + pid) ?? +(M.products.get(pid)?.opt_min || 50);
+const optOf = (pid, cid) => { const v = M.products.get(pid)?.opt_price; return HAS.opt && v != null && +v < priceOf(pid, cid) ? +v : null; };
+// one line: is the threshold reached, is wholesale used (on by itself, unless the agent turned it off: ch '0'), the price,
+// and how many more are missing for it (said only when it is near: at most 10, or 30 % of the threshold)
+const optPick = (qv, mn, v, base, ch) => { const ok = v != null && qv >= mn, use = ok && ch !== '0', n = mn - qv;
+  return { ok, use, price: use ? v : base, need: v != null && !ok && qv > 0 && n <= Math.max(10, mn * 0.3) ? n : 0 }; };
 const hasLL = c => !!c && Number.isFinite(+c.lat) && Number.isFinite(+c.lng) && c.lat != null && c.lng != null;
 const depot = () => hasLL({ lat: D.settings.depot_lat, lng: D.settings.depot_lng }) ? [D.settings.depot_lat, D.settings.depot_lng] : DEPOT;
 const km = (a, b) => { const r = Math.PI / 180, x = Math.sin((b[0] - a[0]) * r / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin((b[1] - a[1]) * r / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); };
@@ -371,6 +380,11 @@ const LOAD = {
       D.terr = t; D.cats = c; D.ptypes = pt; D.pp = new Map(pp.map(r => [r.price_type_id + '|' + r.product_id, +r.price])); M.cats = new Map(c.map(x => [x.id, x])); HAS.ref = true;
     } catch (e) { console.warn('ref', e); D.terr = []; D.cats = []; D.ptypes = []; D.pp = new Map(); M.cats = new Map(); HAS.ref = false; }
   },
+  // a shop's own wholesale thresholds (stage 27; until the database update is run there are none, and no wholesale)
+  opt: async () => {
+    try { const r = await all(() => sb.from('client_opt').select('client_id, product_id, min_qty').order('client_id').order('product_id')); D.copt = new Map(r.map(x => [x.client_id + '|' + x.product_id, +x.min_qty])); HAS.opt = true; }
+    catch (e) { console.warn('opt', e); D.copt = new Map(); HAS.opt = false; }
+  },
   // reason lists and returns (until the database update is run they do not exist: built-in lists, no returns)
   reasons: async () => { try { D.reasons = await q(sb.from('reasons').select('*').order('sort').order('name')); HAS.ret = true; } catch (e) { console.warn('reasons', e); D.reasons = []; HAS.ret = false; } },
   // waiting returns always; besides them the office's month on screen, for others the last 30 days
@@ -516,7 +530,7 @@ const LOAD = {
   locs: async () => { if (!isBoss()) return; const [a, b] = dayRange(S.f.v.date); D.locs = await all(() => sb.from('locations').select('*').gte('at', a).lt('at', b).order('at')); },
 };
 async function load(...keys) { await Promise.all(keys.map(k => LOAD[k]())); }
-const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
+const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'opt', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
   'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols'];
 const pending = new Set(); let pTimer = null;
 // the database has no driver's list yet (before stage 17, or after its way back): q() turns that into «bazani yangilash»
@@ -559,7 +573,7 @@ function subscribe() {
       const [a, b] = dayRange(S.f.v.date), t = new Date(r.at); if (t >= new Date(a) && t < new Date(b)) { D.locs.push(r); if (sheet.hidden && (S.view === 'xarita' || S.view === 'tashrif')) render(); }
     });
   });
-  if (HAS.ref) mk('live-ref', on => { for (const t of ['territories', 'client_categories', 'price_types', 'product_prices']) on(t, 'ref'); });
+  if (HAS.ref) mk('live-ref', on => { for (const t of ['territories', 'client_categories', 'price_types', 'product_prices']) on(t, 'ref'); if (HAS.opt) on('client_opt', 'opt'); });
   if (HAS.ret) mk('live-ret', on => {
     on('returns', 'rets', 'debts', 'stock', 'rep', ...(HAS.task ? ['kpi', 'sal'] : []), ...(HAS.aging ? ['aging'] : []), ...(HAS.rep6 ? ['hrep'] : []), ...(HAS.qb ? ['rpend', 'rstock'] : [])); on('return_items', 'rets', 'stock', ...(HAS.qb ? ['rpend', 'rstock'] : [])); on('reasons', 'reasons');
     if (S.role === 'driver') on('returns', 'clients', ...(HAS.pin !== false ? ['pins'] : [])); // a return given to a driver brings its shop (and its time for the day) into the driver's list (and a week later takes it away)
@@ -1386,17 +1400,49 @@ function clistHtml() {
     : '<p class="mut" style="padding:10px 12px;margin:0">Topilmadi. Yangi do\'konni «Mijozlar» bo\'limida qo\'shing.</p>';
 }
 // stock: the warehouse quantity instead of the price; cost (with stock): an editable purchase price, filled with the current cost
-function itemsHtml(list, { editPrice = false, ro = false, only = false, stock = false, cost = false, bonus = false, notes = null, brak = false } = {}) {
+function itemsHtml(list, { editPrice = false, ro = false, only = false, stock = false, cost = false, bonus = false, notes = null, brak = false, opt = false } = {}) {
   const map = new Map(list.map(i => [i.product_id, i]));
   const cid = S.od?.client_id, np = stock && !cost;
   return `<div class="items">${D.products.filter(p => only ? map.has(p.id) : p.active || map.has(p.id)).map(p => { const it = map.get(p.id), qv = +it?.qty || 0, base = priceOf(p.id, cid), pr = it ? +it.price : base, s = D.stock.get(p.id);
-    return `<div class="it${qv || +it?.bonus ? ' has' : ''}${np ? ' np' : ''}" data-p="${esc(p.id)}"><div class="it-n"><b>${esc(p.name)}</b><small>${brak ? `Brakda: ${fmq(D.rstock.get(p.id)?.b || 0)} ${esc(p.unit || 'dona')}` : stock ? `Omborda: ${fm(s ? s.in - s.out : 0)} ${esc(p.unit || 'dona')}` : `<span class="bp">${fm(only && it ? pr : base)}</span> so'm / ${esc(p.unit || 'dona')}`}</small>${stock || cost ? '' : `<small class="bn">${notes?.get(p.id) || ''}</small>`}${bonus ? `<label class="bql">Bonus: <input class="bq" inputmode="numeric" aria-label="Bonus soni" value="${+it?.bonus || ''}" placeholder="0"></label>` : ''}</div>
+    // a saved line keeps its wholesale choice: on when it got wholesale; off when it could have and did not (or a price by hand)
+    const oc = opt && p.opt_price != null, och = !oc || !it?.price_kind ? '' : it.price_kind === 'optom' ? '1' : it.price_kind === 'qolda' || qv >= optMin(p.id, cid) ? '0' : '';
+    // a saved wholesale line, opened by whoever may write prices, keeps its wholesale price, the threshold it reached and its
+    // usual price (for that shop only)
+    const sv = oc && editPrice && it?.price_kind === 'optom' && it.base_price != null && it.opt_min != null ? ` data-sv="${+it.base_price}|${+it.opt_min}|${+it.reg_price || ''}|${esc(cid || '')}"` : '';
+    return `<div class="it${qv || +it?.bonus ? ' has' : ''}${np ? ' np' : ''}" data-p="${esc(p.id)}"${och ? ` data-opt="${och}"` : ''}${sv}><div class="it-n"><b>${esc(p.name)}</b><small>${brak ? `Brakda: ${fmq(D.rstock.get(p.id)?.b || 0)} ${esc(p.unit || 'dona')}` : stock ? `Omborda: ${fm(s ? s.in - s.out : 0)} ${esc(p.unit || 'dona')}` : `<span class="bp">${fm(only && it ? pr : base)}</span> so'm / ${esc(p.unit || 'dona')}`}</small>${stock || cost ? '' : `<small class="bn">${notes?.get(p.id) || ''}</small>`}${oc ? '<label class="ochk" hidden><input type="checkbox" class="oc"> <span></span></label><small class="oh"></small>' : ''}${bonus ? `<label class="bql">Bonus: <input class="bq" inputmode="numeric" aria-label="Bonus soni" value="${+it?.bonus || ''}" placeholder="0"></label>` : ''}</div>
       ${np ? '' : cost ? `<input class="pr" inputmode="numeric" aria-label="Xarid narxi" placeholder="narx" value="${D.costs.get(p.id) ? fmi(D.costs.get(p.id)) : ''}">`
         : `<input class="pr" inputmode="numeric" aria-label="Narx" value="${fmi(pr)}"${editPrice && !ro ? '' : ` readonly tabindex="-1"${pr % 1 ? ` data-v="${pr}"` : ''}`}>`}
       <div class="step"><button type="button" data-a="qm" aria-label="Kamaytirish"${ro ? ' disabled' : ''}>−</button><input class="q" inputmode="numeric" aria-label="Soni" value="${qv || ''}" placeholder="0"${ro ? ' readonly' : ''}><button type="button" data-a="qp" aria-label="Ko'paytirish"${ro ? ' disabled' : ''}>+</button></div></div>`; }).join('')}</div>`;
 }
-const readItems = (keepZero = false) => { const bm = !!$('#o_bm')?.checked; return $$('.it', sbox).map(r => ({ product_id: r.dataset.p, qty: num($('.q', r).value), price: amt0($('.pr', r)?.value), ...(bm ? { bonus: num($('.bq', r)?.value) } : {}) })).filter(i => keepZero || i.qty > 0 || i.bonus > 0); };
+const readItems = (keepZero = false) => { const bm = !!$('#o_bm')?.checked; return $$('.it', sbox).map(r => ({ product_id: r.dataset.p, qty: num($('.q', r).value), price: amt0($('.pr', r)?.value), ...(bm ? { bonus: num($('.bq', r)?.value) } : {}), ...(r.dataset.ou ? { opt: r.dataset.ou === '1' } : {}) })).filter(i => keepZero || i.qty > 0 || i.bonus > 0); };
+// the wholesale choice on each line of the order being written: offered once the line reaches its threshold (on by itself;
+// the agent may turn it off and sell at the usual price), a hint while it does not; the price follows the choice, unless
+// the office wrote its own by hand
+function optSync() {
+  if (!S.od || S.od.ro || S.od.ret || S.dl || !HAS.opt) return;
+  const cid = S.od.client_id, near = (a, b) => b != null && Math.abs(a - b) < 0.005, nbs = n => (fm(n) + " so'm").replace(/ /g, '\u00a0');
+  for (const r of $$('.it', sbox)) {
+    const oc = $('.oc', r); if (!oc) continue;
+    // a kept line (see itemsHtml) of the same shop; below its threshold in the owner's fix of a delivered order it goes back to
+    // its own usual price, as the delivery would have
+    const pid = r.dataset.p, pi = $('.pr', r), s0 = r.dataset.sv?.split('|'), sv = s0 && s0[3] === cid ? s0.slice(0, 3).map(Number) : null;
+    const base = sv && sv[2] && S.od.o?.status === 'delivered' ? sv[2] : priceOf(pid, cid);
+    const v = sv ? sv[0] : cid ? optOf(pid, cid) : null, x = optPick(num($('.q', r).value), sv ? sv[1] : optMin(pid, cid), v, base, r.dataset.opt);
+    oc.parentElement.hidden = !x.ok; oc.checked = x.use; oc.nextElementSibling.textContent = v != null ? `Optom narx: ${nbs(v)}` : '';
+    $('.oh', r).textContent = x.need ? `Yana ${fm(x.need)} ${M.products.get(pid)?.unit || 'dona'} — optom: ${nbs(v)}` : '';
+    if (v == null) delete r.dataset.ou; else r.dataset.ou = x.use ? '1' : '0';
+    // the price moves only when the choice, the shop's price or the wholesale price changed (a price typed by hand stays)
+    const key = `${x.use ? 1 : 0}|${base}|${v}`; if (!pi || r.dataset.ak === key) continue;
+    r.dataset.ak = key;
+    const cur = amt0(pi.dataset.v ?? pi.value);
+    if (pi.readOnly || near(cur, r.dataset.ap == null ? null : +r.dataset.ap) || near(cur, base) || near(cur, v)) {
+      pi.value = fmi(x.price); if (x.price % 1) pi.dataset.v = x.price; else pi.removeAttribute('data-v'); r.dataset.ap = x.price;
+      const bp = $('.bp', r); if (bp) bp.textContent = fm(x.price);
+    }
+  }
+}
 function recalc() {
+  optSync();
   let t = 0; const pc = promoCtx();
   if (pc) t = promoShow(pc);
   else for (const r of $$('.it', sbox)) { const qv = num($('.q', r).value), pi = $('.pr', r); r.classList.toggle('has', qv !== 0); t += qv * (amt0(pi?.dataset.v ?? pi?.value) || 0); } // data-v: a price with tiyins, shown rounded
@@ -1423,7 +1469,7 @@ function orderSheet(id, preset = {}) {
     <div class="row2"><label class="fld"><span>Sana</span><input type="date" id="o_date" value="${esc(o?.date || today())}"${S.role === 'agent' && !(o?.date < today()) ? ` min="${today()}"` : ''}${ro ? ' readonly' : ''}></label>
     ${isBoss() ? `<label class="fld"><span>Holat</span><select id="o_st"${ro || o?.status === 'delivered' ? ' disabled' : ''}>${opts(Object.entries(ST).filter(([k]) => (k !== 'delivered' && k !== 'cancelled') || o?.status === k), o?.status || 'new')}</select></label>` : ''}</div>
     ${isBoss() ? `<div class="row2"><label class="fld"><span>Agent</span><select id="o_ag"${ro ? ' disabled' : ''}>${opts(staffBy('agent').map(s => [s.id, s.name]), o?.agent_id || '', "Mijozning agenti")}</select></label><label class="fld"><span>Dostavshik</span><select id="o_dr"${ro ? ' disabled' : ''}>${opts(staffBy('driver').map(s => [s.id, s.name]), o ? o.driver_id || '' : M.clients.get(preset.client_id)?.driver_id || '', 'Biriktirilmagan')}</select></label></div>` : ''}
-    <div class="fld"><span>Mahsulotlar</span>${itemsHtml(lines, { editPrice, ro, bonus: pOn && isBoss(), notes: ro ? savedNotes(o) : null })}</div>
+    <div class="fld"><span>Mahsulotlar</span>${itemsHtml(lines, { editPrice, ro, bonus: pOn && isBoss(), notes: ro ? savedNotes(o) : null, opt: HAS.opt && !ro && !oldO })}</div>
     ${HAS.promo ? `<div id="o_promo" class="promo" aria-live="polite">${ro ? savedPromo(o) : ''}</div>${pOn ? promoCtl(o) : ''}` : ''}${lockM ? '<p class="note" style="margin:0">Bu buyurtmada ruxsat bilan chegirma yoki bonus bor: uni faqat rahbar o\'zgartiradi yoki o\'chiradi.</p>' : ''}
     ${S.od.req ? `<p class="note" style="margin:0">Telegram'dan xabar: «${esc(preset.note || '')}». Mahsulotlarni shunga qarab kiriting; saqlangach, do'konga «Buyurtmangiz yozildi» xabari boradi.</p>` : ''}
     <label class="fld"><span>Izoh</span><textarea id="o_note" rows="2"${ro ? ' readonly' : ''}>${esc(o?.note || (preset.req ? 'Telegram: ' + (preset.note || '') : ''))}</textarea></label>
@@ -1860,6 +1906,7 @@ function clientSheet(id) {
       <div class="row2"><label class="fld"><span>Doimiy dostavshik</span><select id="c_drv">${opts(drivers.map(s => [s.id, s.name]), c.driver_id || '', "Yo'q")}</select></label><label class="fld"><span>Narx turi</span><select id="c_pt">${opts(D.ptypes.filter(t => t.active || t.id === c.price_type_id).map(t => [t.id, t.name]), c.price_type_id || '', 'Asosiy narx')}</select></label></div>
       <div class="row2"><label class="fld"><span>Qarz limiti, so'm (bo'sh — limitsiz)</span><input id="c_lim" inputmode="numeric" value="${c.debt_limit != null ? fmi(c.debt_limit) : ''}"></label></div>`
       : `${myDays.length ? `<p class="mut" style="margin:0">Tashrif kunlarim: <b>${daysTxt(myDays)}</b></p>` : ''}${ptOf(c) ? `<p class="mut" style="margin:0">Narx turi: ${esc(ptOf(c).name)}</p>` : ''}${c.debt_limit != null ? `<p class="mut" style="margin:0">Qarz limiti: ${fm(c.debt_limit)} so'm</p>` : ''}`}
+    ${HAS.opt && id ? coHtml(id, boss) : ''}
     <div class="fld"><span>${R('Joylashuv')}${locked ? " (o'zgartirish faqat ofisda)" : ''}</span>
       <div class="tools" style="margin:0"><input id="c_loc" value="${hasLL(c) ? `${(+c.lat).toFixed(6)}, ${(+c.lng).toFixed(6)}` : ''}" placeholder="${need ? "«Hozirgi joyim» — do'kon ichida" : '41.311, 69.279 yoki Yandex havolasi'}"${locked || need ? ' readonly' : ''}>${locked ? '' : '<button class="btn" data-a="cHere">Hozirgi joyim</button>'}</div>
       <small class="mut" id="c_loc_m">${hasLL(c) ? `<a href="${esc(ymap([+c.lat, +c.lng]))}" target="_blank" rel="noopener">Yandex xaritada ko'rish</a>` : "Do'kon ichida turib «Hozirgi joyim»ni bosing."}</small></div>
@@ -2000,11 +2047,13 @@ function refList(k) {
     <div class="tools" style="margin-top:10px"><input id="rn_${k}" placeholder="Yangi: nomi" aria-label="Yangi ${R.t.toLowerCase()}"><button class="btn" data-a="refAdd" data-id="${k}">Qo'shish</button></div>`;
 }
 function priceGrid() {
-  const pts = D.ptypes.filter(t => t.active), ps = D.products.filter(p => p.active);
-  if (!pts.length || !ps.length) return '<p class="mut">Narx turi va sotuvdagi mahsulot bo\'lsa, shu yerda narxlar jadvali chiqadi.</p>';
-  return `<div class="scroll" style="margin-top:14px"><table class="pgrid"><thead><tr><th>Mahsulot</th><th class="n">Asosiy narx</th>${pts.map(t => `<th class="n">${esc(t.name)}</th>`).join('')}</tr></thead><tbody>
-    ${ps.map(p => `<tr><td><b>${esc(p.name)}</b> <small class="mut">${esc(p.unit || '')}</small></td><td class="n">${fm(p.price)}</td>${pts.map(t => { const v = D.pp.get(t.id + '|' + p.id); return `<td class="n"><input class="ppi" data-t="${esc(t.id)}" data-p="${esc(p.id)}" inputmode="numeric" value="${v != null ? fmi(v) : ''}" placeholder="${fmi(p.price)}" aria-label="${esc(p.name + ' · ' + t.name)}"></td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
+  const pts = D.ptypes.filter(t => t.active), ps = D.products.filter(p => p.active), op = HAS.opt;
+  if ((!pts.length && !op) || !ps.length) return '<p class="mut">Narx turi va sotuvdagi mahsulot bo\'lsa, shu yerda narxlar jadvali chiqadi.</p>';
+  return `<div class="scroll" style="margin-top:14px"><table class="pgrid"><thead><tr><th>Mahsulot</th><th class="n">Asosiy narx</th>${op ? '<th class="n">Optom narx</th><th class="n">Optom: kamida</th>' : ''}${pts.map(t => `<th class="n">${esc(t.name)}</th>`).join('')}</tr></thead><tbody>
+    ${ps.map(p => `<tr><td><b>${esc(p.name)}</b> <small class="mut">${esc(p.unit || '')}</small></td><td class="n">${fm(p.price)}</td>${op ? `<td class="n"><input class="opi" data-p="${esc(p.id)}" inputmode="numeric" value="${p.opt_price != null ? fmi(p.opt_price) : ''}" placeholder="yo'q" aria-label="${esc(p.name + ' · optom narx')}"></td><td class="n"><input class="omi" data-p="${esc(p.id)}" inputmode="numeric" value="${fmi(p.opt_min ?? 50)}" aria-label="${esc(p.name + ' · optom: kamida')}"></td>` : ''}${pts.map(t => { const v = D.pp.get(t.id + '|' + p.id); return `<td class="n"><input class="ppi" data-t="${esc(t.id)}" data-p="${esc(p.id)}" inputmode="numeric" value="${v != null ? fmi(v) : ''}" placeholder="${fmi(p.price)}" aria-label="${esc(p.name + ' · ' + t.name)}"></td>`; }).join('')}</tr>`).join('')}</tbody></table></div>
     <p class="mut" style="font-size:13px">Bo'sh katak: shu narx turidagi do'kon mahsulotni asosiy narxda oladi. Asosiy narx «Ombor» bo'limida o'zgaradi. Yangi narx keyingi buyurtmalarga qo'llanadi.</p>
+    ${op ? `<p class="mut" style="font-size:13px">Optom narx: buyurtmada shu mahsulotdan «kamida» va undan ko'p bo'lsa, agent optom narxni tanlay oladi (oddiy narxda sotishi ham mumkin). Yetkazishda kam berilsa, narx oddiyga qaytadi. Bo'sh — bu mahsulotga optom yo'q. Bitta do'konga alohida chegara — do'kon kartasida.</p>
+    <div class="tools" style="margin:0 0 10px"><input id="om_all" inputmode="numeric" placeholder="50" aria-label="Hamma mahsulotga optom chegarasi" style="max-width:110px"><button class="btn" type="button" data-a="omAll">«Kamida» — hamma mahsulotga</button></div>` : ''}
     <button class="btn pri" data-a="ppSave">Narxlarni saqlash</button>`;
 }
 VIEWS.malumot = {
@@ -2031,15 +2080,46 @@ function refSheet(key) {
     ${R.use ? `<p class="mut" style="margin:0">${fm(used)} ta do'konda ishlatilgan.${used ? " O'chirib bo'lmaydi: kerak bo'lmasa, «Faol»ni olib tashlang." : ''}</p>` : ''}</div>
     <div class="sh-f">${used || fixed ? '' : `<button class="btn danger" data-a="refDel" data-id="${esc(key)}">O'chirish</button>`}<span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="refSave" data-id="${esc(key)}">Saqlash</button></div>`);
 }
+// a shop's own wholesale thresholds: the office sets them in its card (empty: the product's own); the others see them
+const optPs = () => D.products.filter(p => p.active && p.opt_price != null);
+function coHtml(cid, boss) {
+  const ps = optPs(), own = ps.filter(p => D.copt.has(cid + '|' + p.id));
+  if (!boss) return own.length ? `<p class="mut" style="margin:0">Optom (shu do'konga alohida): ${own.map(p => `${esc(p.name)} — ${fm(D.copt.get(cid + '|' + p.id))} ${esc(p.unit || 'dona')}dan`).join(', ')}</p>` : '';
+  if (!ps.length) return '';
+  return `<details class="req"${own.length ? ' open' : ''}><summary>Optom: shu do'konga alohida chegara${own.length ? ' ✓' : ''}</summary>
+    <p class="mut" style="margin:0 0 6px;font-size:13px">Bo'sh — hammaga umumiy chegara (Ma'lumotnomalar → Narx turlari). Kim va qachon o'zgartirgani jurnalga yoziladi.</p>
+    <div class="row2">${ps.map(p => { const v = D.copt.get(cid + '|' + p.id); return `<label class="fld"><span>${esc(p.name)} · optom ${fm(p.opt_price)} so'm</span><input class="coi" data-p="${esc(p.id)}" inputmode="numeric" value="${v != null ? fmi(v) : ''}" placeholder="${fmi(p.opt_min ?? 50)} ${esc(p.unit || 'dona')}"></label>`; }).join('')}</div>
+    <button class="btn" type="button" data-a="coSave" data-id="${esc(cid)}">Optom chegaralarini saqlash</button></details>`;
+}
+async function coSave(btn) {
+  const cid = btn.dataset.id, up = [], del = [];
+  for (const i of $$('.coi', sbox)) { const pid = i.dataset.p, was = D.copt.get(cid + '|' + pid), s = i.value.trim(), v = amt(s);
+    if (!s) { if (was != null) del.push(pid); } else if (!(v > 0) || v % 1) { i.focus(); return toast(`Chegarani butun son bilan yozing: «${s}» noto'g'ri`, 1); } else if (was == null || Math.abs(was - v) > 0.001) up.push({ client_id: cid, product_id: pid, min_qty: v }); }
+  if (!up.length && !del.length) return toast("O'zgarish yo'q");
+  await busy(btn, async () => {
+    if (up.length) await q(sb.from('client_opt').upsert(up, { onConflict: 'client_id,product_id' }));
+    if (del.length) await q(sb.from('client_opt').delete().eq('client_id', cid).in('product_id', del));
+    await load('opt'); toast(`Optom chegaralari saqlandi (${up.length + del.length} ta o'zgarish)`);
+  });
+}
 async function ppSave(btn) {
-  const up = [], del = [];
+  const up = [], del = [], pu = [];
+  // the wholesale price and threshold of each product (an empty price: no wholesale for it)
+  for (const i of $$('.opi')) { const p = M.products.get(i.dataset.p), m = $(`.omi[data-p="${i.dataset.p}"]`), s = i.value.trim(), v = s ? amt(s) : null, mn = amt(m?.value.trim() || '');
+    if (s && (!(v > 0) || v % 1)) { i.focus(); return toast(`Optom narxni butun son bilan yozing: «${s}» noto'g'ri`, 1); }
+    if (!(mn > 0) || mn % 1) { m?.focus(); return toast(`«${p?.name || ''}»: optom chegarasini butun son bilan yozing`, 1); }
+    const vch = p && ((v == null) !== (p.opt_price == null) || (v != null && Math.abs(v - p.opt_price) > 0.001));
+    // a wholesale price being written must be below the usual one (one written before stays as it is: it is simply not offered)
+    if (vch && v != null && v >= +p.price) { i.focus(); return toast(`«${p.name}»: optom narx oddiy narxdan (${fm(p.price)} so'm) past bo'lsin`, 1); }
+    if (p && (vch || Math.abs(mn - (+p.opt_min || 50)) > 0.001)) pu.push([p.id, { opt_price: v, opt_min: mn }]); }
   for (const i of $$('.ppi')) { const k = i.dataset.t + '|' + i.dataset.p, was = D.pp.get(k), s = i.value.trim(), v = amt(s);
     if (!s) { if (was != null) del.push([i.dataset.t, i.dataset.p]); } else if (!(v >= 0)) { i.focus(); return toast(`Narxni raqam bilan yozing: «${s}» noto'g'ri`, 1); } else if (was == null || Math.abs(was - v) > 0.001) up.push({ price_type_id: i.dataset.t, product_id: i.dataset.p, price: v }); }
-  if (!up.length && !del.length) return toast("O'zgarish yo'q");
+  if (!up.length && !del.length && !pu.length) return toast("O'zgarish yo'q");
   await busy(btn, async () => {
     if (up.length) await q(sb.from('product_prices').upsert(up, { onConflict: 'price_type_id,product_id' }));
     for (const [t, p] of del) await q(sb.from('product_prices').delete().eq('price_type_id', t).eq('product_id', p));
-    await load('ref'); render(); toast(`Narxlar saqlandi (${up.length + del.length} ta o'zgarish)`);
+    for (const [id, row] of pu) await q(sb.from('products').update(row).eq('id', id));
+    await load('ref', 'products'); render(); toast(`Narxlar saqlandi (${up.length + del.length + pu.length} ta o'zgarish)`);
   });
 }
 
@@ -3298,7 +3378,8 @@ function promoCtx() {
   if (S.dl && $('#ph_cam')) {
     const o = S.dl.o; if (!o || !itemsOf(o).some(i => i.base_price != null)) return null; // an order from before promotions stays as it was
     return { cid: o.client_id, pool: o.promo_snap || [], disc: +o.disc_pct || 0, forced: o.promos_forced || [], bm: !!o.bonus_manual, dl: true,
-      base: new Map(itemsOf(o).map(i => [i.product_id, +(i.base_price ?? i.price)])), bon: new Map(itemsOf(o).map(i => [i.product_id, +i.bonus || 0])) };
+      base: new Map(itemsOf(o).map(i => [i.product_id, +(i.base_price ?? i.price)])), bon: new Map(itemsOf(o).map(i => [i.product_id, +i.bonus || 0])),
+      rev: new Map(itemsOf(o).filter(i => i.price_kind === 'optom' && i.reg_price != null && i.opt_min != null).map(i => [i.product_id, [+i.opt_min, +i.reg_price]])) };
   }
   if (!S.od || S.od.ret || S.od.ro || !$('#o_promo')) return null;
   const forced = $$('.o_pf', sbox).filter(x => x.checked).map(x => x.value);
@@ -3308,12 +3389,15 @@ const gotText = got => { const m = new Map(); for (const g of got) { const k = (
   return [...m.values()].map(g => `${esc(g.pm?.name || 'Bonus')}: ${g.q ? `+${fm(g.q)} × ${esc(pShort(g.pid))}` : `−${fm(g.a)} so'm`}`).join(' · '); };
 function promoShow(pc) {
   const pv = r => { const pi = $('.pr', r); return amt0(pi?.dataset.v ?? pi?.value) || 0; }; // data-v: the exact price behind a rounded one
-  const lines = $$('.it', sbox).map(r => { const pid = r.dataset.p; return { pid, r, qty: num($('.q', r).value), base: pc.dl ? pc.base.get(pid) ?? pv(r) : pv(r), bonus: pc.dl ? pc.bon.get(pid) || 0 : num($('.bq', r)?.value) }; });
+  // delivering: a wholesale line below the threshold it reached goes back to the price it had without it (as the server does)
+  const lines = $$('.it', sbox).map(r => { const pid = r.dataset.p, qty = num($('.q', r).value), rv = pc.dl ? pc.rev?.get(pid) : null, back = !!rv && qty < rv[0];
+    return { pid, r, qty, rv, back, base: pc.dl ? (back ? rv[1] : pc.base.get(pid) ?? pv(r)) : pv(r), bonus: pc.dl ? pc.bon.get(pid) || 0 : num($('.bq', r)?.value) }; });
   const res = promoCalc(pc.cid, pc.pool, lines, pc); let t = 0;
   for (const l of lines) {
     const x = res.out.get(l.pid), b = x.bonus, pr = x.price;
     l.r.classList.toggle('has', l.qty !== 0 || b > 0);
-    const bn = $('.bn', l.r); if (bn) bn.innerHTML = [b > 0 ? `<b>+${fm(b)} bonus</b>` : '', l.qty > 0 && pr < l.base - 0.004 ? `${pctS((1 - pr / l.base) * 100)}% chegirma: ${fm(pr)} so'm` : ''].filter(Boolean).join(' · ');
+    const bn = $('.bn', l.r); if (bn) bn.innerHTML = [b > 0 ? `<b>+${fm(b)} bonus</b>` : '', l.qty > 0 && pr < l.base - 0.004 ? `${pctS((1 - pr / l.base) * 100)}% chegirma: ${fm(pr)} so'm` : '',
+      l.back ? `<span class="red">${fm(l.rv[0])} ${esc(M.products.get(l.pid)?.unit || 'dona')}dan kam: optom emas, ${fm(l.rv[1])} so'm</span>` : l.rv ? 'Optom narx' : ''].filter(Boolean).join(' · ');
     if (pc.dl) { const pi = $('.pr', l.r); if (pi) { pi.value = fmi(pr); if (pr % 1) pi.dataset.v = pr; else pi.removeAttribute('data-v'); } }
     t += l.qty * pr;
   }
@@ -3340,7 +3424,8 @@ function promoHints(cid, pool, lines, forced, res) {
 }
 // a saved order: what each line got
 const savedNotes = o => new Map(itemsOf(o).map(i => [i.product_id, [+i.bonus ? `<b>+${fm(i.bonus)} bonus</b>` : '',
-  i.base_price != null && +i.qty && +i.price < +i.base_price - 0.004 ? `${pctS((1 - i.price / i.base_price) * 100)}% chegirma (${fm(i.base_price)} o'rniga)` : ''].filter(Boolean).join(' · ')]));
+  i.base_price != null && +i.qty && +i.price < +i.base_price - 0.004 ? `${pctS((1 - i.price / i.base_price) * 100)}% chegirma (${fm(i.base_price)} o'rniga)` : '',
+  i.price_kind === 'optom' ? 'Optom narx' : i.opt_min != null && i.price_kind ? `Optom emas: ${fm(i.opt_min)} ${esc(M.products.get(i.product_id)?.unit || 'dona')}dan kam olindi` : ''].filter(Boolean).join(' · ')]));
 function savedPromo(o) {
   if (!o?.manual) return '';
   const g = D.grants.find(x => x.id === o.grant_id), what = [+o.disc_pct ? `${pctS(o.disc_pct)}% chegirma` : '', ...(o.promos_forced || []).map(id => `«${D.promos.find(p => p.id === id)?.name || 'aksiya'}» shartsiz`), o.bonus_manual ? "bonus qo'lda" : ''].filter(Boolean).join(', ');
@@ -4915,6 +5000,8 @@ const A = {
     const [k, id] = key.split('|'), R = REF[k], r = R.rows().find(x => x.id === id); if (!(await ask(`«${r.name}» ro'yxatdan o'chirilsinmi?`))) return;
     await q(sb.from(R.tbl).delete().eq('id', id)); closeSheet(); await load(...refLoad(k)); render(); toast("O'chirildi"); }),
   ppSave: (id, b) => ppSave(b),
+  coSave: (id, b) => coSave(b),
+  omAll() { const v = $('#om_all')?.value.trim(); if (!(amt(v) > 0)) { $('#om_all')?.focus(); return toast('Chegarani musbat son bilan yozing', 1); } for (const i of $$('.omi')) i.value = fmi(amt(v)); toast("Qo'yildi: «Narxlarni saqlash»ni bosing"); },
   cNew: () => clientSheet(''),
   cEdit: id => clientSheet(id),
   cHere: (id, b) => busy(b, async () => { const p = await hereOnce(); $('#c_loc').value = `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`; $('#c_loc_m').textContent = `Aniqlik ±${Math.round(p.acc)} m`; }),
@@ -5127,6 +5214,7 @@ document.addEventListener('change', async e => {
   else if (t.id === 'd_np') { const x = $('#d_npo'); if (x) { x.hidden = t.value !== 'Boshqa'; if (!x.hidden) x.focus(); } }
   // a driver picked for a «Yangi» order confirms it; cleared again (before «Saqlash»), it is «Yangi» again
   else if (t.id === 'o_dr' && $('#o_st')) { const st = $('#o_st'); if (t.value && st.value === 'new') { st.value = 'confirmed'; st.dataset.auto = '1'; } else if (!t.value && st.dataset.auto && st.value === 'confirmed') { st.value = 'new'; delete st.dataset.auto; } }
+  else if (t.classList.contains('oc')) { const r = t.closest('.it'); if (r) r.dataset.opt = t.checked ? '1' : '0'; recalc(); }
   else if (t.classList.contains('o_pf') || t.id === 'o_date') recalc();
   else if (t.id === 'o_bm') { $('.items', sbox)?.classList.toggle('bm', t.checked); recalc(); }
   else if (t.id === 's_role') { const f = $('#s_svf'); if (f) f.hidden = t.value !== 'agent'; }

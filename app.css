@@ -270,6 +270,8 @@ tr.click.on td{background:rgba(120,130,255,.14)}
 /* stage 10: free goods and discounts in an order, promotions */
 .it-n .bn{color:var(--ok);font-size:13px}
 .it-n .bn:empty{display:none}
+.it-n .ochk{display:flex;gap:6px;align-items:center;font-size:13px;min-height:36px;color:var(--ok);font-weight:600;cursor:pointer}.it-n .ochk[hidden]{display:none}
+.it-n .oh{color:var(--warn);font-size:13px}.it-n .oh:empty{display:none}
 .bql{display:none;font-size:13px;margin-top:4px;gap:6px;align-items:center}
 .items.bm .bql{display:flex}
 .bql .bq{width:84px;min-height:34px;padding:4px 8px}
