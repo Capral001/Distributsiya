@@ -289,3 +289,9 @@ tr.tot td{font-weight:700;border-top:2px solid var(--line)}
 tr.grp td{font-weight:600;background:var(--soft)}
 .rmv{display:flex;gap:4px;justify-content:flex-end;margin-top:6px}
 .rmv .btn{min-width:34px}
+/* taking in the goods back from shops (0021): one row a line — counted fit for sale, brak, and what is missing */
+.acs{padding:8px 10px;border-bottom:1px solid var(--line)}.acs:last-child{border-bottom:0}.acs>b{display:block;font-size:15px;margin-bottom:2px}
+.acr{display:grid;grid-template-columns:minmax(0,1fr) 84px 84px 70px;gap:8px;align-items:end;padding:6px 0}
+.acr label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mut)}.acr input{width:100%;text-align:right;min-height:42px;font-weight:600}
+.acr .al{font-size:13px;font-weight:600;padding-bottom:11px}
+@media(max-width:600px){.acr{grid-template-columns:1fr 1fr 70px}.acr .it-n{grid-column:1/-1}}
