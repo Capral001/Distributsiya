@@ -302,3 +302,9 @@ tr.grp td{font-weight:600;background:var(--soft)}
 .cnr .chk{min-height:40px;font-size:14px}.cnr .n{font-size:13px;white-space:nowrap}
 .cnr .cn_a{width:100%;text-align:right;min-height:40px;font-weight:600}
 @media(max-width:600px){.cnr{grid-template-columns:minmax(0,1fr) 120px}.cnr .chk{grid-column:1/-1}}
+/* 7b (21.12.2026): on a phone the office's order filters fold away behind «Filtrlar»; a long big button wraps instead of
+   being cut; a sheet's total gets its own row on a narrow phone, so its buttons stay on one row */
+.ftog{display:none}
+.btn.big{white-space:normal;line-height:1.25;padding-block:8px;text-align:center}
+@media(max-width:600px){.ftog{display:inline-flex}.tools.folded .fold{display:none}}
+@media(max-width:480px){.sh-f .tot{flex:1 0 100%;margin-right:0}.sh-f .tot:empty{display:none}.sh-f .btn{flex:1 0 auto;padding:0 12px}}
