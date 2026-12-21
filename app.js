@@ -66,15 +66,15 @@ function rate(r, m) {
   return r >= .85 ? ['warn', 'Yaqin'] : ['bad', 'Orqada'];
 }
 const NAV = {
-  rahbar: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['foyda', 'Foyda'], ['hisobot', 'Hisobotlar'], ['narx', 'Narx siyosati'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['ishhaqi', 'Ish haqi'], ['malumot', "Ma'lumotnomalar"], ['sozlama', 'Sozlamalar'], ['nazorat', 'Nazorat']],
-  operator: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['hisobot', 'Hisobotlar'], ['narx', 'Narx siyosati'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['malumot', "Ma'lumotnomalar"]],
+  rahbar: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['hafta', 'Haftalik reja'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['foyda', 'Foyda'], ['hisobot', 'Hisobotlar'], ['narx', 'Narx siyosati'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['ishhaqi', 'Ish haqi'], ['malumot', "Ma'lumotnomalar"], ['sozlama', 'Sozlamalar'], ['nazorat', 'Nazorat']],
+  operator: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['hafta', 'Haftalik reja'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['hisobot', 'Hisobotlar'], ['narx', 'Narx siyosati'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['malumot', "Ma'lumotnomalar"]],
   agent: [['buyurtma', 'Buyurtmalarim'], ['yaqin', 'Xarita'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlarim'], ['qaytarish', 'Qaytarish'], ['aksiya', 'Aksiyalar'], ['natija', 'Natijam'], ['vazifa', 'Vazifalarim']],
   driver: [['yetkazish', 'Yetkazish'], ['qaytarish', 'Qaytarish'], ['hisob', 'Kassam'], ['keldim', 'Keldim'], ['mijoz', 'Mijozlar'], ['vazifa', 'Vazifalarim']],
   // a supervisor watches their agents: their orders and shops, their figures, and gives them permissions
-  supervisor: [['buyurtma', 'Buyurtmalar'], ['mijoz', 'Mijozlar'], ['kpi', 'KPI'], ['narx', 'Narx siyosati'], ['aksiya', 'Ruxsatlar']],
+  supervisor: [['buyurtma', 'Buyurtmalar'], ['mijoz', 'Mijozlar'], ['hafta', 'Haftalik reja'], ['kpi', 'KPI'], ['narx', 'Narx siyosati'], ['aksiya', 'Ruxsatlar']],
 };
 // screens that need a database update: shown once its tables have loaded
-const NEED = { vazifa: 'task', kpi: 'kpi', ishhaqi: 'sal', hisobot: 'rep6', farq: 'iss', jihoz: 'eq', aksiya: 'promo', nazorat: 'watch', narx: 'opt' };
+const NEED = { vazifa: 'task', kpi: 'kpi', ishhaqi: 'sal', hisobot: 'rep6', farq: 'iss', jihoz: 'eq', aksiya: 'promo', nazorat: 'watch', hafta: 'wk', narx: 'opt' };
 const navOf = r => (NAV[r] || []).filter(([k]) => !NEED[k] || HAS[NEED[k]]);
 
 const DEV = new URLSearchParams(location.search).has('dev');
@@ -89,7 +89,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v29';
+const VER = 'dist-v30';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -476,6 +476,13 @@ const LOAD = {
     M.alog = new Map(); for (const r of D.alog) if (!M.alog.has(r.obj_id)) M.alog.set(r.obj_id, r);
   },
   // chains of shops («Tarmoq»): everybody working reads their names (until the database update is run there are none)
+  // the weekly plan's savings (0030): the office everyone's, a supervisor his agents'; until the database update there are none
+  wk: async () => {
+    if (!isBoss() && S.role !== 'supervisor') { D.wk = []; return; }
+    try { D.wk = await q(sb.from('week_plans').select('id, agent_id, at, by_id, n, undone_at, undone_by').order('at', { ascending: false }).limit(1000)); HAS.wk = true; }
+    // no table (the database update is not run): no screen; no internet: the list as it was
+    catch (e) { console.warn('wk', e); if (/bazani yangilash/.test(e.message)) { D.wk = []; HAS.wk = false; } else D.wk = D.wk || []; }
+  },
   chains: async () => {
     try { D.chains = await q(sb.from('chains').select('*').order('sort').order('name')); HAS.chain = true; }
     // no table (the database update is not run): no chains; no internet: the list as it was
@@ -532,11 +539,15 @@ const LOAD = {
 };
 async function load(...keys) { await Promise.all(keys.map(k => LOAD[k]())); }
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'opt', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
-  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols'];
+  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols'];
 const pending = new Set(); let pTimer = null;
 // the database has no driver's list yet (before stage 17, or after its way back): q() turns that into «bazani yangilash»
 const DSHOP_OLD = /driver_shops|PGRST202|does not exist|schema cache|bazani yangilash/i;
-function reloadSoon(k) { pending.add(k); clearTimeout(pTimer); pTimer = setTimeout(async () => { const ks = [...pending]; pending.clear(); try { await load(...ks); if (sheet.hidden) render(); } catch (e) { } }, 400); }
+// drawn again after a live update; on the weekly plan not while a day is being picked, the search typed or it saves:
+// then once that is done
+const liveRender = () => { if (!sheet.hidden) return; if (wkHold()) { S.wkLate = true; return; } render(); };
+document.addEventListener('focusout', e => { if (S.wkLate && e.target.matches?.('.wk_sel, #wk_q')) setTimeout(() => { if (S.wkLate && !wkHold() && sheet.hidden) render(); }, 400); });
+function reloadSoon(k) { pending.add(k); clearTimeout(pTimer); pTimer = setTimeout(async () => { const ks = [...pending]; pending.clear(); try { await load(...ks); liveRender(); } catch (e) { } }, 400); }
 async function drvTick() {
   if (S.role !== 'driver' || document.hidden) return;
   const was = JSON.stringify([D.clients, [...(D.debt || new Map())], D.rpend, D.racc, D.cols]);
@@ -555,7 +566,7 @@ function subscribe() {
         if (!LIVE.t) LIVE.t = setTimeout(() => { LIVE.t = null; if (LIVE.bad.size) logErr({ message: "Jonli yangilanish 2 daqiqadan ko'p uzilib qoldi", stack: [...LIVE.bad].join(', ') }, 'live'); }, 12e4);
       } else if (st === 'SUBSCRIBED' && LIVE.bad.delete(name) && !LIVE.bad.size) {
         clearTimeout(LIVE.t); LIVE.t = null; clearTimeout(LIVE.r);
-        LIVE.r = setTimeout(() => load(...ALL).then(() => { if (sheet.hidden) render(); }, () => { }), 1500);   // what changed meanwhile
+        LIVE.r = setTimeout(() => load(...ALL).then(liveRender, () => { }), 1500);   // what changed meanwhile
       }
     });
   };
@@ -587,6 +598,7 @@ function subscribe() {
   if (HAS.task) mk('live-task', on => on('tasks', 'tasks', 'kpi'));
   if (HAS.sal && S.role === 'rahbar') mk('live-sal', on => { on('salary_rules', 'sal'); on('salary_adj', 'sal'); });
   if (HAS.watch) mk('live-watch', on => on('deleted_docs', 'watch'));
+  if (HAS.wk !== false && (isBoss() || S.role === 'supervisor')) mk('live-wk', on => on('week_plans', 'wk'));   // a saving by someone else
   if (HAS.chain !== false) mk('live-chain', on => on('chains', 'chains'));   // also when the first loading had no internet
   if (HAS.pin !== false && S.role !== 'agent') mk('live-pin', on => on('stop_times', 'pins'));
   // the office takes in a van: the goods leave it and go into the stock or the brak (0021); a driver hears his own evenings
@@ -677,7 +689,7 @@ async function dayTick() {
   if (document.hidden || !S.me || !was || now === was) return;
   S.day = now; moveDay(was, now);
   try { await load(...ALL); } catch (e) { S.day = was; return; }   // tried again on the next tick
-  if (sheet.hidden) render();
+  liveRender();
 }
 const gate = t => { menuClear(); main.innerHTML = `<div class="login"><h1>Kirish cheklangan</h1><p>${esc(t)}</p><button class="btn" data-a="logout">Chiqish</button></div>`; };
 function claimView() {
@@ -689,6 +701,7 @@ function claimView() {
 
 /* ---------- render ---------- */
 function render() {
+  S.wkLate = false;
   for (const m of S.maps.splice(0)) { try { m.stop(); m.remove(); } catch (e) { } }
   menuRender();
   const v = VIEWS[S.view]; main.innerHTML = v.html(); v.after?.(); fillPhotos().catch(() => { });
@@ -710,7 +723,7 @@ const ICO = {
 };
 // [id, title, views]: a group with one view is a plain link, with more it opens a list
 const RAIL = [['plan', 'Reja', ['reja']], ['ord', 'Buyurtmalar', ['buyurtma', 'yetkazish', 'qaytarish', 'marshrut', 'aksiya']], ['stock', 'Ombor', ['ombor']],
-  ['cli', 'Mijozlar', ['mijoz', 'yaqin', 'jihoz', 'keldim']], ['team', 'Jamoa', ['xodim', 'vazifa', 'kpi', 'ishhaqi', 'natija']], ['set', 'Sozlamalar', ['malumot', 'sozlama', 'nazorat']]];
+  ['cli', 'Mijozlar', ['mijoz', 'hafta', 'yaqin', 'jihoz', 'keldim']], ['team', 'Jamoa', ['xodim', 'vazifa', 'kpi', 'ishhaqi', 'natija']], ['set', 'Sozlamalar', ['malumot', 'sozlama', 'nazorat']]];
 const TOP = [['panel', 'Panel', ['panel']], ['hisobot', 'Hisobotlar', ['hisobot']], ['narx', 'Narx siyosati', ['narx']], ['money', 'Kassa', ['kassa', 'hisob', 'farq', 'foyda']], ['gps', 'GPS', ['xarita', 'tashrif']]];
 function menuGroups(list) {
   const have = new Map(navOf(S.role)), used = new Set(list.flatMap(g => g[2]));
@@ -1910,6 +1923,212 @@ function yqRows() {
   return `${ll.length ? `<div class="ylist">${ll.slice(0, YQ_MAX).map(x => yqRow(x.c, x.m, k, no)).join('')}</div>` : ''}
     ${ll.length > YQ_MAX ? `<p class="mut">Yana ${ll.length - YQ_MAX} ta uzoqroqda: kerakligini qidiruvga yozing yoki xaritada bosing.</p>` : ''}
     ${nl.length ? `<details class="ynl"${ll.length ? '' : ' open'}><summary>Joylashuvsiz: ${nl.length} ta do'kon</summary><p class="mut" style="margin:6px 0">Xaritada yo'q. Do'kon ichida turib kartasini oching va «Hozirgi joyim»ni bosing.</p><div class="ylist">${nl.map(x => yqRow(x.c, Infinity, k, no)).join('')}</div></details>` : ''}`;
+}
+/* ---------- the weekly plan («Haftalik reja», 0030): the program spreads an agent's shops over the days of the week;
+   the office (any agent) or his supervisor (his own agents) corrects it by hand and saves, at any time, also in the
+   middle of the day: the agent's today's plan follows at once (his phone reads the shops again on the change) ---------- */
+const WK_C = ['#2f7fd8', '#1f8a4c', '#d8343a', '#8a4fd6', '#e08a00', '#0f9da6', '#7a5c3a'];
+const wkS = () => S.wk || (S.wk = { aid: '', days: [1, 2, 3, 4, 5, 6], keep: true, edit: new Map(), day: 0, q: '', res: null, saving: false });
+const wkAgents = () => staffBy('agent').filter(a => isBoss() || (S.role === 'supervisor' && a.supervisor_id === S.me?.id));
+const wkMay = aid => isBoss() || (S.role === 'supervisor' && M.staff.get(aid)?.supervisor_id === S.me?.id);
+const wkSame = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const wkDays = l => [...new Set((l || []).map(Number))].filter(d => d >= 1 && d <= 7).sort((a, b) => a - b);
+// an agent's shops: f 1 he is its agent (its visit_days), 2 its second agent (visit_days2)
+const wkShops = aid => D.clients.filter(c => c.active !== false && !c.merged_into && (c.agent_id === aid || c.agent2_id === aid)).map(c => {
+  const f = c.agent_id === aid ? 1 : 2; return { c, id: c.id, f, cur: wkDays(f === 1 ? c.visit_days : c.visit_days2), ll: hasLL(c) ? llOf(c) : null };
+});
+// m more visits spread so that the days come out as equal as they can: each to the day that has the fewest so far
+const wkRooms = (loads, m) => { const r = loads.map(() => 0); for (let i = 0; i < m; i++) { let b = 0; for (let k = 1; k < loads.length; k++) if (loads[k] + r[k] < loads[b] + r[b]) b = k; r[b]++; } return r; };
+// The split (only the shops and the days in, each shop's days out; the same shops give the same answer every time).
+// keep: a shop visited on two days or more keeps its days, and the days it fills take fewer of the others. The rest is
+// spread so that the days come out equal. Shops with a location are cut into areas of those sizes, each as tight as it
+// can be: a sweep around their middle to start, then each shop to the nearest area that still has room (the hardest
+// to place first), then swaps that bring both shops nearer to their areas. The areas go to the days so that the days
+// come out equal (one shop more or less) and the most shops keep the day they have. Shops without a location go to the
+// lightest days (their own if it is one).
+function weekSplit(list, days, keep) {
+  days = wkDays(days); const K = days.length, out = new Map(), load = new Map(days.map(d => [d, 0]));
+  if (!K) return out;
+  for (const s of keep ? list.filter(x => x.cur.length > 1) : []) { out.set(s.id, s.cur.slice()); for (const d of s.cur) if (load.has(d)) load.set(d, load.get(d) + 1); }
+  const byId = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0, free = list.filter(s => !out.has(s.id)), P = free.filter(s => s.ll).sort(byId), Q = free.filter(s => !s.ll).sort(byId), N = P.length;
+  // each day's places; the shops without a location take theirs from the days with the most, the rest is the areas'
+  const size = wkRooms(days.map(d => load.get(d)), N + Q.length);
+  for (let i = 0; i < Q.length; i++) { let b = 0; for (let k = 1; k < K; k++) if (size[k] > size[b]) b = k; size[b]--; }
+  if (N) {
+    const lat0 = P.reduce((t, s) => t + s.ll[0], 0) / N, lng0 = P.reduce((t, s) => t + s.ll[1], 0) / N, cs = Math.cos(lat0 * Math.PI / 180);
+    const xy = P.map(s => [(s.ll[1] - lng0) * cs * 111.32, (s.ll[0] - lat0) * 110.57]), d2 = (p, c) => (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2;
+    // the start: around the middle, cut where the gap between two neighbouring shops is the widest
+    const ang = xy.map((p, i) => [Math.atan2(p[1], p[0]), i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let gi = 0, gm = -1; for (let i = 0; i < N; i++) { const g = i ? ang[i][0] - ang[i - 1][0] : ang[0][0] + 2 * Math.PI - ang[N - 1][0]; if (g > gm) { gm = g; gi = i; } }
+    let area = new Array(N); { let k = 0, c = 0; for (const [, i] of ang.slice(gi).concat(ang.slice(0, gi))) { while (c >= size[k]) { k++; c = 0; } area[i] = k; c++; } }
+    const mids = () => { const m = Array.from({ length: K }, () => [0, 0, 0]); xy.forEach((p, i) => { const a = m[area[i]]; a[0] += p[0]; a[1] += p[1]; a[2]++; }); return m.map(a => a[2] ? [a[0] / a[2], a[1] / a[2]] : [0, 0]); };
+    for (let it = 0; it < 40; it++) {
+      const C = mids(), room = size.slice(), Dm = xy.map(p => C.map(c => d2(p, c))), nx = new Array(N);
+      const reg = Dm.map((r, i) => { const s = r.filter((_, k) => size[k] > 0).sort((a, b) => a - b); return [s.length > 1 ? s[1] - s[0] : 0, i]; }).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+      for (const [, i] of reg) { let b = -1; for (let k = 0; k < K; k++) if (room[k] > 0 && (b < 0 || Dm[i][k] < Dm[i][b])) b = k; nx[i] = b; room[b]--; }
+      const same = nx.every((a, i) => a === area[i]); area = nx; if (same) break;
+    }
+    for (let pass = 0, imp = true; imp && pass < 20; pass++) {
+      imp = false; const C = mids();
+      for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
+        const a = area[i], b = area[j]; if (a !== b && d2(xy[i], C[b]) + d2(xy[j], C[a]) < d2(xy[i], C[a]) + d2(xy[j], C[b]) - 1e-9) { area[i] = b; area[j] = a; imp = true; }
+      }
+    }
+    // which area on which day: every order is tried (7 days: 5040). The days must come out as equal as they can
+    // (one shop more or less is let), and of those the order where the most shops keep the day they have wins
+    const cnt = Array.from({ length: K }, () => new Map()); P.forEach((s, i) => { for (const d of s.cur) cnt[area[i]].set(d, (cnt[area[i]].get(d) || 0) + 1); });
+    const base = days.map(d => load.get(d)), all = [], p = [], used = [];
+    const spr = l => {   // the days' spread once the shops without a location are added to the lightest
+      l = l.slice().sort((x, y) => x - y); let q = Q.length, i = 0;
+      while (q > 0) { while (i + 1 < K && l[i + 1] === l[0]) i++; const nx = i + 1 < K ? l[i + 1] : Infinity, can = (nx - l[0]) * (i + 1);
+        if (q >= can) { for (let k = 0; k <= i; k++) l[k] = nx; q -= can; } else { const up = Math.floor(q / (i + 1)), r = q % (i + 1); for (let k = 0; k <= i; k++) l[k] += up + (k < r ? 1 : 0); q = 0; } }
+      return Math.max(...l) - Math.min(...l);
+    };
+    const go = () => {
+      if (p.length === K) { let kept = 0; const l = base.slice(); p.forEach((di, a) => { kept += cnt[a].get(days[di]) || 0; l[di] += size[a]; }); all.push([spr(l), kept, p.slice()]); return; }
+      for (let di = 0; di < K; di++) if (!used[di]) { used[di] = 1; p.push(di); go(); p.pop(); used[di] = 0; }
+    };
+    go();
+    const lo = Math.min(...all.map(x => x[0])); let pick = null;
+    for (const x of all) if (x[0] <= lo + 1 && (!pick || x[1] > pick[1] || (x[1] === pick[1] && x[0] < pick[0]))) pick = x;
+    const best = pick[2]; P.forEach((s, i) => out.set(s.id, [days[best[area[i]]]])); best.forEach((di, a) => load.set(days[di], load.get(days[di]) + size[a]));
+  }
+  for (const s of Q) {
+    const m = Math.min(...load.values()), light = days.filter(d => load.get(d) === m), d = light.find(x => s.cur.includes(x)) ?? light[0];
+    out.set(s.id, [d]); load.set(d, m + 1);
+  }
+  return out;
+}
+// a day's way: from its shop farthest from the middle through all of them in the shortest order (an estimate: straight
+// lines times the streets' factor); kept for the same shops, so moving one shop does not count every day again
+function wkWay(lls) {
+  if (lls.length < 2) return { path: lls.slice(), km: 0 };
+  const key = lls.map(p => p.join(',')).sort().join(';'), C = S.wkC || (S.wkC = new Map()); if (C.has(key)) return C.get(key);
+  const m = [lls.reduce((t, p) => t + p[0], 0) / lls.length, lls.reduce((t, p) => t + p[1], 0) / lls.length];
+  let fi = 0; lls.forEach((p, i) => { if (km(p, m) > km(lls[fi], m)) fi = i; });
+  const path = [lls[fi], ...tsp(lls[fi], lls.filter((_, i) => i !== fi).map(ll => ({ ll }))).map(x => x.ll)];
+  let k = 0; for (let i = 1; i < path.length; i++) k += km(path[i - 1], path[i]);
+  const r = { path, km: k * roadK() }; if (C.size > 60) C.clear(); C.set(key, r); return r;
+}
+const wkTxt = d => d.length ? d.map(x => DAYS[x - 1]).join(', ') : 'kunsiz';
+// a change on screen keeps the days it was made over (base): if someone else saves this shop meanwhile, the shop is
+// read again live and the change is not sent over theirs unseen (the server refuses it as well)
+const wkNd = (w, s) => w.edit.get(s.id)?.d || s.cur;
+const wkStale = (w, s) => { const e = w.edit.get(s.id); return !!e && !wkSame(e.base, s.cur); };
+// the screen is not drawn again under the hands (a day being picked, the search being typed, saving): it waits
+const wkHold = () => S.view === 'hafta' && (!!S.wk?.saving || $('#ask')?.hidden === false || !!document.activeElement?.matches?.('.wk_sel, #wk_q'));
+VIEWS.hafta = {
+  html() {
+    const w = wkS(), ags = wkAgents();
+    if (!ags.length) return `<div class="vh"><h1>Haftalik reja</h1></div><p class="empty">${S.role === 'supervisor' ? "Sizga biriktirilgan agent yo'q" : "Agentlar qo'shilmagan"}</p>`;
+    if (!ags.some(a => a.id === w.aid)) { w.aid = ags[0].id; w.edit = new Map(); w.res = null; w.day = 0; }
+    const may = wkMay(w.aid), sh = wkShops(w.aid), nd = s => wkNd(w, s), ch = sh.filter(s => w.edit.has(s.id) && !wkSame(nd(s), s.cur)), st = sh.filter(s => wkStale(w, s));
+    const on = [1, 2, 3, 4, 5, 6, 7].filter(d => w.days.includes(d) || sh.some(s => nd(s).includes(d)));
+    const per = d => sh.filter(s => nd(s).includes(d)), now = d => sh.filter(s => s.cur.includes(d)).length;
+    const visits = w.days.reduce((t, d) => t + per(d).length, 0), avg = w.days.length ? visits / w.days.length : 0;
+    const none = sh.filter(s => !nd(s).length), noLL = sh.filter(s => !s.ll);
+    const card = d => {
+      const l = per(d), n = l.length, way = wkWay(l.filter(s => s.ll).map(s => s.ll)), off = !w.days.includes(d);
+      const warn = off && n ? 'dam olish kuni' : !off && avg >= 5 && n > avg * 1.3 && n - avg > 4 ? "ko'p" : !off && avg >= 5 && n < avg * .7 && avg - n > 4 ? 'kam' : '';
+      return `<button class="kpi wkd${w.day === d ? ' on' : ''}" data-a="wkDay" data-id="${d}" aria-pressed="${w.day === d}"><span><i class="wdot" style="background:${WK_C[d - 1]}"></i>${DAYN[d - 1]}</span>
+        <b>${n}</b><small>ta do'kon${way.km ? ` · ~${kmTxt(way.km)} km` : ''}${ch.length && n !== now(d) ? ` · hozir ${now(d)}` : ''}</small>${warn ? `<small class="${warn === 'kam' ? 'mut' : 'red'}">${warn}</small>` : ''}</button>`;
+    };
+    // the list: the chosen day's shops in the order of its way, or all of them by name
+    const qq = w.q.trim().toLowerCase(), hit = s => !qq || [s.c.name, s.c.address, s.c.district, s.c.landmark, s.c.phone].some(x => String(x || '').toLowerCase().includes(qq));
+    let list = sh.filter(s => (!w.day || nd(s).includes(w.day)) && hit(s));
+    if (w.day) { const way = wkWay(list.filter(s => s.ll).map(s => s.ll)), at = new Map(way.path.map((p, i) => [p.join(','), i])); list.sort((a, b) => (a.ll ? at.get(a.ll.join(',')) ?? 1e6 : 1e6) - (b.ll ? at.get(b.ll.join(',')) ?? 1e6 : 1e6) || a.c.name.localeCompare(b.c.name)); }
+    else list.sort((a, b) => a.c.name.localeCompare(b.c.name));
+    const sel = s => { const d = nd(s), one = d.length === 1 ? d[0] : 0;
+      return `<select class="wk_sel" data-id="${esc(s.id)}" aria-label="${esc(s.c.name)}: kuni"${may && !w.saving ? '' : ' disabled'}>${!d.length ? '<option value="" selected>— kunsiz —</option>' : ''}${DAYN.map((t, i) => `<option value="${i + 1}"${one === i + 1 ? ' selected' : ''}>${t}</option>`).join('')}${d.length > 1 ? `<option value="m" selected>${wkTxt(d)}</option>` : ''}<option value="x">Bir necha kun…</option></select>`; };
+    const row = (s, i) => { const d = nd(s), moved = !wkSame(d, s.cur), stale = wkStale(w, s);
+      return `<tr${moved ? ' class="wkm"' : ''}><td class="n">${w.day ? i + 1 : ''}</td><td><b>${esc(s.c.name)}</b>${s.f === 2 ? ' <span class="tag">2-agent</span>' : ''}${s.ll ? '' : ' <span class="tag">joyi yo\'q</span>'}${stale ? ' <span class="tag red">shu orada o\'zgardi</span>' : ''}<br><small class="mut">${esc(cAddr(s.c))}</small></td>
+        <td>${moved ? `<s class="mut">${wkTxt(s.cur)}</s> → <b>${wkTxt(d)}</b>` : wkTxt(d)}</td><td>${sel(s)}</td></tr>`; };
+    // the districts by day, as Sales Doctor shows its visits
+    const dist = [...new Set(sh.map(s => s.c.district || ''))].sort((a, b) => !a - !b || a.localeCompare(b));
+    const hist = (D.wk || []).filter(p => p.agent_id === w.aid).slice(0, 12), last = hist.find(p => !p.undone_at);
+    return `<div class="vh"><h1>Haftalik reja</h1></div>
+      <p class="note">Dastur agentning do'konlarini hafta kunlariga taqsimlaydi: har kuni bir-biriga yaqin do'konlar, kunlar teng. Siz qo'lda tuzatasiz va saqlaysiz — agentning bugungi rejasi saqlangan zahoti o'zgaradi (kun boshlangan bo'lsa ham). Agent o'zi kunlarni o'zgartira olmaydi.</p>
+      <div class="tools"><label class="fld"><span>Agent</span><select id="wk_a"${w.saving ? ' disabled' : ''}>${opts(ags.map(a => [a.id, a.name]), w.aid)}</select></label>
+        <label class="fld"><span>Qidirish</span><input type="search" id="wk_q" value="${esc(w.q)}" placeholder="Do'kon, manzil" autocomplete="off"></label></div>
+      ${may ? `<div class="tools wkt"><div class="fld"><span>Ish kunlari</span><div class="days">${DAYS.map((t, i) => `<label class="chk"><input type="checkbox" class="wk_d" value="${i + 1}"${w.days.includes(i + 1) ? ' checked' : ''}> ${t}</label>`).join('')}</div></div>
+        <label class="chk"><input type="checkbox" id="wk_keep"${w.keep ? ' checked' : ''}> Bir necha kun boriladigan do'konlar o'z kunlarida qolsin</label>
+        <button class="btn pri" data-a="wkAuto"${w.saving ? ' disabled' : ''}>Dastur taqsimlasin</button></div>
+        <p class="mut" style="margin:-8px 0 14px;font-size:14px">«Dastur taqsimlasin» har safar boshidan hisoblaydi: ilgari qo'lda tuzatilgan do'konlar ham boshqa kunga o'tishi mumkin — saqlashdan oldin ko'rib chiqing.</p>` : ''}
+      <div class="sumline"><span>Do'konlar: <b>${sh.length}</b></span><span>Ish kuniga o'rtacha: <b>${Math.round(avg)}</b></span>${none.length ? `<span class="red">Kunsiz: <b>${none.length}</b></span>` : ''}${noLL.length ? `<span>Joylashuvi yo'q: <b>${noLL.length}</b> (xaritada yo'q, kunlar bo'yicha teng bo'linadi)</span>` : ''}</div>
+      ${w.res ? `<p class="note"><b>Taklif:</b> ${w.res.n} ta do'konning kuni o'zgaradi, ${w.res.k} tasi o'z kunida qoladi. Ko'rib chiqing, kerak bo'lsa qo'lda tuzating (ro'yxatda yoki xaritadagi nuqtani bosib) va «Saqlash»ni bosing.</p>` : ''}
+      ${st.length ? `<p class="note red"><b>${st.length} ta do'konning kunini shu orada boshqa kishi o'zgartirdi</b> (ro'yxatda «shu orada o'zgardi»). «Saqlash» ularni tashlab ketadi: kerak bo'lsa ularni qaytadan tanlang.</p>` : ''}
+      <section class="kpis wkds">${on.map(card).join('')}</section>
+      <div id="wk_map" class="lmap"></div>
+      <p class="yleg">${on.map(d => `<span><i class="wdot" style="background:${WK_C[d - 1]}"></i>${DAYS[d - 1]}</span>`).join('')}<span>Kunni bossangiz — shu kunning yo'li va tartibi</span></p>
+      <section class="sec" style="margin-top:18px"><h2>${w.day ? `${DAYN[w.day - 1]}: ${per(w.day).length} ta do'kon, yo'l tartibida` : "Hamma do'konlar"}</h2>
+        ${list.length ? `<table class="stack wkl"><thead><tr><th class="n">№</th><th>Do'kon</th><th>Kunlari</th><th>O'zgartirish</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table>` : `<p class="empty">Do'kon yo'q</p>`}</section>
+      ${dist.length > 1 ? `<section class="sec"><h2>Hududlar bo'yicha</h2><table class="stack"><thead><tr><th>Hudud</th>${on.map(d => `<th class="n">${DAYS[d - 1]}</th>`).join('')}<th class="n">Jami</th></tr></thead><tbody>
+        ${dist.map(t => { const l = sh.filter(s => (s.c.district || '') === t); return `<tr><td>${esc(t || 'Hududsiz')}</td>${on.map(d => `<td class="n">${l.filter(s => nd(s).includes(d)).length || ''}</td>`).join('')}<td class="n"><b>${l.length}</b></td></tr>`; }).join('')}</tbody></table></section>` : ''}
+      ${hist.length ? `<section class="sec"><h2>Saqlangan taqsimotlar</h2><table class="stack"><thead><tr><th>Qachon</th><th>Kim</th><th class="n">Do'konlar</th><th></th></tr></thead><tbody>
+        ${hist.map(p => `<tr><td>${tm(p.at)}</td><td>${p.by_id ? esc(sName(p.by_id)) : 'Ofis'}</td><td class="n">${p.n}</td><td>${p.undone_at ? `<span class="mut">Qaytarilgan ${tm(p.undone_at)}${p.undone_by ? ' · ' + esc(sName(p.undone_by)) : ''}</span>` : p === last && may ? `<button class="btn sm" data-a="wkUndo" data-id="${esc(p.id)}"${w.saving ? ' disabled' : ''}>Qaytarish</button>` : ''}</td></tr>`).join('')}</tbody></table></section>` : ''}
+      ${ch.length ? `<div class="wkbar"><span>${w.saving ? 'Saqlanmoqda…' : `<b>${ch.length}</b> ta do'konning kuni o'zgaradi`}</span><button class="btn" data-a="wkDrop"${w.saving ? ' disabled' : ''}>Bekor qilish</button><button class="btn pri" data-a="wkSave"${w.saving ? ' disabled' : ''}>Saqlash</button></div>` : ''}`;
+  },
+  after() {
+    const w = wkS(); if (!w.aid) return;
+    const may = wkMay(w.aid), sh = wkShops(w.aid).filter(s => s.ll), nd = s => wkNd(w, s);
+    const v = S.wkView, keep = v && v.aid === w.aid && Date.now() - v.t < 120e3;
+    const m = lmap('wk_map', keep ? [] : sh.map(s => s.ll)); if (!m) return;
+    if (keep) m.setView(v.c, v.z, { animate: false });
+    m.on('moveend', () => { S.wkView = { aid: w.aid, c: m.getCenter(), z: m.getZoom(), t: Date.now() }; });
+    const day = w.day, inDay = s => !day || nd(s).includes(day);
+    for (const s of [...sh].sort((a, b) => inDay(a) - inDay(b))) {
+      const d = nd(s), hot = inDay(s), col = d.length ? WK_C[(day && d.includes(day) ? day : d[0]) - 1] : '#8a8a8a';
+      const mk = L.circleMarker(s.ll, { radius: hot ? 7 : 4, color: '#fff', weight: 1.5, fillColor: col, fillOpacity: hot ? .95 : .3, opacity: hot ? 1 : .5 })
+        .bindTooltip(`${esc(s.c.name)} · ${wkTxt(d)}`).addTo(m);
+      if (may) mk.on('click', () => wkDaysSheet(s.id));
+    }
+    if (day) { const way = wkWay(sh.filter(s => nd(s).includes(day)).map(s => s.ll)); if (way.path.length > 1) L.polyline(way.path, { color: WK_C[day - 1], weight: 3, opacity: .75, interactive: false }).addTo(m); }
+  },
+};
+// a shop's new days, made over the days now on screen
+function wkSet(id, d) { const w = wkS(), s = wkShops(w.aid).find(x => x.id === id); if (!s || w.saving) return; d = wkDays(d); if (wkSame(d, s.cur)) w.edit.delete(id); else w.edit.set(id, { d, base: s.cur }); }
+function wkDaysSheet(id) {
+  const w = wkS(), s = wkShops(w.aid).find(x => x.id === id); if (!s || !wkMay(w.aid) || w.saving) return;
+  const cur = wkNd(w, s);
+  openSheet(`${shHead(s.c.name)}<div class="sh-b"><p class="mut" style="margin:0 0 8px">${esc(cAddr(s.c))}</p><p style="margin:0 0 6px">${esc(sName(w.aid))} bu do'konga qaysi kunlari boradi:</p>
+    <div class="days">${DAYS.map((t, i) => `<label class="chk"><input type="checkbox" class="wk_md" value="${i + 1}"${cur.includes(i + 1) ? ' checked' : ''}> ${t}</label>`).join('')}</div>
+    ${!wkSame(cur, s.cur) ? `<p class="mut" style="margin:8px 0 0">Hozir saqlangani: ${wkTxt(s.cur)}</p>` : ''}</div>
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="wkDaysOk" data-id="${esc(id)}">Qo'llash</button></div>`);
+}
+async function wkAuto() {
+  const w = wkS(); if (!wkMay(w.aid) || w.saving) return; if (!w.days.length) return toast('Kamida bitta ish kunini tanlang', 1);
+  const sh = wkShops(w.aid); if (!sh.length) return toast("Bu agentda do'kon yo'q", 1);
+  if (w.edit.size && !await ask(`Saqlanmagan ${w.edit.size} ta o'zgarish o'rniga dasturning yangi taklifi qo'yiladi. Davom etilsinmi?`)) return;
+  const r = weekSplit(sh, w.days, w.keep); w.edit = new Map(); let n = 0;
+  for (const s of sh) { const d = r.get(s.id); if (d && !wkSame(d, s.cur)) { w.edit.set(s.id, { d, base: s.cur }); n++; } }
+  w.res = { n, k: sh.length - n }; w.day = 0; render();
+}
+async function wkSave() {
+  const w = wkS(); if (w.saving) return;
+  const sh = new Map(wkShops(w.aid).map(s => [s.id, s]));
+  for (const id of [...w.edit.keys()]) if (!sh.has(id)) w.edit.delete(id);   // a shop given to another agent or archived meanwhile
+  // someone saved some of these shops meanwhile: not sent over theirs; the rest waits for another «Saqlash»
+  const stale = [...w.edit].filter(([id, e]) => !wkSame(e.base, sh.get(id).cur));
+  if (stale.length) { for (const [id] of stale) w.edit.delete(id); render(); return toast(`${stale.length} ta do'konning kunini shu orada boshqa kishi o'zgartirdi: ular uchun o'zgarishingiz olib tashlandi. Ro'yxatni tekshirib, yana «Saqlash»ni bosing`, 1); }
+  const items = [...w.edit].filter(([id, e]) => !wkSame(e.d, sh.get(id).cur)).map(([id, e]) => ({ id, was: e.base, days: e.d }));
+  if (!items.length) { w.edit = new Map(); render(); return toast("O'zgarish yo'q"); }
+  if (items.some(x => !x.days.length)) return toast("Har bir do'konga kamida bitta kun tanlang", 1);
+  w.saving = true;   // a second tap while asking or saving does nothing
+  if (!await ask(`${sName(w.aid)}: ${items.length} ta do'konning tashrif kunlari o'zgaradi. Agentning bugungi rejasi ham darhol yangilanadi. Saqlansinmi?`)) { w.saving = false; if (S.wkLate) render(); return; }
+  render();
+  try { const r = await q(sb.rpc('week_save', { aid: w.aid, items })); w.edit = new Map(); w.res = null; toast(`Saqlandi: ${r?.n ?? items.length} ta do'kon. Agentning rejasi yangilandi`); }
+  // refused (someone saved meanwhile, a shop left him): the changes stay on screen, the shops are read again
+  catch (e) { toast(errText(e), 1); if (e?.constructor !== Error || /bazani yangilash kerak/.test(e.message)) logErr(e, 'hafta'); }
+  finally { w.saving = false; await load('clients', 'wk').catch(() => { }); if (S.view === 'hafta' && sheet.hidden) render(); }
+}
+async function wkUndo(id) {
+  const w = wkS(), p = (D.wk || []).find(x => x.id === id); if (!p || w.saving) return;
+  w.saving = true;
+  if (!await ask(`${tm(p.at)} dagi taqsimot qaytarilsinmi? ${p.n} ta do'konning kunlari avvalgidek bo'ladi (keyin qo'lda o'zgartirilganlari o'zgarmaydi).${w.edit.size ? ` Saqlanmagan ${w.edit.size} ta o'zgarish ham bekor qilinadi.` : ''}`)) { w.saving = false; if (S.wkLate) render(); return; }
+  render();
+  try { const r = await q(sb.rpc('week_undo', { pid: id })); w.edit = new Map(); w.res = null; toast(`Qaytarildi: ${r?.n ?? 0} ta do'kon${r?.kept ? `; ${r.kept} tasi keyin o'zgartirilgani uchun o'zgarmadi` : ''}`); }
+  catch (e) { toast(errText(e), 1); if (e?.constructor !== Error || /bazani yangilash kerak/.test(e.message)) logErr(e, 'hafta'); }
+  finally { w.saving = false; await load('clients', 'wk').catch(() => { }); if (S.view === 'hafta' && sheet.hidden) render(); }
 }
 VIEWS.yaqin = {
   html() {
@@ -5276,6 +5495,13 @@ const A = {
   oNew: () => orderSheet(''),
   cOrder: id => orderSheet('', { client_id: id }),
   // the agent's «Xarita» (stage 29)
+  // the weekly plan (0030)
+  wkDay: id => { const w = wkS(); w.day = w.day === +id ? 0 : +id; render(); },
+  wkAuto: () => wkAuto(),
+  wkDrop: () => { const w = wkS(); if (w.saving) return; w.edit = new Map(); w.res = null; render(); },
+  wkSave: () => wkSave(),
+  wkUndo: id => wkUndo(id),
+  wkDaysOk: id => { const d = $$('.wk_md', sbox).filter(x => x.checked).map(x => +x.value); if (!d.length) return toast('Kamida bitta kunni tanlang', 1); wkSet(id, d); closeSheet(); render(); },
   yqTab: id => { S.f.y.tab = id; S.yqView = null; render(); },
   yqWho: id => { S.f.y.who = id; S.yqView = null; render(); },
   yqOpen: id => yqOpen(id),
@@ -5699,12 +5925,17 @@ document.addEventListener('input', e => {
   else if (t.id === 'eq_cq') { const e = D.equip.find(x => x.id === $('#sheet [data-a="eqSave"]')?.dataset.id); shopPick(t, $('#eq_c'), e ? 'Qayerga — tanlang' : 'Omborda', e?.client_id ? [['-', 'Omborga qaytarish']] : []); }
   else if (t.id === 'eq_q') { S.f.eq.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { render(); const i = $('#eq_q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); }
   else if (t.id === 'y_q') { S.f.y.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { if (S.view !== 'yaqin') return; render(); const i = $('#y_q'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); }, 250); }
+  else if (t.id === 'wk_q') { wkS().q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { if (S.view !== 'hafta') return; render(); const i = $('#wk_q'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); }, 250); }
   else if (t.id === 'c_q') { S.f.c.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { render(); const i = $('#c_q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); }
 });
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'v_date' && t.value) { S.f.v.date = t.value; await load('visits', 'locs'); render(); }
   else if (t.id === 'v_st') { S.f.v.st = t.value; render(); }
+  else if (t.id === 'wk_a') { const w = wkS(); if (w.saving) { t.value = w.aid; return; } if (w.edit.size && !await ask("Saqlanmagan o'zgarishlar bekor qilinadi. Boshqa agentga o'tilsinmi?")) { t.value = w.aid; return; } Object.assign(w, { aid: t.value, edit: new Map(), res: null, day: 0 }); S.wkView = null; render(); }
+  else if (t.classList.contains('wk_d')) { wkS().days = $$('.wk_d').filter(x => x.checked).map(x => +x.value); render(); }
+  else if (t.id === 'wk_keep') wkS().keep = t.checked;
+  else if (t.classList.contains('wk_sel')) { const id = t.dataset.id; if (wkS().saving) return render(); if (t.value === 'x') { render(); wkDaysSheet(id); } else if (/^[1-7]$/.test(t.value)) { wkSet(id, [+t.value]); render(); } }
   else if (t.id === 'hs_per' && S.hs) { S.hs.per = t.value; hsLoad(); }
   else if (t.id === 'eq_w' || t.id === 'eq_st') { S.f.eq[t.id === 'eq_w' ? 'where' : 'st'] = t.value; render(); }
   else if ((t.id === 'o_from' || t.id === 'o_to') && t.value) { S.f.o[t.id.slice(2)] = t.value; S.f.o.r = ''; await load('orders'); render(); }
