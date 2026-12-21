@@ -1,0 +1,390 @@
+import { $, $$, esc, fm, fmi, num, amt0, sum, tkNow, today, addDays, dFull, hm, tm, fmDist, dayRange, opts, NPR, npOf, isoDay, S, D, HAS, rsn, M, VIEWS } from './base.js';
+import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, optMin, optOf, optPick, hasLL, km, distM, radius, q, nid, addRow, rpcOnce, toast, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, saved, tmpOrder, tmpOf, tmpWait, ready, render, gpsLine, phRender, uploadPhoto } from './core.js';
+import { drvRetCard } from './returns.js';
+import { pendingOf, retsOf, colsOf, pinLine, routeOf, stopNo, routeHtml, routeMap } from './routes.js';
+import { drvColCard } from './cash.js';
+import { fmq, drvCar, lowStock } from './stock.js';
+import { promoCtx, promoShow, savedNotes, savedPromo, promoCtl, promoForm } from './promos.js';
+import { notifyShop, reqsHtml, tgCard } from './settings.js';
+const vBadge = v => v.verified ? `<span class="bdg ok">GPS ✓ ${fmDist(v.distance_m)}</span>` : `<span class="bdg bad">GPS tasdiqlanmagan${v.distance_m != null ? ' · ' + fmDist(v.distance_m) : ''}</span>`;
+const visitRow = (v, who) => `<div class="vrow">${v.photo ? `<button class="thumbb" data-a="photo" data-id="${esc(v.id)}" aria-label="Rasmni kattalashtirish"><img class="thumb" data-ph="${esc(v.photo)}" alt="Tashrif rasmi"></button>` : '<span class="thumb"></span>'}
+  <div><b>${esc(cName(v.client_id))}</b><div class="mut" style="font-size:14px">${hm(v.at)}${who ? ' · ' + esc(sName(v.staff_id)) : ''} · ${esc(v.kind === 'delivery' ? 'Yetkazish' : v.result || 'Tashrif')}${v.note ? ' · ' + esc(v.note) : ''}</div></div>${vBadge(v)}</div>`;
+/* agent / driver: check in at a shop */
+VIEWS.keldim = {
+  html() {
+    const mine = D.visits.filter(v => v.staff_id === S.me.id);
+    return `<div class="vh"><h1>Keldim</h1></div>
+      <button class="btn pri big" data-a="ckOpen">Do'konga keldim</button>
+      <p class="mut" style="margin-top:-4px">Do'konni tanlaysiz, telefon joylashuvingizni tekshiradi (${radius()} m ichida bo'lishingiz kerak) va kamerada shu zahoti rasm olasiz.</p>
+      <div class="sec"><h2>Bugungi tashriflarim</h2><p class="sub">${mine.length} ta</p>
+      ${mine.length ? mine.map(v => visitRow(v)).join('') : '<p class="empty">Bugun hali tashrif yo\'q</p>'}</div>
+      ${tgCard()}`;
+  },
+};
+
+function ckOpen(cid = '') {
+  S.ck = { cid, pos: null, q: '', h: null };
+  S.ph = { live: false, photo: null, onChange: () => ckGps(), lines: () => [`${cName(S.ck?.cid)} · ${tm(Date.now())}`, `${S.me.name}${gpsLine(S.ck?.pos)}`] };
+  S.ck.h = geo.watch(p => {
+    const k = S.ck; if (!k) return; k.pos = p; ckGps();
+    // redraw the shop list only when the position really changed, so a tap on the list is not lost
+    if (!k.cid && (!k.listPos || km([k.listPos.lat, k.listPos.lng], [p.lat, p.lng]) * 1000 > 15)) { k.listPos = p; ckList(); }
+  }, e => { if (S.ck) { S.ck.err = geoErr(e); ckGps(); } });
+  S.onClose = () => { geo.clear(S.ck?.h); cam.close(); S.ck = null; S.ph = null; };
+  ckRender();
+}
+function ckRender() {
+  const k = S.ck, c = M.clients.get(k.cid);
+  if (!c) {
+    openSheet(`${shHead("Qaysi do'konga keldingiz?")}<div class="sh-b"><div id="ck_gps"></div>
+      <input type="search" id="ck_q" placeholder="Do'kon nomi bo'yicha qidirish" aria-label="Qidirish" value="${esc(k.q)}"><div class="plist" id="ck_list"></div></div>`);
+    ckGps(); ckList(); return;
+  }
+  openSheet(`${shHead('Keldim')}<div class="sh-b">
+    <div class="chip"><div><b>${esc(c.name)}</b><small>${esc(cAddr(c))}</small></div><button class="btn sm" data-a="ckPick" data-id="">O'zgartirish</button></div>
+    <div id="ck_gps"></div>
+    <div class="fld"><span>Rasm — faqat kamerada shu zahoti</span><div class="cam" id="ph_cam"></div></div>
+    <label class="fld"><span>Natija</span><select id="ck_res">${opts(rsn('visit').map(x => [x, x]), k.res || rsn('visit')[0])}</select></label>
+    <label class="fld"><span>Izoh</span><input id="ck_note" value="${esc(k.note || '')}"></label></div>
+    <div class="sh-f"><span class="tot mut" id="ck_why"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" id="ck_save" data-a="ckSave" disabled>Keldim</button></div>`);
+  ckGps(); phRender();
+}
+function gpsEval(c, k) {
+  if (k.err && !k.pos) return { t: k.err, cls: 'bad' };
+  const p = k.pos; if (!p) return { t: 'Joylashuv aniqlanmoqda…', cls: '' };
+  if (!c) return { t: `Joylashuvingiz aniqlandi (±${Math.round(p.acc)} m)`, cls: '' };
+  if (!hasLL(c)) return { t: "Bu do'konning joylashuvi belgilanmagan. Ofisga ayting: belgilangach «Keldim» ishlaydi.", cls: 'bad' };
+  const d = distM(p, c), r = radius();
+  if (p.acc > 50) return { d, t: `GPS aniqligi past: ±${Math.round(p.acc)} m. Ochiqroq joyga chiqing yoki biroz kuting.`, cls: 'bad' };
+  return d <= r + Math.min(p.acc, 20) ? { ok: true, d, t: `Siz do'kon yonidasiz: ${fmDist(d)} (GPS ±${Math.round(p.acc)} m)`, cls: 'ok' }
+    : { d, t: `Do'kondan ${fmDist(d)} uzoqdasiz. «Keldim» ${r} m ichida qabul qilinadi.`, cls: 'bad' };
+}
+function ckGps() {
+  const k = S.ck, box = $('#ck_gps'); if (!k || !box) return;
+  const g = gpsEval(M.clients.get(k.cid), k);
+  box.className = 'gpsbox ' + g.cls; box.innerHTML = `<b>${g.ok ? 'Joylashuv tasdiqlandi' : g.cls === 'bad' ? 'Joylashuv mos emas' : 'GPS'}</b><span>${esc(g.t)}</span>`;
+  const s = $('#ck_save'), ph = S.ph?.photo; if (s) { s.disabled = !(g.ok && ph); $('#ck_why').textContent = !g.ok || ph ? '' : 'Rasm oling'; }
+}
+function ckList() {
+  const k = S.ck, el = $('#ck_list'); if (!k || !el) return;
+  const qq = k.q.toLowerCase(); let list = D.clients.filter(c => c.active !== false && (!qq || c.name.toLowerCase().includes(qq)));
+  const d = c => k.pos && hasLL(c) ? distM(k.pos, c) : Infinity;
+  list = list.map(c => [c, d(c)]).sort((a, b) => a[1] - b[1] || a[0].name.localeCompare(b[0].name)).slice(0, 60);
+  el.innerHTML = list.length ? list.map(([c, dd]) => `<button data-a="ckPick" data-id="${esc(c.id)}"><span><b>${esc(c.name)}</b><br><small>${esc(cAddr(c) || '—')}</small></span><span class="dist ${dd <= radius() + 20 ? 'grn' : 'mut'}">${dd < Infinity ? fmDist(dd) : hasLL(c) ? '' : 'joylashuvsiz'}</span></button>`).join('')
+    : '<p class="empty">Do\'kon topilmadi</p>';
+}
+async function ckSave(btn) {
+  const k = S.ck, c = M.clients.get(k.cid), g = gpsEval(c, k), ph = S.ph?.photo;
+  if (!g.ok) return toast(g.t, 1); if (!ph) return toast('Rasm oling', 1);
+  await busy(btn, async () => {
+    if (!k.path) k.path = await uploadPhoto(ph); // kept, so a retry after a network error does not upload twice
+    await q(sb.from('visits').insert({ client_id: c.id, kind: 'visit', result: $('#ck_res').value, note: $('#ck_note').value.trim() || null, lat: k.pos.lat, lng: k.pos.lng, accuracy: Math.round(k.pos.acc), photo: k.path, phash: ph.bits }));
+    closeSheet(); toast(`Tashrif saqlandi: ${c.name}`); await saved('visits'); render();
+  });
+}
+
+/* ---------- orders ---------- */
+const ST = { new: 'Yangi', confirmed: 'Tasdiqlangan', onway: "Yo'lda", delivered: 'Yetkazildi', cancelled: 'Bekor qilingan' };
+const ACTIVE = ['new', 'confirmed', 'onway'];
+const badge = s => `<span class="bdg b-${esc(s)}">${esc(ST[s] || s)}</span>`;
+const pShort = id => M.products.get(id)?.short || M.products.get(id)?.name || '—';
+const itemsOf = o => o?.order_items || [];
+const itemsLine = o => itemsOf(o).map(i => +i.qty ? `${pShort(i.product_id)} × ${fm(i.qty)}${+i.bonus ? ` + ${fm(i.bonus)} bonus` : ''}` : `${pShort(i.product_id)} × ${fm(i.bonus)} bonus`).join(', ');
+const mMark = o => o?.manual ? ' <span class="bdg warn" title="Chegirma yoki bonus ruxsat bilan berilgan">Ruxsat bilan</span>' : '';
+const debtOf = cid => D.debt.get(cid) || 0;
+const telA = p => p ? `<a href="tel:${esc(String(p).replace(/[^\d+]/g, ''))}">${esc(p)}</a>` : '';
+const navLinks = c => hasLL(c) ? `<a href="${esc(`https://yandex.uz/maps/?rtext=~${c.lat},${c.lng}&rtt=auto`)}" target="_blank" rel="noopener">Yo'l: Yandex</a><a href="${esc(`https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}&travelmode=driving`)}" target="_blank" rel="noopener">Google</a>` : '<span class="mut">Joylashuvi kiritilmagan</span>';
+const staffBy = r => D.staff.filter(s => s.role === r && s.active);
+function setRange(r) {
+  const t = today(), f = S.f.o; f.r = r;
+  if (r === 'today') f.from = f.to = t;
+  else if (r === 'yest') f.from = f.to = addDays(t, -1);
+  else if (r === 'week') { f.from = addDays(t, -((tkNow().getUTCDay() + 6) % 7)); f.to = t; }
+  else if (r === 'month') { f.from = t.slice(0, 8) + '01'; f.to = t; }
+}
+function ordersF() {
+  const f = S.f.o, qq = f.q.trim().toLowerCase();
+  return D.orders.filter(o => o.date >= f.from && o.date <= f.to
+    && (!f.st || (f.st === 'active' ? ACTIVE.includes(o.status) : o.status === f.st))
+    && (!f.ag || (f.ag === '-' ? !o.agent_id : o.agent_id === f.ag)) && (!f.dr || (f.dr === '-' ? !o.driver_id : o.driver_id === f.dr))
+    && (!qq || [o.no, cName(o.client_id), M.clients.get(o.client_id)?.phone].join(' ').toLowerCase().includes(qq)))
+    .sort((a, b) => b.date.localeCompare(a.date) || String(b.no).localeCompare(String(a.no), undefined, { numeric: true }));
+}
+const oCard = (o, acts = '', n = null) => { const c = M.clients.get(o.client_id), dv = debtOf(o.client_id); return `<div class="card" ${acts ? 'style="cursor:default"' : `data-a="oOpen" data-id="${esc(o.id)}"`}><div class="t"><span class="nm">${n != null ? `<span class="num${n ? '' : ' x'}" title="${n ? 'Marshrutdagi tartib raqami' : "Marshrutga kirmagan"}">${n || '+'}</span>` : ''}<b>${esc(c?.name || '—')}</b></span><span>${badge(o.status)}${o.nophoto_reason ? ' <span class="bdg warn">Rasmsiz</span>' : ''}</span></div>
+  ${o.tmp ? '<div class="m"><span class="bdg ok">Yozildi</span> ro\'yxat hali yangilanmagan</div>' : ''}<div class="m">${[esc(cAddr(c)), esc(o.no || '')].filter(Boolean).join(' · ')}</div>${acts && c?.phone ? `<div class="m">Tel: ${telA(c.phone)}${c.contact ? ' · ' + esc(c.contact) : ''}</div>` : ''}
+  <div class="m">${esc(itemsLine(o))}${mMark(o)}</div>${o.note ? `<div class="m">Izoh: ${esc(o.note)}</div>` : ''}${acts ? `<div class="links" style="margin-top:6px">${navLinks(c)}</div>` : ''}
+  <div class="s"><b>${fm(o.total)} so'm</b>${dv > 0.5 ? `<small class="red">Qarz: ${fm(dv)}</small>` : o.driver_id && !acts ? `<small>${esc(sName(o.driver_id))}</small>` : ''}</div>${acts}</div>`; };
+
+VIEWS.buyurtma = {
+  html() {
+    if (S.role === 'agent') {
+      const l = D.orders.filter(o => o.agent_id === S.me.id && o.date === S.f.a.date), act = l.filter(o => o.status !== 'cancelled');
+      return `<div class="vh"><h1>Buyurtmalarim</h1></div>${reqsHtml()}<button class="btn pri big" data-a="oNew">+ Yangi buyurtma</button>
+        <div class="tools"><label class="fld"><span>Sana</span><input type="date" id="a_date" value="${esc(S.f.a.date)}"></label></div>
+        <p class="sumline"><span>Buyurtmalar: <b>${act.length}</b></span><span>Summa: <b>${fm(sum(act, o => o.total))}</b> so'm</span><span>Yetkazildi: <b>${act.filter(o => o.status === 'delivered').length}</b></span></p>
+        ${l.length ? `<div class="cards">${l.map(o => oCard(o)).join('')}</div>` : `<p class="empty">${S.f.a.date === today() ? 'Bugun' : 'Bu kunda'} buyurtma yo'q</p>`}`;
+    }
+    const f = S.f.o, l = ordersF(), act = l.filter(o => o.status !== 'cancelled'), shown = l.slice(0, 400);
+    const sv = S.role === 'supervisor';
+    return `<div class="vh"><h1>Buyurtmalar</h1>${sv ? '' : '<button class="btn pri" data-a="oNew">+ Yangi buyurtma</button>'}</div>${sv ? '' : reqsHtml() + lowStock()}
+      <div class="tools${f.open ? '' : ' folded'}"><div class="seg" role="group" aria-label="Davr">${[['today', 'Bugun'], ['yest', 'Kecha'], ['week', 'Shu hafta'], ['month', 'Shu oy']].map(([k, t]) => `<button data-a="oRange" data-id="${k}" class="${f.r === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      <button class="btn ftog" data-a="oFold" aria-expanded="${f.open ? 'true' : 'false'}">${f.open ? 'Filtrlarni yopish' : 'Filtrlar'}${[!f.r, f.st, f.ag, f.dr].filter(Boolean).length ? ` · ${[!f.r, f.st, f.ag, f.dr].filter(Boolean).length}` : ''}</button>
+      <label class="fld fold"><span>Dan</span><input type="date" id="o_from" value="${esc(f.from)}"></label><label class="fld fold"><span>Gacha</span><input type="date" id="o_to" value="${esc(f.to)}"></label>
+      <label class="fld fold"><span>Holat</span><select id="o_fst">${opts([['active', 'Jarayonda (yakunlanmagan)'], ...Object.entries(ST)], f.st, 'Barchasi')}</select></label>
+      <label class="fld fold"><span>Agent</span><select id="o_fag">${opts([...(sv ? [] : [['-', 'Agentsiz']]), ...staffBy('agent').filter(s => !sv || s.supervisor_id === S.me.id).map(s => [s.id, s.name])], f.ag, 'Barchasi')}</select></label>
+      <label class="fld fold"><span>Dostavshik</span><select id="o_fdr">${opts([['-', 'Biriktirilmagan'], ...staffBy('driver').map(s => [s.id, s.name])], f.dr, 'Barchasi')}</select></label>
+      <input type="search" id="o_q" value="${esc(f.q)}" placeholder="Mijoz, telefon yoki №" aria-label="Qidirish"><button class="btn" data-a="oMap">${f.map ? "Ro'yxat" : 'Xaritada'}</button></div>
+      ${S.sel.size ? `<div class="bulk"><b>Tanlandi: ${S.sel.size}</b><select id="bk_dr" aria-label="Dostavshik">${opts(staffBy('driver').map(s => [s.id, s.name]), '', 'Dostavshikni tanlang')}</select><button class="btn sm pri" data-a="oAssign">Biriktirish va tasdiqlash</button><button class="btn sm" data-a="oSelClear">Bekor</button></div>` : ''}
+      <p class="sumline"><span>Buyurtmalar: <b>${l.length}</b></span><span>Summa: <b>${fm(sum(act, o => o.total))}</b> so'm</span><span>Yetkazilgan: <b>${fm(sum(act.filter(o => o.status === 'delivered'), o => o.total))}</b></span><span>Yangi: <b>${l.filter(o => o.status === 'new').length}</b></span></p>
+      ${f.map ? oMapHtml(l) : l.length ? `<table class="stack"><thead><tr><th>${sv ? '' : `<input type="checkbox" data-a="oSelAll" aria-label="Hammasini tanlash"${shown.every(o => S.sel.has(o.id)) ? ' checked' : ''}>`}</th><th>№</th><th>Sana</th><th>Mijoz</th><th>Agent</th><th>Dostavshik</th><th class="n">Summa</th><th>Holat</th></tr></thead><tbody>
+      ${shown.map(o => `<tr class="click" data-a="oOpen" data-id="${esc(o.id)}"><td>${ACTIVE.includes(o.status) && !sv ? `<input type="checkbox" data-a="oSel" data-id="${esc(o.id)}" aria-label="Tanlash"${S.sel.has(o.id) ? ' checked' : ''}>` : ''}</td><td>${esc(o.no)}</td><td>${dFull(o.date)}</td><td><b>${esc(cName(o.client_id))}</b><br><small>${esc(itemsLine(o))}</small>${mMark(o)}</td><td>${o.agent_id ? esc(sName(o.agent_id)) : '<span class="mut">Ofis</span>'}</td><td>${o.driver_id ? esc(sName(o.driver_id)) : '<span class="mut">—</span>'}</td><td class="n">${fm(o.total)}</td><td>${badge(o.status)}${o.tmp ? '<br><small>Yozildi, ro\'yxat hali yangilanmagan</small>' : ''}${o.nophoto_reason ? ' <span class="bdg warn">Rasmsiz</span>' : ''}</td></tr>`).join('')}</tbody></table>${l.length > 400 ? '<p class="mut">Birinchi 400 tasi ko\'rsatildi: davrni toraytiring.</p>' : ''}`
+      : '<p class="empty">Tanlangan davrda buyurtma yo\'q</p>'}`;
+  },
+  after() {
+    if (S.role === 'agent' || !S.f.o.map) return;
+    const l = ordersF().filter(o => hasLL(M.clients.get(o.client_id) || {})), m = lmap('o_map', l.map(o => { const c = M.clients.get(o.client_id); return [+c.lat, +c.lng]; })); if (!m) return;
+    const r = L.canvas({ padding: .3 }), col = { new: '#e8a400', confirmed: '#1d2bd8', onway: '#7a3ff2', delivered: '#18a058', cancelled: '#8a8f98' };
+    for (const o of l) { const c = M.clients.get(o.client_id);
+      L.circleMarker([+c.lat, +c.lng], { renderer: r, radius: 7, color: '#fff', weight: 1.5, fillColor: col[o.status] || '#1d2bd8', fillOpacity: 1 })
+        .bindPopup(`<b>${esc(c.name)}</b><br>№ ${esc(o.no)} · ${esc(ST[o.status])} · ${fm(o.total)} so'm${o.agent_id ? '<br>Agent: ' + esc(sName(o.agent_id)) : ''}${o.driver_id ? '<br>Dostavshik: ' + esc(sName(o.driver_id)) : ''}`).addTo(m); }
+  },
+};
+// the orders of the list on a map, coloured by status
+function oMapHtml(l) {
+  const no = l.filter(o => !hasLL(M.clients.get(o.client_id) || {})).length;
+  return `<div id="o_map" class="lmap"></div><p class="mut" style="font-size:13px"><span style="color:#e8a400">●</span> Yangi · <span style="color:#1d2bd8">●</span> Tasdiqlangan · <span style="color:#7a3ff2">●</span> Yo'lda · <span style="color:#18a058">●</span> Yetkazildi · <span style="color:#8a8f98">●</span> Bekor qilingan${no ? ` · joylashuvi yo'q do'konlar: ${no} ta buyurtma` : ''}</p>`;
+}
+
+VIEWS.yetkazish = {
+  html() {
+    const act = S.f.d.tab === 'act', me = S.me.id, t0 = new Date(dayRange(today())[0]), r = routeOf(me);
+    const l = act ? pendingOf(me).sort((a, b) => (stopNo(me, a.client_id) ?? 1e4) - (stopNo(me, b.client_id) ?? 1e4) || String(M.clients.get(a.client_id)?.district || '').localeCompare(M.clients.get(b.client_id)?.district || '') || a.date.localeCompare(b.date))
+      : D.orders.filter(o => o.driver_id === me && o.status === 'delivered' && new Date(o.delivered_at) >= t0);
+    const goods = {}; for (const o of l) for (const i of itemsOf(o)) goods[i.product_id] = (goods[i.product_id] || 0) + +i.qty + +(i.bonus || 0);
+    // the goods to take back are stops of the same route: at one shop, the order and the return come one after the other
+    const rl = act ? retsOf(me) : [], cl = act ? colsOf(me) : [], sn = id => stopNo(me, id) ?? 1e4;
+    const jobs = [...l.map((x, i) => ({ k: 'o', x, i })), ...rl.map((x, i) => ({ k: 'r', x, i: 1e5 + i })), ...cl.map((x, i) => ({ k: 'c', x, i: 2e5 + i }))];
+    if (act) jobs.sort((a, b) => sn(a.x.client_id) - sn(b.x.client_id) || a.i - b.i);
+    return `<div class="vh"><h1>Yetkazish</h1></div><div class="tools"><div class="seg" role="group"><button data-a="dTab" data-id="act" class="${act ? 'on' : ''}">Yetkazilishi kerak</button><button data-a="dTab" data-id="done" class="${act ? '' : 'on'}">Bugun yetkazilgan</button></div></div>
+      <p class="sumline"><span>Buyurtmalar: <b>${l.length}</b></span><span>Summa: <b>${fm(sum(l, o => o.total))}</b> so'm</span>${act ? `<span>Mahsulot: <b>${esc(Object.entries(goods).map(([p, n]) => pShort(p) + ' × ' + fm(n)).join(', ') || '—')}</b></span>` : ''}${rl.length ? `<span>Qaytarib olish: <b>${rl.length}</b></span>` : ''}${cl.length ? `<span>Qarz yig'ish: <b>${cl.length}</b> · ${fm(sum(cl, x => x.amount))} so'm</span>` : ''}</p>
+      ${act && jobs.length ? routeHtml(me, true) : ''}
+      ${jobs.length ? `<div class="cards" style="margin-top:14px">${jobs.map(({ k, x: o }) => k === 'c' ? drvColCard(o, r ? stopNo(me, o.client_id) || 0 : null) : k === 'r' ? drvRetCard(o, r ? stopNo(me, o.client_id) || 0 : null)
+        : oCard(o, act ? `${pinLine(o.client_id)}<div class="acts">${o.status === 'confirmed' ? `<button class="btn" data-a="oOnway" data-id="${esc(o.id)}">Yo'lga chiqdim</button>` : ''}<button class="btn pri" data-a="dOpen" data-id="${esc(o.id)}">Yetkazildi</button></div>` : '', act && r ? stopNo(me, o.client_id) || 0 : null)).join('')}</div>`
+      : `<p class="empty">${act ? "Sizga biriktirilgan faol buyurtma yoki qaytarish yo'q" : "Bugun hali yetkazilmagan"}</p>`}${drvCar(me)}`;
+  },
+  after() { if (S.f.d.tab === 'act' && S.f.d.map) routeMap(S.me.id); },
+};
+
+/* order editor */
+function pickHtml() {
+  const d = S.od;
+  if (d.client_id) { const c = M.clients.get(d.client_id), dv = d.nd ? 0 : debtOf(d.client_id), pt = S.role === 'driver' ? null : ptOf(c), over = c?.debt_limit != null && dv > +c.debt_limit + 0.5;
+    return `<div class="chip"><div><b>${esc(c?.name || '—')}</b><small>${esc(cAddr(c))}${c?.phone ? ' · ' + esc(c.phone) : ''}</small>${pt ? `<small>Narx turi: ${esc(pt.name)}</small>` : ''}${!d.id && !d.ret && !d.pay && tmpOf(d.client_id) ? '<small class="grn"><b>Bu do\'konga hozirgina buyurtma yozildi</b> (ro\'yxat hali yangilanmagan)</small>' : ''}
+      ${dv > 0.5 ? `<small class="red">Qarzi: ${fm(dv)} so'm${c?.debt_limit != null ? ` · limit ${fm(c.debt_limit)}` : ''}</small>` : ''}${over && !d.ret ?`<small class="red"><b>Qarz limitdan oshgan${S.role === 'agent' ? ": buyurtma qabul qilinmaydi, avval qarzni undiring" : ''}</b></small>` : ''}</div>${d.ro ? '' : '<button class="btn sm" type="button" data-a="oPick" data-id="">O\'zgartirish</button>'}</div>`; }
+  return `<input type="search" id="o_cq" placeholder="Do'kon nomi, telefon yoki manzil" value="${esc(d.pick)}" autocomplete="off" aria-label="Mijozni qidirish"><div class="plist" id="o_clist">${clistHtml()}</div>`;
+}
+function clistHtml() {
+  const qq = S.od.pick.trim().toLowerCase(), ag = S.role === 'agent', day = isoDay(), pos = S.pos, MAX = 40;
+  // an agent picks only from its own shops (an order and a return); others as before
+  let l = D.clients.filter(c => !c.merged_into && (c.active !== false || (isBoss() && (S.od.ret || (S.od.pay && debtOf(c.id) > 0.5)))) && (isBoss() || isMine(c) || (!S.od.ret && !ag)) && (!qq || [c.name, c.firm, c.phone, c.address, c.landmark, c.contact, c.district].join(' ').toLowerCase().includes(qq)));
+  // the agent: their own first, then today's plan, then the nearest (by the phone's GPS), then the rest as they are
+  const plan = c => ag && cDays(c, S.me?.id).includes(day), far = c => pos && hasLL(c) ? distM(pos, c) : Infinity;
+  if (ag || pos) l = l.map((c, i) => [c, isMine(c), plan(c), far(c), i]).sort((a, b) => b[1] - a[1] || b[2] - a[2] || a[3] - b[3] || a[4] - b[4]).map(x => x[0]);
+  const km1 = m => m < 1000 ? `${m} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
+  const html = l.slice(0, MAX).map(c => { const dv = S.od.nd ? 0 : debtOf(c.id), m = far(c); return `<button type="button" data-a="oPick" data-id="${esc(c.id)}"><span><b>${esc(c.name)}</b>${plan(c) ? ' <span class="tag">Bugun</span>' : ''}${!S.od.ret && !S.od.pay && tmpOf(c.id) ? ' <span class="bdg ok">Buyurtma yozildi</span>' : ''}<br><small>${[esc(cAddr(c)), m < Infinity ? km1(m) : ''].filter(Boolean).join(' · ')}</small></span>${dv > 0.5 ? `<small class="red">${fm(dv)}</small>` : ''}</button>`; }).join('');
+  return html ? html + (l.length > MAX ? `<p class="mut" style="padding:10px 12px;margin:0">Yana ${l.length - MAX} ta: nomini yozing</p>` : '')
+    : '<p class="mut" style="padding:10px 12px;margin:0">Topilmadi. Yangi do\'konni «Mijozlar» bo\'limida qo\'shing.</p>';
+}
+// stock: the warehouse quantity instead of the price; cost (with stock): an editable purchase price, filled with the current cost
+function itemsHtml(list, { editPrice = false, ro = false, only = false, stock = false, cost = false, bonus = false, notes = null, brak = false, opt = false } = {}) {
+  const map = new Map(list.map(i => [i.product_id, i]));
+  const cid = S.od?.client_id, np = stock && !cost;
+  return `<div class="items">${D.products.filter(p => only ? map.has(p.id) : p.active || map.has(p.id)).map(p => { const it = map.get(p.id), qv = +it?.qty || 0, base = priceOf(p.id, cid), pr = it ? +it.price : base, s = D.stock.get(p.id);
+    // a saved line keeps its wholesale choice: on when it got wholesale; off when it could have and did not (or a price by hand)
+    const oc = opt && p.opt_price != null, och = !oc || !it?.price_kind ? '' : it.price_kind === 'optom' ? '1' : it.price_kind === 'qolda' || qv >= optMin(p.id, cid) ? '0' : '';
+    // a saved wholesale line, opened by whoever may write prices, keeps its wholesale price, the threshold it reached and its
+    // usual price (for that shop only)
+    const sv = oc && editPrice && it?.price_kind === 'optom' && it.base_price != null && it.opt_min != null ? ` data-sv="${+it.base_price}|${+it.opt_min}|${+it.reg_price || ''}|${esc(cid || '')}"` : '';
+    return `<div class="it${qv || +it?.bonus ? ' has' : ''}${np ? ' np' : ''}" data-p="${esc(p.id)}"${och ? ` data-opt="${och}"` : ''}${sv}><div class="it-n"><b>${esc(p.name)}</b><small>${brak ? `Brakda: ${fmq(D.rstock.get(p.id)?.b || 0)} ${esc(p.unit || 'dona')}` : stock ? `Omborda: ${fm(s ? s.in - s.out : 0)} ${esc(p.unit || 'dona')}` : `<span class="bp">${fm(only && it ? pr : base)}</span> so'm / ${esc(p.unit || 'dona')}`}</small>${stock || cost ? '' : `<small class="bn">${notes?.get(p.id) || ''}</small>`}${oc ? '<label class="ochk" hidden><input type="checkbox" class="oc"> <span></span></label><small class="oh"></small>' : ''}${bonus ? `<label class="bql">Bonus: <input class="bq" inputmode="numeric" aria-label="Bonus soni" value="${+it?.bonus || ''}" placeholder="0"></label>` : ''}</div>
+      ${np ? '' : cost ? `<input class="pr" inputmode="numeric" aria-label="Xarid narxi" placeholder="narx" value="${D.costs.get(p.id) ? fmi(D.costs.get(p.id)) : ''}">`
+        : `<input class="pr" inputmode="numeric" aria-label="Narx" value="${fmi(pr)}"${editPrice && !ro ? '' : ` readonly tabindex="-1"${pr % 1 ? ` data-v="${pr}"` : ''}`}>`}
+      <div class="step"><button type="button" data-a="qm" aria-label="Kamaytirish"${ro ? ' disabled' : ''}>−</button><input class="q" inputmode="numeric" aria-label="Soni" value="${qv || ''}" placeholder="0"${ro ? ' readonly' : ''}><button type="button" data-a="qp" aria-label="Ko'paytirish"${ro ? ' disabled' : ''}>+</button></div></div>`; }).join('')}</div>`;
+}
+const readItems = (keepZero = false) => { const bm = !!$('#o_bm')?.checked; return $$('.it', sbox).map(r => ({ product_id: r.dataset.p, qty: num($('.q', r).value), price: amt0($('.pr', r)?.value), ...(bm ? { bonus: num($('.bq', r)?.value) } : {}), ...(r.dataset.ou ? { opt: r.dataset.ou === '1' } : {}) })).filter(i => keepZero || i.qty > 0 || i.bonus > 0); };
+// the wholesale choice on each line of the order being written: offered once the line reaches its threshold (on by itself;
+// the agent may turn it off and sell at the usual price), a hint while it does not; the price follows the choice, unless
+// the office wrote its own by hand
+function optSync() {
+  if (!S.od || S.od.ro || S.od.ret || S.dl || !HAS.opt) return;
+  const cid = S.od.client_id, near = (a, b) => b != null && Math.abs(a - b) < 0.005, nbs = n => (fm(n) + " so'm").replace(/ /g, '\u00a0');
+  for (const r of $$('.it', sbox)) {
+    const oc = $('.oc', r); if (!oc) continue;
+    // a kept line (see itemsHtml) of the same shop; below its threshold in the owner's fix of a delivered order it goes back to
+    // its own usual price, as the delivery would have
+    const pid = r.dataset.p, pi = $('.pr', r), s0 = r.dataset.sv?.split('|'), sv = s0 && s0[3] === cid ? s0.slice(0, 3).map(Number) : null;
+    const base = sv && sv[2] && S.od.o?.status === 'delivered' ? sv[2] : priceOf(pid, cid);
+    const v = sv ? sv[0] : cid ? optOf(pid, cid) : null, x = optPick(num($('.q', r).value), sv ? sv[1] : optMin(pid, cid), v, base, r.dataset.opt);
+    oc.parentElement.hidden = !x.ok; oc.checked = x.use; oc.nextElementSibling.textContent = v != null ? `Optom narx: ${nbs(v)}` : '';
+    $('.oh', r).textContent = x.need ? `Yana ${fm(x.need)} ${M.products.get(pid)?.unit || 'dona'} — optom: ${nbs(v)}` : '';
+    if (v == null) delete r.dataset.ou; else r.dataset.ou = x.use ? '1' : '0';
+    // the price moves only when the choice, the shop's price or the wholesale price changed (a price typed by hand stays)
+    const key = `${x.use ? 1 : 0}|${base}|${v}`; if (!pi || r.dataset.ak === key) continue;
+    r.dataset.ak = key;
+    const cur = amt0(pi.dataset.v ?? pi.value);
+    if (pi.readOnly || near(cur, r.dataset.ap == null ? null : +r.dataset.ap) || near(cur, base) || near(cur, v)) {
+      pi.value = fmi(x.price); if (x.price % 1) pi.dataset.v = x.price; else pi.removeAttribute('data-v'); r.dataset.ap = x.price;
+      const bp = $('.bp', r); if (bp) bp.textContent = fm(x.price);
+    }
+  }
+}
+function recalc() {
+  optSync();
+  let t = 0; const pc = promoCtx();
+  if (pc) t = promoShow(pc);
+  else for (const r of $$('.it', sbox)) { const qv = num($('.q', r).value), pi = $('.pr', r); r.classList.toggle('has', qv !== 0); t += qv * (amt0(pi?.dataset.v ?? pi?.value) || 0); } // data-v: a price with tiyins, shown rounded
+  const el = $('#o_tot'); if (el) el.textContent = fm(t);
+  const rest = $('#d_rest'); if (rest) { const r = t - (amt0($('#pc')?.value) || 0) - (amt0($('#pt')?.value) || 0) - (amt0($('#pk')?.value) || 0);
+    rest.innerHTML = r > 0.5 ? `Qarzga qoladi: <b class="red">${fm(r)} so'm</b>` : r < -0.5 ? `Ortiqcha to'lov (eski qarzga): <b class="grn">${fm(-r)} so'm</b>` : '<b class="grn">To\'liq to\'landi</b>'; }
+  return t;
+}
+function orderSheet(id, preset = {}) {
+  const o = id ? D.orders.find(x => x.id === id) : null, ag = S.role === 'agent';
+  // only the owner changes an order with something given by permission; a supervisor only reads
+  const lockM = !!o?.manual && S.role === 'operator';
+  // a delivered order is fixed only by the owner, with a reason (the operator and the rest only read it)
+  const ro = (ag && !!o && (o.status !== 'new' || o.agent_id !== S.me.id)) || S.role === 'supervisor' || lockM || (!!o && o.status === 'delivered' && !isRahbar());
+  // the prices of the window come from these lists. The office sends the price it sees, so they must be up to date; an
+  // agent's price is worked out by the server: the lists of the morning are enough (unless he may write prices himself),
+  // and a new order needs no promotions or wholesale terms (a written one does: it is sent back with what it was given)
+  const again = () => orderSheet(id, preset), own = ag && !D.settings.agent_price, pl = ['ref', ...(own && !o ? [] : ['opt', 'promo']), 'products', 'clients'];
+  if (!tmpWait(o, again) || (!ro && !ready(again, own ? [] : pl, own ? pl : []))) return;
+  S.od = { id: o?.id || '', client_id: o?.client_id || preset.client_id || '', pcid: o?.client_id || preset.client_id || '', pick: '', ro, req: o ? '' : preset.req || '', o };
+  const oldO = !!o && itemsOf(o).length > 0 && !itemsOf(o).some(i => i.base_price != null); // written before promotions: stays without them
+  const editPrice = !ag || !!D.settings.agent_price, pOn = HAS.promo && !ro && !oldO;
+  // on screen the price before discounts (the line keeps it); a saved order shows what it got; an agent who cannot set
+  // prices gets today's price from the server, so they see that one
+  const lines = itemsOf(o).map(i => ({ ...i, price: ro ? i.price : !editPrice ? priceOf(i.product_id, o.client_id) : i.base_price ?? i.price }));
+  openSheet(`${shHead(o ? 'Buyurtma ' + o.no : 'Yangi buyurtma')}<div class="sh-b">
+    ${o ? `<div>${badge(o.status)}</div>` : ''}
+    <div class="fld"><span>Mijoz</span><div class="pick" id="o_pick">${pickHtml()}</div></div>
+    <div class="row2"><label class="fld"><span>Sana</span><input type="date" id="o_date" value="${esc(o?.date || today())}"${S.role === 'agent' && !(o?.date < today()) ? ` min="${today()}"` : ''}${ro ? ' readonly' : ''}></label>
+    ${isBoss() ? `<label class="fld"><span>Holat</span><select id="o_st"${ro || o?.status === 'delivered' ? ' disabled' : ''}>${opts(Object.entries(ST).filter(([k]) => (k !== 'delivered' && k !== 'cancelled') || o?.status === k), o?.status || 'new')}</select></label>` : ''}</div>
+    ${isBoss() ? `<div class="row2"><label class="fld"><span>Agent</span><select id="o_ag"${ro ? ' disabled' : ''}>${opts(staffBy('agent').map(s => [s.id, s.name]), o?.agent_id || '', "Mijozning agenti")}</select></label><label class="fld"><span>Dostavshik</span><select id="o_dr"${ro ? ' disabled' : ''}>${opts(staffBy('driver').map(s => [s.id, s.name]), o ? o.driver_id || '' : M.clients.get(preset.client_id)?.driver_id || '', 'Biriktirilmagan')}</select></label></div>` : ''}
+    <div class="fld"><span>Mahsulotlar</span>${itemsHtml(lines, { editPrice, ro, bonus: pOn && isBoss(), notes: ro ? savedNotes(o) : null, opt: HAS.opt && !ro && !oldO })}</div>
+    ${HAS.promo ? `<div id="o_promo" class="promo" aria-live="polite">${ro ? savedPromo(o) : ''}</div>${pOn ? promoCtl(o) : ''}` : ''}${lockM ? '<p class="note" style="margin:0">Bu buyurtmada ruxsat bilan chegirma yoki bonus bor: uni faqat rahbar o\'zgartiradi yoki o\'chiradi.</p>' : ''}
+    ${S.od.req ? `<p class="note" style="margin:0">Telegram'dan xabar: «${esc(preset.note || '')}». Mahsulotlarni shunga qarab kiriting; saqlangach, do'konga «Buyurtmangiz yozildi» xabari boradi.</p>` : ''}
+    <label class="fld"><span>Izoh</span><textarea id="o_note" rows="2"${ro ? ' readonly' : ''}>${esc(o?.note || (preset.req ? 'Telegram: ' + (preset.note || '') : ''))}</textarea></label>
+    ${o?.status === 'cancelled' && o.cancel_reason ? `<p class="note red">Bekor qilish sababi: ${esc(o.cancel_reason)}</p>` : ''}
+    ${o?.fix_note ? `<p class="note">Rahbar tuzatgan: ${esc(o.fix_note)}</p>` : ''}
+    ${o?.status === 'delivered' && !ro ? `<label class="fld"><span>Tuzatish sababi (majburiy)</span><input id="o_fix" placeholder="Nega o'zgartirilyapti"></label><p class="mut" style="margin:-6px 0 0;font-size:13px">Yetkazilgan buyurtma: o'zgarish sababi va avvalgi miqdorlar jurnalga yoziladi. Mol qaytgan bo'lsa, «Qaytarish» yozing.</p>` : ''}
+    ${o?.photo_visit ? '<div class="fld"><span>Topshirish rasmi</span><div class="phbox" id="o_ph"><small class="mut">Yuklanmoqda…</small></div></div>' : ''}
+    ${o?.nophoto_reason ? `<p class="note">Ofis rasmsiz yopdi${o.delivered_by ? ': ' + esc(sName(o.delivered_by)) : ''}. Sababi: ${esc(o.nophoto_reason)}</p>` : ''}
+    ${o ? `<p class="mut" style="font-size:13px;margin:0">Yaratildi: ${tm(o.created_at)}${o.created_by ? ' · ' + esc(sName(o.created_by)) : ''}${o.updated_at ? `<br>Oxirgi o'zgarish: ${tm(o.updated_at)}${o.updated_by ? ' · ' + esc(sName(o.updated_by)) : ''}` : ''}${o.delivered_at ? `<br>Yetkazildi: ${tm(o.delivered_at)}${o.delivered_by ? ' · ' + esc(sName(o.delivered_by)) : ''}` : ''}</p>` : ''}
+  </div><div class="sh-f"><span class="tot">Jami: <b id="o_tot">0</b> so'm</span>
+    ${o && isBoss() && o.status !== 'delivered' && !lockM ? `<button class="btn danger" data-a="oDel" data-id="${esc(o.id)}">O'chirish</button>` : ''}
+    ${o && ((ag && !ro && o.status === 'new') || (isBoss() && !lockM && ACTIVE.includes(o.status)) || (isRahbar() && o.status === 'delivered')) ? `<button class="btn danger" data-a="oCancel" data-id="${esc(o.id)}">Bekor qilish</button>` : ''}
+    ${o && isBoss() && ACTIVE.includes(o.status) ? `<button class="btn" data-a="dOpen" data-id="${esc(o.id)}">Yetkazildi…</button>` : ''}
+    ${o && o.status === 'delivered' && (isBoss() || (ag && o.agent_id === S.me.id)) ? `<button class="btn" data-a="oRet" data-id="${esc(o.id)}">Qaytarish</button>` : ''}
+    ${ro ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="oSave">Saqlash</button>`}</div>`);
+  if (o?.bonus_manual && !ro) $('.items', sbox)?.classList.add('bm');
+  recalc();
+  if (o?.photo_visit) sb.from('visits').select('*').eq('id', o.photo_visit).maybeSingle().then(({ data: v }) => { const el = $('#o_ph'); if (!el) return;
+    el.innerHTML = v?.photo ? `<img data-ph="${esc(v.photo)}" alt="Topshirish rasmi"><small>${tm(v.at)} · ${esc(sName(v.staff_id))}<br>${vBadge(v)}</small>`
+      : v ? `<small class="mut">${v.phash ? "Rasm joy bo'shatish uchun o'chirilgan." : 'Rasmsiz'}<br>${tm(v.at)} · ${esc(sName(v.staff_id))}</small> ${vBadge(v)}` : '<small class="mut">Rasm topilmadi</small>'; fillPhotos(); });
+}
+async function oSave(btn) {
+  const d = S.od, items = readItems();
+  if (!d.client_id) return toast('Mijozni tanlang', 1);
+  if (items.some(i => Number.isNaN(i.price))) return toast("Narxni to'g'ri yozing: masalan 12000 yoki 12 000", 1);
+  if (!items.length) return toast('Kamida bitta mahsulot sonini kiriting', 1);
+  // seen: the version this window showed; if someone changed the order since, the server refuses (no silent overwrite)
+  const dt = $('#o_date').value || today(), p = { id: d.id || null, client_id: d.client_id, date: S.role === 'agent' && !d.id && dt < today() ? today() : dt, items, note: $('#o_note').value.trim(), ...(d.id && d.o ? { seen: d.o.updated_at || d.o.created_at } : {}) };
+  if ($('#o_fix')) { p.reason = $('#o_fix').value.trim(); if (!p.reason) { $('#o_fix').focus(); return toast('Tuzatish sababini yozing', 1); } }
+  if (isBoss()) Object.assign(p, { agent_id: $('#o_ag').value, driver_id: $('#o_dr').value, status: $('#o_st').value });
+  const pf = promoForm();
+  if (pf) {
+    if (pf.disc_pct < 0 || pf.disc_pct >= 100) return toast("Chegirma 0 dan 100 foizgacha bo'lsin", 1);
+    if (isBoss() && (pf.disc_pct > 0 || pf.promos.length || pf.bonus_manual) && !pf.manual_note) { $('#o_mn')?.focus(); return toast('Chegirma yoki bonus nega berilganini izohda yozing', 1); }
+    Object.assign(p, pf);
+  }
+  await busy(btn, async () => {
+    // for a shop's Telegram message the order is written and the message closed in one step (never two orders for it)
+    const oid = await (d.req ? q(sb.rpc('order_from_request', { rid: d.req, p: { ...p, rid: nid() } })) : rpcOnce('save_order', p));
+    // it is in the database: the list shows it at once, even if it cannot be read again now
+    if (typeof oid === 'string') tmpOrder({ ...(d.o || { status: 'new', created_at: new Date().toISOString(), created_by: S.me.id, driver_id: null }), id: oid, client_id: p.client_id, date: p.date, note: p.note, total: recalc(), order_items: items.map(i => ({ ...i })),
+      ...(isBoss() ? { agent_id: p.agent_id || M.clients.get(p.client_id)?.agent_id || null, driver_id: p.driver_id || null, status: p.driver_id && (p.status || 'new') === 'new' ? 'confirmed' : p.status || d.o?.status || 'new' } : { agent_id: d.o?.agent_id || S.me.id }) });
+    if (d.req) notifyShop('request', d.req, d.client_id);
+    if (S.role === 'agent' && !d.id && p.date !== S.f.a.date) S.f.a.date = p.date;
+    closeSheet(); toast(d.id ? 'Buyurtma saqlandi' : 'Buyurtma yozildi'); render(); await saved('orders', 'debts', 'stock', ...(d.req ? ['reqs'] : [])); render();
+  });
+}
+
+/* delivery: what was handed over, the money taken, and a live photo as proof */
+function deliverSheet(id) {
+  const o = D.orders.find(x => x.id === id); if (!tmpWait(o, () => deliverSheet(id))) return;
+  const c = M.clients.get(o.client_id), dv = debtOf(o.client_id), need = S.role === 'driver' && D.settings.photo_deliver !== false;
+  S.dl = { id, visit: null, path: null, pos: null, need, o };
+  S.dl.h = geo.watch(p => { if (S.dl) S.dl.pos = p; }, () => { });
+  S.ph = { live: false, photo: null, lines: () => [`${c?.name || ''} · ${tm(Date.now())}`, `${S.me.name} · ${o.no}${gpsLine(S.dl?.pos)}`] };
+  S.onClose = () => { geo.clear(S.dl?.h); cam.close(); S.dl = null; S.ph = null; };
+  openSheet(`${shHead('Yetkazish · ' + o.no)}<div class="sh-b">
+    <div class="chip"><div><b>${esc(c?.name || '—')}</b><small>${esc(cAddr(c))}</small>${c?.phone ? `<small>Tel: ${telA(c.phone)}</small>` : ''}${dv > 0.5 ? `<small class="red">Oldingi qarzi: ${fm(dv)} so'm</small>` : ''}</div></div>
+    <div class="fld"><span>${need ? 'Topshirish rasmi (majburiy)' : 'Topshirish rasmi'} — faqat kamerada shu zahoti</span><div class="cam" id="ph_cam"></div></div>
+    ${isBoss() && D.settings.photo_deliver !== false ? `<div class="fld"><label for="d_np">Rasm olinmasa — sababi (majburiy)</label><select id="d_np">${opts(NPR.map(x => [x, x]), '', 'Sababni tanlang')}</select><input id="d_npo" maxlength="250" placeholder="Qanday sabab? (majburiy)" aria-label="Boshqa sabab" hidden></div>` : ''}
+    <div class="fld"><span>Topshirilgan miqdor (o'zgargan bo'lsa tuzating)</span>${itemsHtml(itemsOf(o), { only: true, notes: savedNotes(o) })}</div>
+    ${HAS.promo ? `<div id="o_promo" class="promo" aria-live="polite"></div>${o.manual ? `<p class="mut" style="margin:0;font-size:13px">${savedPromo(o)}</p>` : ''}` : ''}
+    <div class="fld"><span>Olingan pul</span><div class="pays">
+      <label class="fld"><span>Naqd</span><input id="pc" inputmode="numeric" placeholder="0"></label>
+      ${isBoss() ? `<label class="fld"><span>O'tkazma</span><input id="pt" inputmode="numeric" placeholder="0"></label>
+      <label class="fld"><span>Click / Payme</span><input id="pk" inputmode="numeric" placeholder="0"></label>` : ''}</div>
+      ${isBoss() ? '' : `<p class="mut" style="margin:6px 0 0;font-size:13px">O'tkazma yoki Click bo'lsa, izohga yozing: ofis pul bankka tushganda kiritadi.</p>`}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" type="button" data-a="dAllCash">Hammasi naqd</button><button class="btn sm" type="button" data-a="dAllDebt">Hammasi qarzga</button></div>
+    <p id="d_rest" style="margin:0"></p>
+    <label class="fld"><span>Izoh</span><textarea id="o_note" rows="2">${esc(o.note || '')}</textarea></label></div>
+    <div class="sh-f"><span class="tot">Jami: <b id="o_tot">0</b> so'm</span><button class="btn danger" data-a="oCancel" data-id="${esc(o.id)}">Bekor qilish</button><button class="btn pri" data-a="dSave">Yetkazildi</button></div>`);
+  phRender(); recalc();
+}
+async function dSave(btn) {
+  const d = S.dl, o = D.orders.find(x => x.id === d.id), items = readItems(true), ph = S.ph?.photo;
+  if (!items.some(i => i.qty > 0) && !(o.bonus_manual && itemsOf(o).length)) return toast("Miqdor kiritilmagan. Buyurtma bekor bo'lsa, «Bekor qilish»ni bosing", 1);
+  if (d.need && !ph && !d.visit) return toast('Topshirish rasmini oling: «Kamerani ochish»', 1);
+  // the office without a photo: a reason (with «Boshqa», its own words)
+  let np = '';
+  if (isBoss() && D.settings.photo_deliver !== false && !ph && !d.visit) {
+    const s = $('#d_np')?.value || '';
+    np = npOf(s, ($('#d_npo')?.value || '').trim());
+    if (!np) { $(s === 'Boshqa' ? '#d_npo' : '#d_np')?.focus(); return toast(s === 'Boshqa' ? '«Boshqa»: qanday sabab — yozing' : 'Rasm olinmagan: sababini tanlang', 1); }
+  }
+  const pays = { cash: amt0($('#pc').value), transfer: amt0($('#pt')?.value), click: amt0($('#pk')?.value) };
+  if (Object.values(pays).some(v => !Number.isFinite(v))) return toast("Summani to'g'ri yozing: masalan 500000 yoki 500 000", 1);
+  // more than ordered is a new order (the server refuses it too)
+  const over = isBoss() ? null : items.find(i => i.qty > (+itemsOf(d.o).find(x => x.product_id === i.product_id)?.qty || 0));
+  if (over) return toast(`«${pShort(over.product_id)}»: buyurtmada ${fm(+itemsOf(d.o).find(x => x.product_id === over.product_id)?.qty || 0)} ta. Ko'prog'iga yangi buyurtma yozing`, 1);
+  if (Object.values(pays).some(v => v < 0)) return toast("To'lov manfiy bo'lishi mumkin emas", 1);
+  await busy(btn, async () => {
+    if (ph && !d.visit) {
+      if (!d.path) d.path = await uploadPhoto(ph);
+      const p = d.pos;
+      d.visit = await addRow('visits', { client_id: o.client_id, kind: 'delivery', order_id: o.id, lat: p?.lat ?? null, lng: p?.lng ?? null, accuracy: p ? Math.round(p.acc) : null, photo: d.path, phash: ph.bits });
+      // kept: if the next step fails, a retry reuses this photo instead of tripping the "photo already used" check
+    }
+    const sent = d.sent; d.sent = true;
+    try { await q(sb.rpc('deliver_order', { p: { id: o.id, seen: d.o.updated_at || d.o.created_at, items: items.map(i => ({ product_id: i.product_id, qty: i.qty })), pays, note: $('#o_note').value.trim(), visit_id: d.visit, ...(np ? { nophoto_reason: np } : {}) } })); }
+    catch (e) { // pressed again after a lost answer: the first sending delivered it
+      const x = sent && (await sb.from('orders').select('status, delivered_by').eq('id', o.id).maybeSingle()).data;
+      if (!(x && x.status === 'delivered' && x.delivered_by === S.me?.id)) throw e;
+    }
+    notifyShop('order', o.id, o.client_id);
+    tmpOrder({ ...o, status: 'delivered', delivered_at: new Date().toISOString(), delivered_by: S.me.id, total: recalc(), order_items: itemsOf(o).map(i => ({ ...i, qty: items.find(x => x.product_id === i.product_id)?.qty ?? i.qty })), nophoto_reason: np || null });
+    closeSheet(); toast(`Yetkazildi: ${o.no}`); render(); await saved('orders', 'debts', 'visits', 'pays', 'cash', 'stock'); render();
+  });
+}
+function cancelSheet(id) {
+  const o = D.orders.find(x => x.id === id); S.onClose?.(); S.onClose = null;
+  openSheet(`${shHead('Buyurtmani bekor qilish')}<div class="sh-b"><p style="margin:0"><b>${esc(cName(o.client_id))}</b> · ${esc(o.no)} · ${fm(o.total)} so'm</p>
+    ${o.status === 'delivered' ? `<p class="note" style="margin:0">Yetkazilgan buyurtma bekor qilinsa, mollar omborga qaytgan hisoblanadi va do'kon qarzi kamayadi; olingan to'lovlar qoladi. Faqat xato yozilgan bo'lsa bekor qiling; mol qaytsa — «Qaytarish» yozing.</p>` : ''}
+    <label class="fld"><span>Sababi</span><select id="cr">${opts(rsn('cancel').map(x => [x, x]), rsn('cancel')[0])}</select></label>
+    <label class="fld"><span>Izoh</span><textarea id="crn" rows="2"></textarea></label></div>
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Ortga</button><button class="btn pri" data-a="oCancelSave" data-id="${esc(o.id)}">Bekor qilish</button></div>`);
+}
+export { vBadge, visitRow, ckOpen, ckRender, ckList, ckSave, ST, ACTIVE, badge, pShort, itemsOf, debtOf, telA, navLinks, staffBy, setRange, ordersF, pickHtml, clistHtml, itemsHtml, readItems, recalc, orderSheet, oSave, deliverSheet, dSave, cancelSheet };

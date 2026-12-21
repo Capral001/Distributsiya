@@ -1,0 +1,65 @@
+import { $, esc, today, dFull, opts, S, D, M, VIEWS } from './base.js';
+import { sb, isBoss, sName, cName, errText, q, openSheet, shHead, busy, ready } from './core.js';
+import { fileSheet } from './reports.js';
+// equipment standing at a shop, on its card
+function eqOfShop(cid, give) {
+  const l = D.equip.filter(e => e.client_id === cid && e.state !== 'off'); if (!l.length && !give) return '';
+  return `<div class="fld"><span>Jihozlar</span><div>${l.length ? '' : '<span class="mut">Berilmagan</span>'}${l.map(e => `${isBoss() ? `<a href="#jihoz" data-a="eqOpen" data-id="${esc(e.id)}">` : ''}<b>${esc(e.name)}</b>${isBoss() ? '</a>' : ''}${e.serial ? ` <small>№ ${esc(e.serial)}</small>` : ''} <span class="bdg ${EQS[e.state][0]}">${EQS[e.state][1]}</span>${e.since ? ` <small class="mut">${dFull(e.since)} dan</small>` : ''}`).join('<br>')}${give ? ` <button class="btn sm" data-a="eqGive" data-id="${esc(cid)}">Jihoz berish</button>` : ''}</div></div>`;
+}
+/* ---------- equipment given to shops (stage 9) ---------- */
+const EQS = { ok: ['ok', 'Soz'], broken: ['bad', 'Buzilgan'], lost: ['bad', "Yo'qolgan"], off: ['', 'Hisobdan chiqarilgan'] };
+const eqWhere = e => e.client_id ? cName(e.client_id) : 'Omborda';
+S.f.eq = { q: '', where: '', st: '' };
+VIEWS.jihoz = {
+  html() {
+    const f = S.f.eq, ql = f.q.trim().toLowerCase(), live = D.equip.filter(e => e.state !== 'off');
+    const l = D.equip.filter(e => (!f.where || (f.where === 'wh' ? !e.client_id : !!e.client_id)) && (f.st ? e.state === f.st : e.state !== 'off')
+      && (!ql || [e.name, e.serial, eqWhere(e)].some(v => (v || '').toLowerCase().includes(ql))));
+    const bad = live.filter(e => e.state === 'broken' || e.state === 'lost').length;
+    return `<div class="vh"><h1>Jihozlar</h1><button class="btn" data-a="eqXls">Excel'ga</button><button class="btn pri" data-a="eqNew">+ Jihoz</button></div>
+      <section class="kpis"><div class="kpi"><span>Do'konlarda</span><b class="acc">${live.filter(e => e.client_id).length}</b><small>${new Set(live.filter(e => e.client_id).map(e => e.client_id)).size} ta do'konda</small></div>
+      <div class="kpi"><span>Omborda</span><b>${live.filter(e => !e.client_id).length}</b></div><div class="kpi"><span>Buzilgan yoki yo'qolgan</span><b class="${bad ? 'red' : ''}">${bad}</b></div></section>
+      <div class="tools"><input type="search" id="eq_q" value="${esc(f.q)}" placeholder="Nomi, seriya raqami yoki do'kon" aria-label="Qidirish">
+        <select id="eq_w" aria-label="Qayerda">${opts([['shop', "Do'konlarda"], ['wh', 'Omborda']], f.where, 'Hamma joyda')}</select>
+        <select id="eq_st" aria-label="Holat">${opts(Object.entries(EQS).map(([k, v]) => [k, v[1]]), f.st, "Hisobdagilar (hammasi)")}</select></div>
+      ${l.length ? `<table class="stack"><thead><tr><th>Jihoz</th><th>Seriya raqami</th><th>Qayerda</th><th>Qachondan</th><th>Holat</th></tr></thead><tbody>
+      ${l.map(e => `<tr class="click" data-a="eqOpen" data-id="${esc(e.id)}"><td><b>${esc(e.name)}</b>${e.note ? `<br><small class="mut">${esc(e.note)}</small>` : ''}</td><td>${esc(e.serial || '—')}</td><td>${esc(eqWhere(e))}</td><td>${e.since ? dFull(e.since) : '—'}</td><td><span class="bdg ${EQS[e.state][0]}">${EQS[e.state][1]}</span></td></tr>`).join('')}</tbody></table>`
+      : `<p class="empty">${D.equip.length ? 'Topilmadi' : "Hali jihoz yozilmagan: «+ Jihoz» bilan qo'shing yoki do'kon kartasida «Jihoz berish»ni bosing"}</p>`}
+      <p class="mut" style="font-size:13px">Do'konlarga berilgan muzlatkich, kuler, stellaj va boshqa jihozlar: qaysi biri qayerda, qachondan va holati. Har bir ko'chirish tarixda qoladi. Agent va dostavshik do'kon kartasida shu do'kondagi jihozlarni ko'radi.</p>`;
+  },
+};
+// one sheet for a new piece of equipment (cid: given straight to that shop) and for an existing one: its data, a move, its history
+function eqSheet(id, cid = '') {
+  if (id && isBoss() && !ready(() => eqSheet(id, cid), ['eq'])) return;
+  const e = id ? D.equip.find(x => x.id === id) : { name: '', serial: '', state: 'ok', note: '', client_id: cid || null }; if (!e) return;
+  const where = e.client_id ? [[e.client_id, cName(e.client_id)]] : [];
+  openSheet(`${shHead(id ? e.name : 'Yangi jihoz')}<div class="sh-b">
+    <div class="row2"><label class="fld"><span>Nomi</span><input id="eq_n" value="${esc(e.name)}" placeholder="masalan: Muzlatkich Ake 300 L"></label><label class="fld"><span>Seriya raqami</span><input id="eq_s" value="${esc(e.serial || '')}"></label></div>
+    <div class="row2"><label class="fld"><span>Holati</span><select id="eq_state">${opts(Object.entries(EQS).map(([k, v]) => [k, v[1]]), e.state)}</select></label><label class="fld"><span>Izoh</span><input id="eq_note" value="${esc(e.note || '')}"></label></div>
+    ${id ? `<p style="margin:0">Hozir: <b>${esc(eqWhere(e))}</b>${e.since ? `, ${dFull(e.since)} dan` : ''}</p>
+      <div class="fld"><span>Ko'chirish</span><input id="eq_cq" placeholder="Do'kon nomi, manzil yoki telefon bo'yicha qidirish"${e.client_id ? '' : ''}>
+        <select id="eq_c">${opts(e.client_id ? [['-', 'Omborga qaytarish']] : [], '', e.client_id ? 'Qayerga — tanlang' : "Do'konni qidiring")}</select></div>
+      <div class="row2"><label class="fld"><span>Sana</span><input type="date" id="eq_d" value="${today()}" max="${today()}"></label><label class="fld"><span>Ko'chirish izohi</span><input id="eq_mn" placeholder="masalan: do'kon yopildi"></label></div>
+      <div><button class="btn" data-a="eqMove" data-id="${esc(id)}">Ko'chirish</button></div>
+      <div class="fld"><span>Tarix</span><div id="eq_hist" class="mut">Yuklanmoqda…</div></div>`
+    : `<div class="fld"><span>Qayerda</span><input id="eq_cq" placeholder="Do'kon nomi bo'yicha qidirish (bo'sh — omborda)"><select id="eq_c">${opts(where, e.client_id || '', 'Omborda')}</select></div>
+      <label class="fld"><span>Qachondan</span><input type="date" id="eq_d" value="${today()}" max="${today()}"></label>`}</div>
+    <div class="sh-f">${id && S.role === 'rahbar' ? `<button class="btn danger" data-a="eqDel" data-id="${esc(id)}">O'chirish</button>` : ''}<span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="eqSave" data-id="${esc(id || '')}">Saqlash</button></div>`);
+  if (id) eqHist(id);
+}
+async function eqHist(id) {
+  try {
+    const l = await q(sb.from('equipment_moves').select('*').eq('equipment_id', id).order('date', { ascending: false }).order('created_at', { ascending: false }));
+    const box = $('#eq_hist'); if (!box) return;
+    const st = k => EQS[k]?.[1] || k || '';
+    box.innerHTML = l.length ? `<table class="stack"><thead><tr><th>Sana</th><th>Qayerdan</th><th>Qayerga</th><th>Holat</th><th>Izoh</th><th>Kim</th></tr></thead><tbody>${l.map(m => `<tr><td>${dFull(m.date)}</td><td>${m.from_client ? esc(cName(m.from_client)) : 'Ombor'}</td><td>${m.to_client ? esc(cName(m.to_client)) : 'Ombor'}</td><td>${esc(st(m.state))}</td><td>${esc(m.note || '')}</td><td>${m.created_by ? esc(sName(m.created_by)) : '—'}</td></tr>`).join('')}</tbody></table>` : "Yozuv yo'q";
+  } catch (e) { const box = $('#eq_hist'); if (box) box.textContent = errText(e); }
+}
+async function eqXls(btn) {
+  await busy(btn, async () => {
+    const { xlsx } = await import('./xlsx.js');
+    const rows = [['Jihoz', 'Seriya raqami', 'Qayerda', 'Agent', 'Qachondan', 'Holat', 'Izoh'], ...D.equip.map(e => { const c = e.client_id ? M.clients.get(e.client_id) : null; return [e.name, e.serial || '', eqWhere(e), c?.agent_id ? sName(c.agent_id) : '', e.since ? dFull(e.since) : '', EQS[e.state][1], e.note || '']; })];
+    fileSheet(await xlsx([{ name: 'Jihozlar', rows }]), `Jihozlar_${today()}.xlsx`);
+  });
+}
+export { eqOfShop, EQS, eqWhere, eqSheet, eqXls };
