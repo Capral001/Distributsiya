@@ -89,7 +89,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v28';
+const VER = 'dist-v29';
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
@@ -4957,9 +4957,20 @@ function watchAlert() {
   const out = [];
   if (w.backup_h == null || +w.backup_h > 36) out.push(['new', w.backup_h == null ? 'Zaxira nusxa haqida xabar yo\'q' : `Zaxira nusxa ${Math.floor(+w.backup_h)} soatdan beri olinmagan`]);
   else if (+w.backup_mb >= 70) out.push(['explained', `Zaxira fayli katta: ${String(w.backup_mb).replace('.', ',')} MB (GitHub 100 MB dan kattasini olmaydi)`]);
+  out.push(...chkAlert(w));
   if (+w.errors) out.push(['explained', `Telefonlarda ${w.errors} ta xato (oxirgi 24 soat)`]);
   if (+w.deleted) out.push(['explained', `${w.deleted} ta hujjat o'chirilgan (oxirgi 7 kun)`]);
   return out.map(([c, t]) => `<a class="iss-al iss-${c}" href="#nazorat"><b>${esc(t)}</b></a>`).join('');
+}
+// the nightly check (0029): red when it found a red problem or has not run for 36 hours, yellow for a yellow one.
+// A database before 28 has no "check": nothing is said.
+function chkAlert(w) {
+  const c = w.check; if (!c) return [];
+  if (+c.h > 36) return [['new', c.note ? "Tungi tekshiruv hali bir marta ham o'tmagan" : `Tungi tekshiruv ${Math.floor(+c.h)} soatdan beri o'tmagan`]];
+  if (c.note) return [];   // the update's start line, less than 36 hours old: the first night has not come yet
+  const out = +c.red ? [['new', `Tungi tekshiruv: ${c.red} ta qizil muammo`]] : +c.yellow ? [['explained', `Tungi tekshiruv: ${c.yellow} ta ogohlantirish`]] : [];
+  if (+c.tried > +c.sent) out.push(['explained', "Tungi tekshiruv xabari Telegram'ga yetmadi"]);   // linked owners Telegram refused
+  return out;
 }
 async function watchTick() {
   if (document.hidden || !HAS.watch) return;
@@ -4994,6 +5005,7 @@ function bkHtml() {
 VIEWS.nazorat = {
   html() {
     return `<div class="vh"><h1>Nazorat</h1></div>
+      <section class="sec"><h2>Tungi tekshiruv</h2><p class="sub">Har kecha zaxira nusxadan keyin dastur o'zini o'zi tekshiradi: bir raqam turli yo'l bilan sanalganda teng chiqadimi, o'tgan oylar o'z-o'zidan o'zgarmadimi, bo'lishi mumkin bo'lmagan narsa (minus kassa, ikki marta yozilgan to'lov) yo'qmi. Natija ertalab Telegram'ingizga keladi va shu yerda turadi. Qizil — hisobda xato bo'lishi mumkin: xabarni dasturchiga yuboring. Sariq — ishda e'tibor kerak.</p><div id="nz_chk"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Zaxira nusxa</h2><div id="nz_bk">${bkHtml()}</div>
         <p class="sub">Nusxa har kecha 02:00 da GitHub'da (Distributsiya_zahira) olinadi va shu yerga xabar beradi. 36 soatdan eski bo'lsa, Panelda qizil ogohlantirish chiqadi: GitHub → Actions → «Kunlik zaxira»da xatoni ko'ring yoki «Run workflow» tugmasini bosing.</p></section>
       <section class="sec"><h2>O'chirilgan yozuvlar</h2><p class="sub">To'lov, xarajat, pul topshirish, kassa va ombor hujjatlari o'chirilganda shu yerda butunligicha qoladi: kim, qachon, nimani, nega. Hech kim o'zgartira olmaydi.</p><div id="nz_del"><p class="mut">Yuklanmoqda…</p></div></section>
@@ -5003,7 +5015,7 @@ VIEWS.nazorat = {
   },
   async after() {
     load('watch').then(() => { const k = $('#nz_bk'); if (k) k.innerHTML = bkHtml(); }, () => { });
-    npFill();
+    chkFill(); npFill();
     const [dl, er] = await Promise.all([q(sb.from('deleted_docs').select('*').order('at', { ascending: false }).limit(300)).catch(e => e),
       q(sb.from('app_errors').select('*').order('last_at', { ascending: false }).limit(200)).catch(e => e)]);
     const a = $('#nz_del'), b = $('#nz_err'); if (!a || !b) return;
@@ -5016,6 +5028,53 @@ VIEWS.nazorat = {
           <td><span style="word-break:break-word">${esc(r.msg)}</span>${r.stack ? `<details><summary class="mut">batafsil</summary><pre style="white-space:pre-wrap;font-size:11px;margin:4px 0 0">${esc(r.stack)}</pre></details>` : ''}</td><td class="n">${r.n}</td></tr>`).join('')}</tbody></table></div>`;
   },
 };
+
+// the nightly check (0029): the last answer with what it found, the owner's Telegram, every rule, the history
+async function chkFill() {
+  let l, last, rs;
+  try {
+    [l, [last], rs] = await Promise.all([
+      q(sb.from('tekshiruv_log').select('id, at, note, took_ms, total, red, yellow, sent, tried').order('id', { ascending: false }).limit(15)),
+      q(sb.from('tekshiruv_log').select('id, at, took_ms, total, red, yellow, sent, tried, items').is('note', null).order('id', { ascending: false }).limit(1)),
+      q(sb.rpc('tekshiruv_qoidalar')), load('tg').catch(() => { })]);
+  } catch (e) { l = e; }
+  const el = $('#nz_chk'); if (!el) return;
+  if (l instanceof Error) { el.innerHTML = /bazani yangilash/i.test(l.message) ? '<p class="mut">Bazani yangilash kerak (29-tekshiruv.sql).</p>' : `<p class="red">${esc(l.message)}</p>`; return; }
+  const at = t => `${dFull(tkDay(t))} ${tkHm(t)}`, sec = ms => `${String(((+ms || 0) / 1000).toFixed(1)).replace('.', ',')} soniya`;
+  const R = new Map(rs.map(r => [r.k, r])), runs = l.filter(r => !r.note), start = l.find(r => r.note);
+  const isRed = i => i.n < 0 || R.get(i.k)?.lvl === 'qizil';
+  let h;
+  if (!last) h = `<p>Hali bir marta ham o'tmagan${start ? ` (kuzatuv ${at(start.at)} da boshlangan)` : ''}. Birinchi tekshiruv kechasi, zaxira nusxadan keyin o'tadi.</p>`
+    + (start && (Date.now() - new Date(start.at)) / 36e5 > 36 ? `<p class="red">36 soatdan beri bir marta ham o'tmagan: GitHub → Distributsiya_zahira → Actions → «Kunlik zaxira»da «Tungi tekshiruv» qadamini ko'ring.</p>` : '');
+  else {
+    const old = (Date.now() - new Date(last.at)) / 36e5 > 36;
+    const [c, t] = old ? ['bad', 'Eskirgan'] : last.red ? ['bad', `Qizil: ${last.red}`] : last.yellow ? ['warn', `Sariq: ${last.yellow}`] : ['ok', 'Hammasi joyida'];
+    const bad = (last.items || []).filter(i => i.n && R.has(i.k)).sort((a, b) => isRed(b) - isRed(a));
+    h = `<p>Oxirgi tekshiruv: <b>${at(last.at)}</b> · ${last.total} ta qoida · ${sec(last.took_ms)} <span class="bdg ${c}">${t}</span></p>`
+      + (old ? `<p class="red">Tekshiruv 36 soatdan beri o'tmagan: GitHub → Distributsiya_zahira → Actions → «Kunlik zaxira»da «Tungi tekshiruv» qadamini ko'ring.</p>` : '')
+      + bad.map(i => {
+        const r = R.get(i.k), ls = i.l || [];
+        return `<div class="iss-al iss-${isRed(i) ? 'new' : 'explained'}"><b>${isRed(i) ? '🔴' : '🟡'} ${esc(r.m)}</b> — ${i.n < 0 ? 'tekshiruv ishlamadi' : `${i.n} ta`}
+          <br><small class="mut">${esc(r.izoh)}</small>${ls.length ? `<ul style="margin:8px 0 0;padding-left:20px">${ls.map(x => `<li style="word-break:break-word">${esc(x)}</li>`).join('')}</ul>` : ''}
+          ${i.n > ls.length ? `<p class="mut" style="margin:4px 0 0">… va yana ${i.n - ls.length} ta</p>` : ''}</div>`;
+      }).join('')
+      + `<p class="sub">Telegram: ${tgSent(last)}.</p>`;
+  }
+  const bot = D.settings.tg_bot, me = D.tg.get(S.me.id), on = !!(me?.linked || me?.tg_user_id);
+  h += `<p>Sizning Telegram'ingiz: ${on ? '<span class="bdg ok">Ulangan</span> — natija har kecha shu yerga keladi.' : bot ? "<span class=\"bdg warn\">Ulanmagan</span> — natija Telegram'ga kelishi uchun bir marta ulang." : '<span class="bdg warn">Bot hali ulanmagan</span> (Sozlamalar → Telegram)'}</p>`
+    + (!on && bot ? `<div id="tg_code"><button class="btn pri" data-a="tgLink">Telegram'ni ulash</button></div>` : '');
+  const ln = new Map((last?.items || []).map(i => [i.k, i.n]));
+  h += `<details class="pctl" style="margin-top:12px"><summary>Hamma qoidalar (${rs.length} ta)</summary><div class="scroll"><table class="stack"><thead><tr><th>Qoida</th><th>Nimani tekshiradi</th><th>Oxirgi natija</th></tr></thead><tbody>
+    ${rs.map(r => { const n = ln.get(r.k); return `<tr><td><b>${esc(r.t)}</b> <span class="tag">${r.lvl}</span></td><td>${esc(r.izoh)}</td>
+      <td>${n == null ? '—' : n < 0 ? '<span class="bdg bad">Ishlamadi</span>' : n ? `<span class="bdg ${r.lvl === 'qizil' ? 'bad' : 'warn'}">${n} ta</span>` : '<span class="bdg ok">Joyida</span>'}</td></tr>`; }).join('')}</tbody></table></div></details>`;
+  if (runs.length) h += `<details class="pctl" style="margin-top:12px"><summary>Tarix (oxirgi ${runs.length} ta)</summary><div class="scroll"><table class="stack"><thead><tr><th>Qachon</th><th class="n">Qizil</th><th class="n">Sariq</th><th class="n">Vaqt</th><th>Telegram</th></tr></thead><tbody>
+    ${runs.map(r => `<tr><td>${at(r.at)}</td><td class="n">${r.red ? `<b class="red">${r.red}</b>` : 0}</td><td class="n">${r.yellow}</td><td class="n">${sec(r.took_ms)}</td><td>${r.sent == null ? '—' : +r.tried > +r.sent ? `<span class="red">${r.tried} tadan ${r.sent} taga</span>` : `${r.sent} kishiga`}</td></tr>`).join('')}</tbody></table></div></details>`;
+  el.innerHTML = h;
+}
+// what became of a run's message: not sent at all, nobody linked, Telegram refused it, or delivered
+const tgSent = r => r.sent == null ? "bu tekshiruv haqida xabar yuborilmagan (GitHub'da TELEGRAM_BOT_TOKEN siri yo'q yoki tekshiruv qo'lda ishga tushirilgan)"
+  : +r.tried > +r.sent ? `Telegram xabarni qabul qilmadi: ${r.tried} ta rahbardan ${r.sent} tasiga yetdi (GitHub'dagi TELEGRAM_BOT_TOKEN sirini tekshiring)`
+  : +r.sent ? `xabar ${r.sent} kishiga yuborildi` : "xabar hech kimga yuborilmadi: rahbarning Telegram'i ulanmagan";
 
 // deliveries the office closed without their photo (0025): when, who, which order, why
 async function npFill() {
