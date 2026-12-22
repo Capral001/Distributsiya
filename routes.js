@@ -1,7 +1,7 @@
-import { $, $$, esc, fm, sum, today, tkDay, dFull, hm, tm, ago, opts, RL, DAYS, DAYN, isoDay, daysTxt, S, D, HAS, M, VIEWS } from './base.js';
-import { sb, logErr, sheet, sbox, isBoss, sName, isMine, cAddr, cDays, hasLL, depot, km, distM, ymap, errText, q, toast, ask, openSheet, closeSheet, shHead, busy, lmap, pin, load, saved, ready, render } from './core.js';
-import { shpOpen } from './clients.js';
-import { debtOf, telA, staffBy } from './orders.js';
+import { $, $$, esc, fm, sum, today, tkDay, dFull, hm, tm, ago, dayRange, opts, RL, DAYS, DAYN, isoDay, daysTxt, S, D, HAS, M, VIEWS, buttons, loaders, typing, changing } from './base.js';
+import { sb, logErr, sheet, sbox, isBoss, sName, isMine, cAddr, cDays, hasLL, depot, km, distM, ymap, errText, noTbl, q, all, toast, ask, openSheet, closeSheet, shHead, busy, lmap, pin, debtOf, staffBy, load, saved, ready, render } from './core.js';
+import { shpOpen, clientSheet } from './clients.js';
+import { ckOpen, telA, orderSheet } from './orders.js';
 import { tgBadge } from './settings.js';
 /* ---------- routes: the order a driver visits today's shops in ---------- */
 const pendingOf = did => D.orders.filter(o => o.driver_id === did && (o.status === 'confirmed' || o.status === 'onway'));
@@ -644,4 +644,70 @@ function yolHtml(r, k) {
         <span class="ymv"><button class="btn sm" data-a="yolUp" data-id="${esc(id)}" aria-label="Yuqoriga"${i ? '' : ' disabled'}>↑</button><button class="btn sm" data-a="yolDn" data-id="${esc(id)}" aria-label="Pastga"${i < r.stops.length - 1 ? '' : ' disabled'}>↓</button><button class="btn sm" data-a="yolTog" data-id="${esc(id)}" aria-label="Yo'ldan olish">×</button></span></div>`; }).join('')}</div>
     <p class="mut" style="font-size:13px">Yo'l faqat shu telefonda, bugun uchun saqlanadi. ↑ ↓ bilan tartibni o'zingiz o'zgartirasiz; «Eng qisqa tartib» uni dasturga qaytaradi.</p></div>`;
 }
-export { pendingOf, retsOf, colsOf, jobCids, pinLine, routeOf, stopNo, llOf, hasDepot, kmTxt, ynav, saveRoute, routeHtml, routeMap, rtMove, pinSheet, pinSave, splitSheet, splitSave, roadK, wkS, wkHold, wkSet, wkDaysSheet, wkAuto, wkSave, wkUndo, yqGps, yqOpen, yolTog, yolMv, yolPlan, yolBest, yolClear };
+
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  // the weekly plan (0030)
+  wkDay: id => { const w = wkS(); w.day = w.day === +id ? 0 : +id; render(); },
+  wkAuto: () => wkAuto(),
+  wkDrop: () => { const w = wkS(); if (w.saving) return; w.edit = new Map(); w.res = null; render(); },
+  wkSave: () => wkSave(),
+  wkUndo: id => wkUndo(id),
+  wkDaysOk: id => { const d = $$('.wk_md', sbox).filter(x => x.checked).map(x => +x.value); if (!d.length) return toast('Kamida bitta kunni tanlang', 1); wkSet(id, d); closeSheet(); render(); },
+  // the agent's «Xarita» (stage 29)
+  yqTab: id => { S.f.y.tab = id; S.yqView = null; render(); },
+  yqWho: id => { S.f.y.who = id; S.yqView = null; render(); },
+  yqOpen: id => yqOpen(id),
+  yqOrd: id => { closeSheet(); orderSheet('', { client_id: id }); },
+  yqCk: id => { closeSheet(); ckOpen(id); },
+  yqCard: id => { closeSheet(); clientSheet(id); },
+  yolTog: id => yolTog(id),
+  yolUp: id => yolMv(id, -1),
+  yolDn: id => yolMv(id, 1),
+  yolPlan: () => yolPlan(),
+  yolBest: () => yolBest(),
+  yolClear: () => yolClear(),
+  // routes
+  rtMake: (id, b) => busy(b, async () => { if (await saveRoute(id)) { await saved('routes'); if (S.role === 'driver') S.f.d.map = true; render(); } }),
+  rtAll: (id, b) => busy(b, async () => { const drs = staffBy('driver').filter(d => jobCids(d.id).length); if (!drs.length) return toast("Dostavshiklarda faol buyurtma yoki qaytarish yo'q");
+    for (const d of drs) await saveRoute(d.id, true); toast(`${drs.length} ta dostavshik uchun marshrut tuzildi`); await saved('routes'); render(); }),
+  rtShow(id) { S.f.r.dr = id; render(); $('#rt_map')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); },
+  rtUp: (id, b) => busy(b, () => rtMove(id, -1)),
+  rtDown: (id, b) => busy(b, () => rtMove(id, 1)),
+  rtPin: id => pinSheet(id),
+  rtPinSave: (id, b) => busy(b, () => pinSave(id)),
+  rtFresh: (id, b) => busy(b, async () => { if (await saveRoute(id, false, true)) { await saved('routes'); render(); } }),
+  rtMap() { S.f.d.map = !S.f.d.map; render(); },
+  rtSplit: () => splitSheet(),
+  rtSplitSave: (id, b) => splitSave(b),
+});
+loaders({
+  routes: async () => { if (S.role === 'agent') return; D.routes = await q(sb.from('routes').select('*').eq('date', today())); },
+  // the office's times for today's shops («17:00 dan keyin»); a driver gets those of his own shops
+  pins: async () => {
+    if (S.role === 'agent') return;
+    try { D.pins = await q(sb.from('stop_times').select('*').eq('date', today())); HAS.pin = true; }
+    // no table (the database update is not run): no times; no internet: the times as they were
+    catch (e) { if (!noTbl(e)) throw e; D.pins = []; HAS.pin = false; }
+  },
+  // the weekly plan's savings (0030): the office everyone's, a supervisor his agents'; until the database update there are none
+  wk: async () => {
+    if (!isBoss() && S.role !== 'supervisor') { D.wk = []; return; }
+    try { D.wk = await q(sb.from('week_plans').select('id, agent_id, at, by_id, n, undone_at, undone_by').order('at', { ascending: false }).limit(1000)); HAS.wk = true; }
+    // no table (the database update is not run): no screen; no internet: the list as it was
+    catch (e) { if (!noTbl(e)) throw e; console.warn('wk', e); D.wk = []; HAS.wk = false; }
+  },
+  locs: async () => { if (!isBoss()) return; const [a, b] = dayRange(S.f.v.date); D.locs = await all(() => sb.from('locations').select('*').gte('at', a).lt('at', b).order('at')); },
+});
+typing({
+  '#y_q': t => { S.f.y.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { if (S.view !== 'yaqin') return; render(); const i = $('#y_q'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); }, 250); },
+  '#wk_q': t => { wkS().q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { if (S.view !== 'hafta') return; render(); const i = $('#wk_q'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); }, 250); },
+});
+changing({
+  '#wk_a': async t => { const w = wkS(); if (w.saving) { t.value = w.aid; return; } if (w.edit.size && !await ask("Saqlanmagan o'zgarishlar bekor qilinadi. Boshqa agentga o'tilsinmi?")) { t.value = w.aid; return; } Object.assign(w, { aid: t.value, edit: new Map(), res: null, day: 0 }); S.wkView = null; render(); },
+  '.wk_d': () => { wkS().days = $$('.wk_d').filter(x => x.checked).map(x => +x.value); render(); },
+  '#wk_keep': t => { wkS().keep = t.checked; },
+  '.wk_sel': t => { const id = t.dataset.id; if (wkS().saving) return render(); if (t.value === 'x') { render(); wkDaysSheet(id); } else if (/^[1-7]$/.test(t.value)) { wkSet(id, [+t.value]); render(); } },
+});
+
+export { pendingOf, retsOf, colsOf, pinLine, routeOf, stopNo, llOf, hasDepot, kmTxt, ynav, routeHtml, routeMap, roadK, wkHold, yqGps };

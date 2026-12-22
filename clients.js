@@ -1,11 +1,10 @@
-import { $, $$, esc, fm, fmi, amt, sum, today, tkDay, dFull, hm, tm, opts, RST, DAYS, DAYN, isoDay, daysTxt, PM, shiftMonth, S, D, HAS, M, VIEWS } from './base.js';
-import { sb, sbox, isBoss, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, hasLL, parseLoc, ymap, errText, q, newId, nid, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, stamp, toBlob, fillPhotos, lmap, load, saved, ready, render } from './core.js';
-import { ST, debtOf, telA, staffBy } from './orders.js';
+import { $, $$, esc, fm, fmi, amt, sum, today, tkDay, dFull, hm, tm, opts, RST, DAYS, DAYN, isoDay, daysTxt, PM, shiftMonth, S, D, HAS, M, VIEWS, buttons, loaders, typing, changing } from './base.js';
+import { sb, sbox, isBoss, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, hasLL, parseLoc, ymap, errText, noTbl, q, all, newId, nid, addRow, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, stamp, toBlob, fillPhotos, lmap, debtOf, staffBy, fmq, fileSheet, NET, newer, load, readIn, saved, ready, render } from './core.js';
+import { ST, telA } from './orders.js';
 import { llOf, ynav } from './routes.js';
-import { fmq } from './stock.js';
 import { eqOfShop } from './equip.js';
 import { archLine } from './staff.js';
-import { NPK, fileSheet } from './reports.js';
+import { NPK } from './reports.js';
 import { myShop } from './settings.js';
 /* a shop's photos from outside and from inside, 1 to 3 of each, taken on the spot (stage 18). The office, the shop's agent
    and supervisor and the driver who sees the shop see them; the agent adds to his own shop, only the office removes one.
@@ -558,4 +557,119 @@ async function actXls(btn) {
     fileSheet(await xlsx([{ name: 'Solishtirma', rows }]), `Solishtirma_${a.name.replace(/[^\p{L}\p{N}]+/gu, '_').slice(0, 40)}_${a.d2}.xlsx`);
   });
 }
-export { shpOpen, shpLoad, shpRender, shpShot, shpNew, CF, mergeSheet, shopPick, chOpts, chNorm, chainSheet, histSheet, hsLoad, hsDraw, clientSheet, cForm, cDiff, hereOnce, impSheet, impRead, impGo, bulkSheet, bulkGo, clientsXls, coSave, newAlert, actSheet, actShow, actPrint, actXls };
+
+// the database has no driver's list yet (before stage 17, or after its way back): q() turns that into «bazani yangilash»
+const DSHOP_OLD = /driver_shops|PGRST202|does not exist|schema cache|bazani yangilash/i;
+
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  // a shop's photos
+  shpLive(s) { const st = S.shp; if (st && !st.live && !st.saving) { st.live = s; st.vid = null; shpRender(); } },
+  shpStop() { cam.close(); if (S.shp) { S.shp.live = null; S.shp.vid = null; shpRender(); } },
+  shpShot: (id, b) => busy(b, shpShot),
+  shpDrop(k) { const [s, i] = k.split(':'), a = S.shp?.saving ? null : S.shp?.add[s]; if (a?.[+i]) { URL.revokeObjectURL(a[+i].url); a.splice(+i, 1); shpRender(); } },
+  shpBig(pid) { if (S.shp) { S.shp.big = pid && S.shp.big !== pid ? pid : null; shpRender(); } },
+  shpDel: (pid, b) => busy(b, async () => {
+    const st = S.shp, x = st?.list?.find(r => r.id === pid); if (!x) return;
+    if (!(await ask("Bu rasm o'chirilsinmi? Uni qaytarib bo'lmaydi."))) return;
+    await q(sb.from('shop_photos').delete().eq('id', pid));
+    await sb.storage.from('photos').remove([x.path]);   // if the file stays, only its space is lost
+    toast("Rasm o'chirildi"); st.list = st.list.filter(y => y.id !== pid); await shpLoad(st.cid, true); }),
+  cHist: id => { closeSheet(); histSheet(id); },
+  hsTab: id => { if (S.hs) { S.hs.tab = id; hsDraw(); } },
+  // a shop's reconciliation act
+  cAct: id => actSheet(id),
+  actShow: (id, b) => actShow(id, b),
+  actPrint: () => actPrint(),
+  actXls: (id, b) => actXls(b),
+  cMap() { S.f.c.map = !S.f.c.map; render(); },
+  cWho(id) { S.f.c.who = id; render(); },
+  cImp: () => impSheet(),
+  cImpGo: (id, b) => impGo(b),
+  cBulk: () => bulkSheet(),
+  cBulkGo: (id, b) => bulkGo(b),
+  cXls: (id, b) => clientsXls(b),
+  coSave: (id, b) => coSave(b),
+  cNew: () => clientSheet(''),
+  cEdit: id => clientSheet(id),
+  cHere: (id, b) => busy(b, async () => { const p = await hereOnce(); $('#c_loc').value = `${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}`; $('#c_loc_m').textContent = `Aniqlik ±${Math.round(p.acc)} m`; }),
+  cSave: (id, b) => busy(b, async () => {
+    if (!$('#c_name').value.trim()) return toast('Do\'kon nomini kiriting', 1);
+    if (parseLoc($('#c_loc').value) === undefined) return toast("Joylashuvni o'qib bo'lmadi. Masalan: 41.311, 69.279", 1);
+    const row = cForm(S.cwas?.c || (id ? M.clients.get(id) : {}));
+    if (!id && S.role === 'agent') return shpNew(row);   // with its photos, all at once
+    if ($('#c_agent')) {
+      if (row.agent2_id && row.agent2_id === row.agent_id) return toast('Ikkinchi agent birinchisidan boshqa bo\'lsin', 1);
+      if (row.debt_limit != null && !(row.debt_limit >= 0)) return toast("Qarz limitini raqam bilan yozing, masalan 2 000 000", 1);
+    }
+    // a branch of a chain has its own person in charge and phone
+    if (row.chain_id && (!row.contact || !row.phone)) { $(row.contact ? '#c_phone' : '#c_contact').focus(); return toast("Tarmoq filiali: mas'ul shaxs ismi va telefonini yozing (har filialda o'z odami bor)", 1); }
+    // once added, a shop is changed by the office only: the agent sends just the location of a shop that has none
+    if (id && !isBoss() && !(row.lat != null && row.lng != null)) return toast("Do'kon ichida turib «Hozirgi joyim»ni bosing", 1);
+    // the office sends only what it changed: a list that did not load, or a change made elsewhere, is never written over the rest
+    const ch = !id ? row : !isBoss() ? { lat: row.lat, lng: row.lng } : S.cwas ? cDiff(S.cwas.row, row) : row;
+    if (!Object.keys(ch).length) { closeSheet(); return toast("O'zgarish yo'q"); }
+    if (id) await q(sb.from('clients').update({ ...ch, updated_at: S.cver }).eq('id', id)); else await addRow('clients', row);
+    closeSheet(); toast(!id && !isBoss() && HAS.eq ? "Saqlandi. Ofis do'konni tekshirib tasdiqlaydi; buyurtma yozaverishingiz mumkin" : 'Saqlandi'); await saved('clients'); render();
+  }),
+  cApprove: (id, b) => busy(b, async () => { await q(sb.rpc('client_approve', { cid: id })); closeSheet(); toast("Do'kon tasdiqlandi"); await saved('clients'); render(); }),
+  cNewOnes: () => { S.f.c.st = 'new'; if (S.view !== 'mijoz') location.hash = 'mijoz'; else render(); },
+  cMerge: id => mergeSheet(id),
+  mgSave: (id, b) => busy(b, async () => {
+    const dup = $('#mg_c').value, k = M.clients.get(id), d = M.clients.get(dup); if (!dup || !d) return toast("Qo'shiladigan kartani tanlang", 1);
+    if (!(await ask(`«${d.name}» kartasi «${k.name}» bilan birlashtirilsinmi?\n\n«${d.name}»ning barcha buyurtmalari, to'lovlari, qaytarishlari va qarzi${debtOf(dup) ? ` (${fm(debtOf(dup))} so'm)` : ''} «${k.name}»ga o'tadi, «${d.name}» kartasi faol emas bo'ladi. Buni ortga qaytarib bo'lmaydi.`))) return;
+    const r = await q(sb.rpc('client_merge', { keep: id, dup }));
+    closeSheet(); toast(`Birlashtirildi: ${r.orders} ta buyurtma, ${r.payments} ta to'lov, ${r.returns} ta qaytarish, ${r.visits} ta tashrif o'tdi`);
+    await saved('clients', 'debts', 'orders', 'rets', 'pays', 'visits', 'routes', 'eq', ...(HAS.task ? ['tasks'] : []), ...(HAS.aging ? ['aging'] : []), ...(HAS.iss ? ['iss'] : []), ...(HAS.shop ? ['shoptg', 'reqs'] : []));
+    render();
+  }),
+  supAct: id => actSheet(id, true),
+  hAct: id => actSheet(id, false, S.f.h.from, S.f.h.to),
+  chOpen: id => chainSheet(id),
+  chAct: id => actSheet(id),
+  // a new chain from the shop's sheet: made, then picked, the rest of the sheet kept as typed
+  chNew: (id, b) => busy(b, async () => {
+    const name = chNorm($('#c_chn').value); if (!name) { $('#c_chn').focus(); return toast('Tarmoq nomini yozing', 1); }
+    const same = x => chNorm(x.name).toLowerCase() === name.toLowerCase(), was = D.chains.find(same);
+    if (was && !was.active) return toast(`«${was.name}» tarmog'i o'chirilgan: «Ma'lumotnomalar → Tarmoqlar»da «Faol»ni yoqing`, 1);
+    if (!was) { await q(sb.from('chains').insert({ name, sort: D.chains.length + 1 })); await readIn(['chains']); }   // did not come: said in the next line
+    const ch = was || D.chains.find(same); if (!ch) return toast("Tarmoq qo'shildi, lekin ro'yxat yangilanmadi: oynani yopib, qayta oching", 1);
+    $('#c_chain').innerHTML = chOpts(ch.id); $('#c_chain').value = ch.id; $('#c_chn').value = '';
+    toast(was ? `«${ch.name}» ro'yxatda bor edi: tanlandi` : `Tarmoq qo'shildi: ${ch.name}`); }),
+  hSupAct: id => actSheet(id, true, S.f.h.from, S.f.h.to),
+});
+loaders({
+  // a driver gets his shops from the server's list: his usual ones, those he serves now and for a week after, with
+  // what the road needs only (a database before stage 17 still gives him the shop table)
+  clients: async () => {
+    const n = NET.n; let l;
+    if (S.role === 'driver') try { l = await all(() => sb.rpc('driver_shops').order('name').order('id')); }
+      catch (e) { if (!DSHOP_OLD.test(`${e.code || ''} ${e.message || ''}`)) throw e; console.warn('driver_shops', e); l = await all(() => sb.from('clients').select('*').order('name')); }
+    else l = await all(() => sb.from('clients').select('*').order('name'));
+    if (!newer('clients', n)) return;
+    D.clients = l; M.clients = new Map(D.clients.map(c => [c.id, c]));
+  },
+  // a shop's own wholesale thresholds (stage 27; until the database update is run there are none, and no wholesale)
+  opt: async () => {
+    try { const r = await all(() => sb.from('client_opt').select('client_id, product_id, min_qty').order('client_id').order('product_id')); D.copt = new Map(r.map(x => [x.client_id + '|' + x.product_id, +x.min_qty])); HAS.opt = true; }
+    catch (e) { if (!noTbl(e)) throw e; console.warn('opt', e); D.copt = new Map(); HAS.opt = false; }
+  },
+  // chains of shops («Tarmoq»): everybody working reads their names (until the database update is run there are none)
+  chains: async () => {
+    try { D.chains = await q(sb.from('chains').select('*').order('sort').order('name')); HAS.chain = true; }
+    // no table (the database update is not run): no chains; no internet: the list as it was
+    catch (e) { if (!noTbl(e)) throw e; console.warn('chains', e); D.chains = []; HAS.chain = false; }
+    M.chains = new Map(D.chains.map(x => [x.id, x]));
+  },
+});
+typing({
+  '#mg_q': t => shopPick(t, $('#mg_c'), 'Avval qidiring'),
+  '#c_q': t => { S.f.c.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { render(); const i = $('#c_q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); },
+});
+changing({
+  '#hs_per': t => { if (S.hs) { S.hs.per = t.value; hsLoad(); } },
+  '#c_dist, #c_cat, #c_ag, #c_day, #c_st, #c_fl': t => { S.f.c[CF[t.id]] = t.value; render(); },
+  '#imp_f': t => { if (t.files[0]) impRead(t.files[0]); },
+});
+
+export { shpOpen, shopPick, chNorm, clientSheet, hereOnce, newAlert };

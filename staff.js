@@ -1,9 +1,8 @@
-import { $, esc, fm, fmi, amt, sum, ymd, today, tkDay, dFull, hm, dayRange, opts, RL, monthName, monthSel, rate, S, D, rsn, M, VIEWS } from './base.js';
-import { sb, isBoss, sName, cName, cAddr, hasLL, km, ymap, errText, q, fn, addRow, toast, ask, openSheet, closeSheet, shHead, busy, lmap, pin, MO, saved, ready, render } from './core.js';
-import { visitRow, debtOf } from './orders.js';
+import { $, esc, fm, fmi, amt, sum, ymd, today, tkDay, addDays, dFull, hm, tm, dayRange, opts, RL, monthName, monthSel, rate, S, D, HAS, rsn, M, VIEWS, buttons, loaders, typing, changing, moneyFields } from './base.js';
+import { sb, isBoss, sName, cName, cAddr, hasLL, km, ymap, errText, noTbl, q, all, fn, addRow, toast, ask, openSheet, closeSheet, shHead, busy, fillPhotos, lmap, pin, debtOf, isClosed, closedNote, MO, load, saved, ready, render } from './core.js';
+import { vBadge, visitRow } from './orders.js';
 import { hasDepot, roadK } from './routes.js';
 import { onHand, delBtn, defBox, boxOpts } from './cash.js';
-import { isClosed, closedNote } from './settings.js';
 
 /* office: visits by person and day */
 // distance moved by GPS, counted as on the server (track_km): GPS wobbles by tens of metres, so only a move of 40 m or
@@ -288,4 +287,111 @@ async function salPaySave(sid, btn) {
   await busy(btn, async () => { await addRow('expenses', { category: cat, amount: a, date: $('#spy_d').value || today(), staff_id: sid, salary_month: S.month, note: $('#spy_n').value.trim() || `${sName(sid)}: ${monthName(S.month)} ish haqi`, ...(D.boxes.length ? { cashbox_id: $('#spy_box').value || null } : {}) });
     closeSheet(); toast(`To'landi: ${sName(sid)}, ${fm(a)} so'm`); await saved('sal', 'exps', 'boxrep', 'rep'); render(); });
 }
-export { staffSheet, archLine, archSheet, archGo, archBack, taskSheet, taskSave, taskDoneSheet, salRuleSheet, salRuleSave, salAdjSheet, salAdjSave, salPaySheet, salPaySave };
+
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  photo(id) { const v = D.visits.find(x => x.id === id); if (!v) return; openSheet(`${shHead(cName(v.client_id))}<div class="sh-b"><img class="bigimg" data-ph="${esc(v.photo)}" alt="Tashrif rasmi"><p>${esc(sName(v.staff_id))} · ${tm(v.at)} · ${esc(v.result || '')}</p>${vBadge(v)}${v.lat ? `<p><a href="${esc(ymap([v.lat, v.lng]))}" target="_blank" rel="noopener">Rasm olingan joy (Yandex)</a></p>` : ''}</div>`); fillPhotos(); },
+  vq(id) { S.f.v.q = id; render(); },
+  vSt(id) { S.f.v.st = id; S.view = 'tashrif'; history.replaceState(null, '', '#tashrif'); render(); },
+  async vToday() { S.f.v.date = today(); await load('visits', 'locs'); render(); },
+  sNew: () => staffSheet(''),
+  sEdit: id => staffSheet(id),
+  sSave: (id, b) => busy(b, async () => {
+    const name = $('#s_name').value.trim(), role = $('#s_role')?.value, phone = $('#s_phone').value.trim() || null;
+    if (!name) return toast('Ismni kiriting', 1);
+    const svEl = $('#s_sv'), sv = svEl && (role || M.staff.get(id)?.role) === 'agent' ? svEl.value || null : null;
+    if (id) { const row = { name, phone }; if (role) row.role = role; if (svEl) row.supervisor_id = sv; await q(sb.from('staff').update(row).eq('id', id)); }
+    else {
+      const login = $('#s_login').value.trim().toLowerCase(), password = $('#s_pass').value;
+      if (!/^[a-z0-9._-]{3,32}$/.test(login)) return toast('Login 3–32 ta lotin harfi yoki raqamdan iborat bo\'lsin', 1);
+      if (password.length < 8) return toast('Parol kamida 8 belgi bo\'lsin', 1);
+      await fn('staff-admin', { action: 'create', login, password, name, role, phone });
+      if (sv) await q(sb.from('staff').update({ supervisor_id: sv }).eq('login', login));
+      toast(`Xodim qo'shildi. Login: ${login}`);
+    }
+    closeSheet(); await saved('staff'); render();
+  }),
+  sPass: (id, b) => busy(b, async () => { const p = $('#s_np').value; if (p.length < 8) return toast('Parol kamida 8 belgi bo\'lsin', 1); await fn('staff-admin', { action: 'password', staff_id: id, password: p }); $('#s_np').value = ''; toast('Parol almashtirildi'); }),
+  cArch: id => archSheet('client', id),
+  sArch: id => archSheet('staff', id),
+  arGo: (kid, b) => archGo(kid, b),
+  cBack: (id, b) => archBack('client', id, b),
+  sBack: (id, b) => archBack('staff', id, b),
+  // tasks
+  tNew: () => taskSheet(''),
+  tFor: id => taskSheet('', { client_id: id, staff_id: M.clients.get(id)?.agent_id || '' }),
+  tEdit: id => taskSheet(id),
+  tSave: (id, b) => taskSave(id, b),
+  tDel: (id, b) => busy(b, async () => { if (!(await ask("Vazifa o'chirilsinmi?"))) return; await q(sb.from('tasks').delete().eq('id', id)); closeSheet(); toast("O'chirildi"); await saved('tasks', 'kpi'); render(); }),
+  tCancel: (id, b) => busy(b, async () => { await q(sb.from('tasks').update({ status: 'cancelled', done_at: new Date().toISOString(), done_note: null }).eq('id', id)); closeSheet(); toast('Bekor qilindi'); await saved('tasks', 'kpi'); render(); }),
+  tReopen: (id, b) => busy(b, async () => { await q(sb.from('tasks').update({ status: 'open', done_at: null, done_note: null }).eq('id', id)); closeSheet(); toast('Qayta ochildi'); await saved('tasks', 'kpi'); render(); }),
+  tDone: id => taskDoneSheet(id),
+  tDoneSave: (id, b) => busy(b, async () => { await q(sb.rpc('task_done', { tid: id, done: true, msg: $('#td_note').value.trim() || null })); closeSheet(); toast('Bajarildi deb belgilandi'); await saved('tasks', 'kpi'); render(); }),
+  tUndo: (id, b) => busy(b, async () => { await q(sb.rpc('task_done', { tid: id, done: false })); toast('Bajarilmagan deb qaytarildi'); await saved('tasks', 'kpi'); render(); }),
+  // salary
+  salRule: id => salRuleSheet(id),
+  salRuleSave: (id, b) => salRuleSave(id, b),
+  salAdj: id => salAdjSheet(id),
+  salAdjSave: (id, b) => salAdjSave(id, b),
+  salAdjDel: (id, b) => busy(b, async () => { if (!(await ask("Bonus yoki jarima o'chirilsinmi?"))) return; await q(sb.from('salary_adj').delete().eq('id', id)); toast("O'chirildi"); await saved('sal'); render(); }),
+  salPay: id => salPaySheet(id),
+  salPaySave: (id, b) => salPaySave(id, b),
+});
+loaders({
+  staff: async () => { D.staff = await q(sb.from('staff').select('*').order('name')); M.staff = new Map(D.staff.map(s => [s.id, s])); },
+  // tasks: the office sees all open ones and those done in the last 60 days; everyone else their own (with the shops they name)
+  tasks: async () => {
+    try {
+      const sel = () => sb.from('tasks').select('*');
+      const [open, rest] = await Promise.all([all(() => sel().eq('status', 'open').order('due').order('created_at')),
+        q(sel().neq('status', 'open').gte('done_at', addDays(today(), -60) + 'T00:00:00').order('done_at', { ascending: false }).limit(300))]);
+      const ts = isBoss() ? null : new Map((await q(sb.rpc('task_shops'))).map(r => [r.task_id, r]));
+      D.tasks = [...open, ...rest]; if (ts) D.tshops = ts; HAS.task = true;
+    } catch (e) { if (!noTbl(e)) throw e; console.warn('tasks', e); D.tasks = []; D.tshops = new Map(); HAS.task = false; }
+  },
+  // the archive's history (office): the last line of each shop and staff member, and the list for Nazorat
+  alog: async () => {
+    if (!isBoss()) { D.alog = []; M.alog = new Map(); return; }
+    try { D.alog = await q(sb.from('archive_log').select('*').order('at', { ascending: false }).limit(2000)); HAS.alog = true; }
+    catch (e) { if (!noTbl(e)) throw e; console.warn('alog', e); D.alog = []; HAS.alog = false; }
+    M.alog = new Map(); for (const r of D.alog) if (!M.alog.has(r.obj_id)) M.alog.set(r.obj_id, r);
+  },
+  // the month's results of agents and drivers (the office: everyone; others: their own)
+  // (a list of one month: when another month's did not come, the old month's figures are not left under its name; a slow
+  // answer for a month already left is dropped)
+  kpi: async () => {
+    if (!S.role) return; const m = S.month;
+    try { const l = await q(sb.rpc('kpi_report', { m })); if (m !== S.month) return; D.kpi = l; MO.kpi = m; HAS.kpi = isBoss() || S.role === 'supervisor'; }
+    catch (e) { const no = noTbl(e); if (no || MO.kpi !== m) D.kpi = []; if (!no) throw e; HAS.kpi = false; }
+  },
+  // salary: the owner everyone's with the rules and the month's bonuses; others their own month
+  sal: async () => {
+    const m = S.month, own = S.role === 'rahbar';
+    try {
+      const [l, ru, ad] = await Promise.all([q(sb.rpc('salary_report', { m })), ...(own ? [q(sb.from('salary_rules').select('*').order('month', { ascending: false })), q(sb.from('salary_adj').select('*').eq('month', m).order('created_at'))] : [])]);
+      if (m !== S.month) return;
+      D.sal = l; if (own) { D.srules = ru; D.sadj = ad; } MO.sal = m; HAS.sal = own;
+    } catch (e) {
+      const no = noTbl(e); if (no || MO.sal !== m) { D.sal = []; D.sadj = []; }   // the rules are of every month: they stay
+      if (!no) throw e; D.srules = []; MO.sal = m; HAS.sal = false;
+    }
+  },
+  visits: async () => { D.visits = await all(() => sb.from('visits').select('*').eq('date', S.f.v.date).order('at', { ascending: false })); },
+});
+typing({
+  '#t_cq': t => { // a task's shop: pick from the shops whose name or address match
+    const s = t.value.trim().toLowerCase(), sel = $('#t_c'), cur = sel.value;
+    const l = s.length < 2 ? [] : D.clients.filter(c => c.active !== false && `${c.name} ${c.address || ''} ${c.phone || ''}`.toLowerCase().includes(s)).slice(0, 40);
+    const keep = cur && !l.some(c => c.id === cur) && M.clients.get(cur) ? [M.clients.get(cur)] : [];
+    sel.innerHTML = opts([...keep, ...l].map(c => [c.id, `${c.name}${cAddr(c) ? ' · ' + cAddr(c) : ''}`]), cur, l.length && !cur ? `Topildi: ${l.length} ta — tanlang` : "Do'konsiz");
+  },
+});
+changing({
+  '#v_date': async t => { if (t.value) { S.f.v.date = t.value; await load('visits', 'locs'); render(); } },
+  '#v_st': t => { S.f.v.st = t.value; render(); },
+  '#t_fst, #t_fwho': t => { S.f.t[t.id.slice(3)] = t.value; render(); },
+  '#s_role': t => { const f = $('#s_svf'); if (f) f.hidden = t.value !== 'agent'; },
+});
+moneyFields('#spy_a, #sa_a');
+
+export { archLine };

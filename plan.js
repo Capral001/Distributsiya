@@ -1,11 +1,11 @@
-import { $, $$, esc, fm, fmi, num, sum, ymd, today, addDays, dFull, tm, dayRange, opts, monthName, shiftMonth, monthSel, dim, weekIx, WW, rate, S, D, NOREP, M, VIEWS } from './base.js';
-import { sb, sbox, sName, q, toast, openSheet, closeSheet, shHead, busy, saved, ready, render } from './core.js';
+import { $, $$, esc, fm, fmi, num, sum, ymd, today, addDays, dFull, tm, dayRange, opts, monthName, shiftMonth, monthSel, dim, weekIx, WW, rate, S, D, NOREP, M, VIEWS, buttons, loaders } from './base.js';
+import { sb, sbox, isBoss, sName, q, toast, openSheet, closeSheet, shHead, busy, debtOf, staffBy, isClosed, closedNote, NET, newer, MO, saved, ready, render } from './core.js';
 import { newAlert } from './clients.js';
-import { ACTIVE, debtOf, staffBy } from './orders.js';
+import { ACTIVE } from './orders.js';
 import { onHand, issAlert } from './cash.js';
 import { lowStock } from './stock.js';
 import { pc1, nmList, xulBox } from './reports.js';
-import { watchAlert, isClosed, closedNote } from './settings.js';
+import { watchAlert } from './settings.js';
 
 /* ---------- dashboard and plan ---------- */
 const bepOf = () => +(D.plan?.bep ?? D.prevPlan?.bep ?? 50000000);
@@ -176,4 +176,24 @@ async function planSave(btn) {
   if ($('#pl_bep')) row.bep = num($('#pl_bep').value); // only the owner sets the break-even target
   await busy(btn, async () => { await q(sb.from('plans').upsert(row, { onConflict: 'month' })); closeSheet(); toast(`${monthName(S.month)} rejasi saqlandi`); await saved('plan'); render(); });
 }
-export { planSum, planSheet, planTot, planCalc, planCopy, planSave };
+
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  // plan
+  plEdit: () => planSheet(),
+  plCalc: (id, b) => planCalc(b),
+  plCopy: (id, b) => planCopy(b),
+  plSave: (id, b) => planSave(b),
+  plSplit() { const rows = $$('.it[data-ag]', sbox), t = planTot(); if (!t) return toast('Avval mahsulotlar rejasini kiriting', 1); for (const r of rows) $('.aq', r).value = fmi(Math.round(t / rows.length / 1000) * 1000); },
+});
+loaders({
+  plan: async () => {
+    if (isBoss()) {
+      const n = NET.n, m = S.month, [p, was] = await Promise.all([q(sb.from('plans').select('*').eq('month', m).maybeSingle()),
+        q(sb.from('plans').select('*').lt('month', m).order('month', { ascending: false }).limit(1).maybeSingle())]);
+      if (m !== S.month || !newer('plan', n)) return; D.plan = p; D.prevPlan = was; MO.plan = m;
+    } else if (S.role === 'agent') D.target = +(await q(sb.rpc('my_target', { m: S.month }))) || 0;
+  },
+});
+
+export { planSum, planTot };

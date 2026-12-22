@@ -1,10 +1,11 @@
-import { $, $$, esc, fm, fmi, num, amt0, sum, tkNow, today, addDays, dFull, hm, tm, fmDist, dayRange, opts, NPR, npOf, isoDay, S, D, HAS, rsn, M, VIEWS } from './base.js';
-import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, optMin, optOf, optPick, hasLL, km, distM, radius, q, nid, addRow, rpcOnce, toast, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, saved, tmpOrder, tmpOf, tmpWait, ready, render, gpsLine, phRender, uploadPhoto } from './core.js';
-import { drvRetCard } from './returns.js';
+import { $, $$, esc, fm, fmi, num, amt0, sum, tkNow, today, addDays, dFull, hm, tm, fmDist, dayRange, opts, NPR, npOf, isoDay, S, D, HAS, rsn, M, VIEWS, buttons, loaders, typing, changing, moneyFields } from './base.js';
+import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, optMin, optOf, optPick, hasLL, km, distM, radius, q, all, nid, addRow, rpcOnce, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, render, gpsLine, phRender, uploadPhoto } from './core.js';
+import { drvRetCard, rtOrders } from './returns.js';
 import { pendingOf, retsOf, colsOf, pinLine, routeOf, stopNo, routeHtml, routeMap } from './routes.js';
 import { drvColCard } from './cash.js';
-import { fmq, drvCar, lowStock } from './stock.js';
+import { drvCar, lowStock } from './stock.js';
 import { promoCtx, promoShow, savedNotes, savedPromo, promoCtl, promoForm } from './promos.js';
+import { planTot } from './plan.js';
 import { notifyShop, reqsHtml, tgCard } from './settings.js';
 const vBadge = v => v.verified ? `<span class="bdg ok">GPS ✓ ${fmDist(v.distance_m)}</span>` : `<span class="bdg bad">GPS tasdiqlanmagan${v.distance_m != null ? ' · ' + fmDist(v.distance_m) : ''}</span>`;
 const visitRow = (v, who) => `<div class="vrow">${v.photo ? `<button class="thumbb" data-a="photo" data-id="${esc(v.id)}" aria-label="Rasmni kattalashtirish"><img class="thumb" data-ph="${esc(v.photo)}" alt="Tashrif rasmi"></button>` : '<span class="thumb"></span>'}
@@ -91,10 +92,8 @@ const pShort = id => M.products.get(id)?.short || M.products.get(id)?.name || '�
 const itemsOf = o => o?.order_items || [];
 const itemsLine = o => itemsOf(o).map(i => +i.qty ? `${pShort(i.product_id)} × ${fm(i.qty)}${+i.bonus ? ` + ${fm(i.bonus)} bonus` : ''}` : `${pShort(i.product_id)} × ${fm(i.bonus)} bonus`).join(', ');
 const mMark = o => o?.manual ? ' <span class="bdg warn" title="Chegirma yoki bonus ruxsat bilan berilgan">Ruxsat bilan</span>' : '';
-const debtOf = cid => D.debt.get(cid) || 0;
 const telA = p => p ? `<a href="tel:${esc(String(p).replace(/[^\d+]/g, ''))}">${esc(p)}</a>` : '';
 const navLinks = c => hasLL(c) ? `<a href="${esc(`https://yandex.uz/maps/?rtext=~${c.lat},${c.lng}&rtt=auto`)}" target="_blank" rel="noopener">Yo'l: Yandex</a><a href="${esc(`https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}&travelmode=driving`)}" target="_blank" rel="noopener">Google</a>` : '<span class="mut">Joylashuvi kiritilmagan</span>';
-const staffBy = r => D.staff.filter(s => s.role === r && s.active);
 function setRange(r) {
   const t = today(), f = S.f.o; f.r = r;
   if (r === 'today') f.from = f.to = t;
@@ -387,4 +386,83 @@ function cancelSheet(id) {
     <label class="fld"><span>Izoh</span><textarea id="crn" rows="2"></textarea></label></div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Ortga</button><button class="btn pri" data-a="oCancelSave" data-id="${esc(o.id)}">Bekor qilish</button></div>`);
 }
-export { vBadge, visitRow, ckOpen, ckRender, ckList, ckSave, ST, ACTIVE, badge, pShort, itemsOf, debtOf, telA, navLinks, staffBy, setRange, ordersF, pickHtml, clistHtml, itemsHtml, readItems, recalc, orderSheet, oSave, deliverSheet, dSave, cancelSheet };
+
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  ckOpen: () => ckOpen(),
+  ckPick(id) { S.ck.cid = id; S.ck.path = null; S.ph.photo = null; S.ph.live = false; cam.close(); ckRender(); },
+  ckSave: (id, b) => ckSave(b),
+  // orders
+  oNew: () => orderSheet(''),
+  cOrder: id => orderSheet('', { client_id: id }),
+  oOpen: id => orderSheet(id),
+  oPick(id) {
+    // pcid: the shop whose prices are on screen (set when the sheet opens, kept while no shop is chosen)
+    const old = S.od.pcid || ''; S.od.client_id = id; if (id) S.od.pcid = id;
+    S.od.pick = ''; $('#o_pick').innerHTML = pickHtml(); if (!id) $('#o_cq')?.focus();
+    const a = $('#p_amt'); if (a && id && !S.od.nd && !a.value && debtOf(id) > 0.5) a.value = fmi(debtOf(id));
+    if (S.od.ret && !S.od.id && !S.od.order_id) rtOrders(id);
+    if (!id) return;
+    // the new shop's price list: prices still at the old shop's price change, prices typed by hand stay
+    for (const r of $$('.it', sbox)) { const pid = r.dataset.p, pi = $('.pr', r), bp = $('.bp', r); if (!pi) continue;
+      if (Math.abs((amt0(pi.value) || 0) - priceOf(pid, old)) < 0.5) { pi.value = fmi(priceOf(pid, id)); delete pi.dataset.v; } if (bp) bp.textContent = fm(priceOf(pid, id)); }
+    const dr = $('#o_dr'), c = M.clients.get(id); if (dr && !dr.value && c?.driver_id && staffBy('driver').some(s => s.id === c.driver_id)) { dr.value = c.driver_id; const st = $('#o_st'); if (st?.value === 'new') { st.value = 'confirmed'; st.dataset.auto = '1'; } }
+    if ($('#o_tot')) recalc(); },
+  qm(id, b) { const i = $('.q', b.closest('.it')); i.value = Math.max(0, num(i.value) - 1) || ''; recalc(); },
+  qp(id, b) { const i = $('.q', b.closest('.it')); i.value = num(i.value) + 1; recalc(); },
+  oSave: (id, b) => oSave(b),
+  async oRange(id) { setRange(id); S.sel.clear(); await load('orders'); render(); },
+  oFold() { S.f.o.open = !S.f.o.open; render(); },
+  oSel(id) { S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); render(); },
+  oSelAll() { const ids = ordersF().slice(0, 400).filter(o => ACTIVE.includes(o.status)).map(o => o.id), all = ids.every(i => S.sel.has(i)); ids.forEach(i => all ? S.sel.delete(i) : S.sel.add(i)); render(); },
+  oSelClear() { S.sel.clear(); render(); },
+  oAssign: (id, b) => busy(b, async () => { const dr = $('#bk_dr').value; if (!dr) return toast('Dostavshikni tanlang', 1); const n = await q(sb.rpc('assign_driver', { ids: [...S.sel], drv: dr })); S.sel.clear(); toast(`${n} ta buyurtma ${sName(dr)}ga biriktirildi`); await saved('orders'); render(); }),
+  oDel: (id, b) => busy(b, async () => { const o = D.orders.find(x => x.id === id); if (!(await ask(`${o.no} buyurtma butunlay o'chirilsinmi? Buni qaytarib bo'lmaydi.`))) return; await q(sb.from('orders').delete().eq('id', id)); closeSheet(); toast("O'chirildi"); await saved('orders', 'debts', 'stock'); render(); }),
+  oCancel: id => cancelSheet(id),
+  oCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': '); await q(sb.rpc('set_order_status', { oid: id, st: 'cancelled', reason: r })); tmpOrder({ ...D.orders.find(x => x.id === id), status: 'cancelled', cancel_reason: r }); closeSheet(); toast('Buyurtma bekor qilindi'); render(); await saved('orders', 'stock', 'debts'); render(); }),
+  oOnway: (id, b) => busy(b, async () => { await q(sb.rpc('set_order_status', { oid: id, st: 'onway' })); tmpOrder({ ...D.orders.find(x => x.id === id), status: 'onway' }); render(); await saved('orders', 'stock'); render(); }),
+  dTab(id) { S.f.d.tab = id; render(); },
+  dOpen: id => deliverSheet(id),
+  dAllCash() { $('#pc').value = fmi(recalc()); for (const k of ['#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },
+  dAllDebt() { for (const k of ['#pc', '#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },
+  dSave: (id, b) => dSave(b),
+  oMap: () => { S.f.o.map = !S.f.o.map; render(); },
+});
+loaders({
+  // unfinished orders always; besides them, the period on screen (office), the chosen day (agent) or today's deliveries (driver)
+  orders: async () => {
+    const n0 = NET.n, sel = '*, order_items(*)', lists = [all(() => sb.from('orders').select(sel).in('status', ACTIVE).order('date'))];
+    if (S.role === 'supervisor') lists.push(all(() => sb.from('orders').select(sel).gte('date', S.f.o.from).lte('date', S.f.o.to).order('date')));
+    else if (isBoss()) lists.push(all(() => sb.from('orders').select(sel).gte('date', S.f.o.from).lte('date', S.f.o.to).order('date')),
+      all(() => sb.from('orders').select(sel).eq('status', 'delivered').gte('delivered_at', dayRange(today())[0]).order('date'))); // for the Panel's "today" table
+    else if (S.role === 'agent') lists.push(...[...new Set([S.f.a.date, today()])].map(d => all(() => sb.from('orders').select(sel).eq('date', d).order('date'))));   // and today's: «Xarita» marks the shops of today's orders
+    else lists.push(all(() => sb.from('orders').select(sel).eq('status', 'delivered').gte('delivered_at', dayRange(today())[0]).order('date')));
+    const m = new Map(); for (const l of await Promise.all(lists)) for (const o of l) m.set(o.id, o);
+    if (!newer('orders', n0)) return;
+    // written on this phone after this reading began: it cannot know them yet; one that began later does
+    for (const [id, t] of TMP) { if (t.n < n0) TMP.delete(id); else m.set(id, t.o); }
+    D.orders = [...m.values()];
+  },
+});
+typing({
+  '#ck_q': t => { if (S.ck) { S.ck.q = t.value; ckList(); } },
+  '#o_cq': t => { if (S.od) { S.od.pick = t.value; $('#o_clist').innerHTML = clistHtml(); } },
+  '.it .q, .it .pr, .it .bq, #o_disc, #pc, #pt, #pk': () => $('#pl_tot') ? planTot() : recalc(),   // the rows of an order, a return, a receipt and of the plan are one editor
+  '#o_q': t => { S.f.o.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { render(); const i = $('#o_q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); },
+});
+changing({
+  '#o_from, #o_to': async t => { if (t.value) { S.f.o[t.id.slice(2)] = t.value; S.f.o.r = ''; await load('orders'); render(); } },
+  '#o_fst, #o_fag, #o_fdr': t => { S.f.o[t.id.slice(3)] = t.value; render(); },
+  '#a_date': async t => { if (t.value) { S.f.a.date = t.value; await load('orders'); render(); } },
+  '#d_np': t => { const x = $('#d_npo'); if (x) { x.hidden = t.value !== 'Boshqa'; if (!x.hidden) x.focus(); } },
+  // a driver picked for a «Yangi» order confirms it; cleared again (before «Saqlash»), it is «Yangi» again
+  '#o_dr': t => { if ($('#o_st')) { const st = $('#o_st'); if (t.value && st.value === 'new') { st.value = 'confirmed'; st.dataset.auto = '1'; } else if (!t.value && st.dataset.auto && st.value === 'confirmed') { st.value = 'new'; delete st.dataset.auto; } } },
+  '.oc': t => { const r = t.closest('.it'); if (r) r.dataset.opt = t.checked ? '1' : '0'; recalc(); },
+  '.o_pf, #o_date': () => recalc(),
+  '#o_bm': t => { $('.items', sbox)?.classList.toggle('bm', t.checked); recalc(); },
+  '#ck_res': t => { if (S.ck) S.ck.res = t.value; },
+  '#ck_note': t => { if (S.ck) S.ck.note = t.value; },
+});
+moneyFields('#pc, #pt, #pk');
+
+export { vBadge, visitRow, ckOpen, ST, ACTIVE, badge, pShort, itemsOf, telA, navLinks, setRange, pickHtml, itemsHtml, readItems, recalc, orderSheet };

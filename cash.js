@@ -1,10 +1,10 @@
-import { $, esc, fm, fmi, num, amt, sum, today, addDays, dFull, tm, fmDist, dayRange, opts, RL, PM, EXP, monthName, shiftMonth, monthSel, DEV, S, D, HAS, NOREP, rsn, M, VIEWS } from './base.js';
-import { sb, sName, cName, cAddr, q, addRow, rpcOnce, toast, ask, openSheet, closeSheet, shHead, busy, simPos, NET, MO, load, saved, ready, render } from './core.js';
+import { $, esc, fm, fmi, num, amt, sum, today, addDays, dFull, tm, fmDist, dayRange, opts, RL, PM, EXP, monthName, shiftMonth, monthSel, DEV, S, D, HAS, NOREP, rsn, M, VIEWS, buttons, loaders, typing, changing, moneyFields } from './base.js';
+import { sb, isBoss, sName, cName, cAddr, noTbl, q, all, addRow, rpcOnce, toast, ask, delDoc, openSheet, closeSheet, shHead, busy, simPos, debtOf, staffBy, isClosed, closedNote, NET, newer, MO, load, saved, ready, render } from './core.js';
 import { hereOnce } from './clients.js';
-import { debtOf, telA, navLinks, staffBy, pickHtml } from './orders.js';
+import { telA, navLinks, pickHtml } from './orders.js';
 import { pendingOf, colsOf, pinLine } from './routes.js';
 import { RD } from './reports.js';
-import { notifyShop, isClosed, closedNote } from './settings.js';
+import { notifyShop } from './settings.js';
 /* ---------- cash collection (0022): the office gives a driver shops to collect an old debt from; at the shop he writes
    the cash he took (a cash payment of the shop, in his hands until handed in) or why he could not ---------- */
 const capDebt = (a, d) => a > d && a <= Math.round(d) ? d : a;
@@ -589,4 +589,140 @@ async function handSave(btn) {
     closeSheet(); toast(`Qabul qilindi: ${sName(sid)}, ${fm(sumv)} so'm`); await saved('hands', 'cash', 'boxrep'); render(); });
 }
 
-export { drvColCard, colSheet, colFailSheet, colGot, colFail, colStT, colPlaceT, colNoGps, colNewSheet, cnList, cnTot, colGive, onHand, delBtn, boxName, defBox, boxOf, boxOpts, mvDiff, mvMode, moveSheet, mvKind, mvSave, IST, issDiff, issFine, issRk, issWait, issueSheet, isRes, isSave, isReasonSheet, isFineSheet, isFineSave, issOpen, issAlert, paySheet, paySave, expSheet, expSave, handSheet, handSave };
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  // cash collection (0022)
+  colNew: id => colNewSheet(id || ''),
+  colGive: (id, b) => colGive(b),
+  colOpen: id => colSheet(id),
+  colNo: id => colFailSheet(id),
+  colGot: (id, b) => colGot(id, b),
+  colFail: (id, b) => colFail(id, b),
+  colCancel: (id, b) => busy(b, async () => { const x = D.cols.find(y => y.id === id); if (!x) return;
+    const why = await ask(`${cName(x.client_id)}: ${sName(x.driver_id)}ga topshirilgan ${fm(x.amount)} so'm inkassatsiya bekor qilinsinmi?`, 1); if (!why) return;
+    try { await q(sb.rpc('col_cancel', { cid: id, reason: why })); } catch (e) { await load('cols').catch(() => { }); render(); throw e; }
+    toast('Bekor qilindi'); await saved('cols'); render(); }),
+  // money
+  kPay: id => paySheet(id),
+  kPaySave: (id, b) => paySave(b),
+  kExp: () => expSheet(),
+  kExpEdit: id => { const e = D.exps.find(x => x.id === id); if (e) expSheet(e); },
+  kExpSave: (id, b) => expSave(b, id),
+  kHand: id => handSheet(id),
+  kHandSave: (id, b) => handSave(b),
+  kPayDel: (id, b) => busy(b, async () => { const p = D.pays.find(x => x.id === id), o = p.order_id && D.orders.find(x => x.id === p.order_id);
+    const why = await ask(`${cName(p.client_id)}: ${fm(p.amount)} so'm (${PM[p.method]}${p.order_id ? `, ${o ? o.no + ' ' : ''}yetkazishda olingan` : ''}) to'lovi o'chirilsinmi? Do'konning qarzi shuncha oshadi.`, 1); if (!why) return;
+    await delDoc('payments', id, why); toast("To'lov o'chirildi"); await saved('pays', 'debts', 'cash', 'boxrep'); render(); }),
+  kExpDel: (id, b) => busy(b, async () => { const e = D.exps.find(x => x.id === id); const why = await ask(`«${e.category}» xarajati, ${fm(e.amount)} so'm, o'chirilsinmi?`, 1); if (!why) return; await delDoc('expenses', id, why); toast("Xarajat o'chirildi"); await saved('exps', 'boxrep', 'rep', 'pnl', 'sal'); render(); }),
+  kHandDel: (id, b) => busy(b, async () => { const h = D.hands.find(x => x.id === id); const why = await ask(`${sName(h.staff_id)} topshirgan ${fm(h.amount)} so'm o'chirilsinmi? Pul yana uning qo'lida hisoblanadi.`, 1); if (!why) return; await delDoc('handovers', id, why); toast("O'chirildi"); await saved('hands', 'cash', 'boxrep'); render(); }),
+  // cashboxes and money moves
+  mvNew: id => moveSheet(id),
+  mvFix: id => moveSheet('fix', id),
+  mvEdit: id => { const x = D.moves.find(y => y.id === id); if (x) moveSheet(mvKind(x), '', x); },
+  mvMode: (id, b) => mvMode(id, b),
+  // cash differences
+  isNew: () => issueSheet(null, {}),
+  isEdit: id => { const x = D.iss.find(y => y.id === id); if (x) issueSheet(x); },
+  isOpen: id => issOpen(id),
+  isKind: (id, b) => { const seg = b.closest('.seg'); seg.dataset.kind = id; [...seg.children].forEach(x => x.classList.toggle('on', x === b)); isRes(); },
+  isSave: (id, b) => isSave(b),
+  isReason: id => isReasonSheet(id),
+  isReasonSave: (id, b) => { const k = $('#is_rk1').value, t = $('#is_rs1').value.trim(); if (!k) return toast("Sababni ro'yxatdan tanlang", 1);
+    return busy(b, async () => { await q(sb.rpc('cash_issue_reason', { iid: id, kind: k, txt: t || null })); closeSheet(); toast('Sabab yozildi: farq sariq'); await saved('iss'); render(); }); },
+  isOk: (id, b) => busy(b, async () => { const x = D.iss.find(y => y.id === id); if (!x) return;
+    if (!(await ask(`${dFull(x.date)}, ${boxName(x.cashbox_id)}: ${issDiff(x) < 0 ? 'kamomad' : 'ortiqcha'} ${fm(Math.abs(issDiff(x)))} so'm. Sabab: ${issRk(x)}${x.reason ? ' — ' + x.reason : ''}.${x.fine ? ` Jarima: ${fm(x.fine)} so'm — ${sName(x.fine_staff)}.` : ' Jarima belgilanmagan.'} Hal qilindi (yashil) deb belgilansinmi?`))) return;
+    await q(sb.rpc('cash_issue_resolve', { iid: id, ok: true })); closeSheet(); toast('Hal qilindi'); await saved('iss'); render(); }),
+  isFine: id => isFineSheet(id),
+  isFineSave: (id, b) => isFineSave(id, b),
+  isFineAll: id => { const x = D.iss.find(y => y.id === id); if (!x) return; $('#is_fine').value = String(-issDiff(x)); const w = x.driver_id || x.agent_id || x.taker_id;
+    if (w) { const sel = $('#is_fw'); if (![...sel.options].some(o => o.value === w)) sel.insertAdjacentHTML('beforeend', opts([[w, sName(w)]], w)); sel.value = w; } },
+  isFineDel: (id, b) => busy(b, async () => { if (!(await ask("Jarima olib tashlansinmi?"))) return;
+    await q(sb.rpc('cash_issue_fine', { iid: id, fine_sum: null, fine_who: null, note: null })); closeSheet(); toast('Jarima olib tashlandi'); await saved('iss'); render(); }),
+  isReopen: (id, b) => busy(b, async () => { if (!(await ask("Farq qayta ochilsinmi? U sariq bo'ladi: sababini va summalarini yana o'zgartirish mumkin. Jarima o'z holicha qoladi."))) return;
+    await q(sb.rpc('cash_issue_resolve', { iid: id, ok: false })); closeSheet(); toast('Qayta ochildi'); await saved('iss'); render(); }),
+  isDel: (id, b) => busy(b, async () => { const x = D.iss.find(y => y.id === id); if (!x) return;
+    const why = await ask(`${dFull(x.date)}, ${boxName(x.cashbox_id)}: ${issDiff(x) < 0 ? 'kamomad' : 'ortiqcha'} ${fm(Math.abs(issDiff(x)))} so'm o'chirilsinmi? Kassadagi tuzatish ham o'chadi. Faqat xato yozilgan bo'lsa o'chiring.`, 1); if (!why) return;
+    await q(sb.rpc('cash_issue_delete', { iid: id, why })); if (HAS.watch) load('watch').catch(() => { }); closeSheet(); toast("O'chirildi"); await saved('iss', 'moves', 'boxrep'); render(); }),
+  isSt: id => { S.f.is.st = id; render(); },
+  isTab: id => { S.f.is.tab = S.role === 'rahbar' ? id : 'list'; render(); },
+  // a person in the statistics: their cases, all of them
+  isWho: id => { if (S.f.is.tab === 'stat' && S.role === 'rahbar') { S.f.is = { ...S.f.is, tab: 'list', st: 'all', who: id }; } else S.f.is.who = S.f.is.who === id ? '' : id; render(); },
+  mvSave: (id, b) => mvSave(id, b),
+  mvDel: (id, b) => busy(b, async () => { const x = D.moves.find(y => y.id === id); if (!x) return;
+    const why = await ask(`${x.from_id ? boxName(x.from_id) : 'Tashqaridan'} → ${x.to_id ? boxName(x.to_id) : 'tashqariga'}, ${fm(x.amount)} so'm: yozuv o'chirilsinmi?`, 1); if (!why) return;
+    await delDoc('cash_moves', id, why); toast("O'chirildi"); await saved('moves', 'boxrep'); render(); }),
+});
+loaders({
+  // a function also gives at most 1000 rows a request: read it page by page
+  debts: async () => { const n = NET.n, l = await all(() => sb.rpc('client_debts').order('client_id')); if (!newer('debts', n)) return; D.debt = new Map(l.map(r => [r.client_id, +r.debt])); D.lastOrd = new Map(l.map(r => [r.client_id, r.last_order])); },
+  // money: the office gets the month on screen, a driver only their own payments of today
+  pays: async () => {
+    if (!isBoss() && S.role !== 'driver') return; const n = NET.n, m = S.month;
+    const l = isBoss() ? await all(() => sb.from('payments').select('*').gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date', { ascending: false }).order('created_at', { ascending: false }))
+      : await all(() => sb.from('payments').select('*').eq('staff_id', S.me.id).eq('date', today()).order('created_at', { ascending: false }));
+    if (newer('pays', n)) D.pays = l;
+  },
+  exps: async () => { if (!isBoss()) return; const n = NET.n, m = S.month, l = await all(() => sb.from('expenses').select('*').gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date', { ascending: false })); if (newer('exps', n)) D.exps = l; },
+  hands: async () => {
+    if (!isBoss() && S.role !== 'driver') return; const n = NET.n, m = S.month;
+    const l = isBoss() ? await all(() => sb.from('handovers').select('*').gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date', { ascending: false }))
+      : await q(sb.from('handovers').select('*').eq('staff_id', S.me.id).order('date', { ascending: false }).limit(20));
+    if (newer('hands', n)) D.hands = l;
+  },
+  cash: async () => { if (S.role === 'agent') return; const n = NET.n, l = await q(sb.rpc('cash_on_hand')); if (newer('cash', n)) D.cash = new Map(l.map(r => [r.staff_id, { got: +r.collected, gave: +r.handed }])); },
+  // cash collection (0022): the open assignments and those of the last week (a driver: his own). Before that database
+  // update there are none, and the screens are as before
+  cols: async () => {
+    if (!isBoss() && S.role !== 'driver') return;
+    try {
+      const sel = () => sb.from('collections').select('*'), d = addDays(today(), -7);
+      const L = await Promise.all([all(() => sel().eq('status', 'open').order('date').order('id')), all(() => sel().gte('date', d).order('date').order('id')),
+        all(() => sel().gte('done_at', dayRange(d)[0]).order('done_at').order('id'))]);   // and done in the week, whatever day it was for
+      const m = new Map(); for (const x of L.flat()) m.set(x.id, x);
+      D.cols = [...m.values()].sort((x, y) => (x.date + x.created_at).localeCompare(y.date + y.created_at)); HAS.col = true;
+    } catch (e) { if (!noTbl(e)) throw e; console.warn('cols', e); D.cols = []; HAS.col = false; }
+  },
+  // cashboxes, expense types, money moves and the boxes' figures for the month on screen: office only
+  // (until the database update is run they do not exist: the cash screen then works as before)
+  boxes: async () => {
+    if (!isBoss()) return;
+    try { [D.boxes, D.ecats] = await Promise.all([q(sb.from('cashboxes').select('*').order('sort').order('name')), q(sb.from('expense_categories').select('*').order('sort').order('name'))]); HAS.box = true; }
+    catch (e) { if (!noTbl(e)) throw e; console.warn('boxes', e); D.boxes = []; D.ecats = []; HAS.box = false; }
+  },
+  // cash differences (the office): all of them, newest first (until the database update is run there are none)
+  iss: async () => { if (!isBoss()) return; try { D.iss = await all(() => sb.from('cash_issues').select('*').order('date', { ascending: false }).order('created_at', { ascending: false })); HAS.iss = true; }
+    catch (e) { if (!noTbl(e)) throw e; console.warn('iss', e); D.iss = []; HAS.iss = false; } },
+  boxrep: async () => {
+    if (!isBoss()) return; const n = NET.n, m = S.month;
+    // MO.boxrep: the month the balances are of; for any other month the screen says «—», not nought
+    try { const l = await q(sb.rpc('cashbox_report', { m })); if (m !== S.month || !newer('boxrep', n)) return; D.boxrep = new Map(l.map(r => [r.box_id, { b0: +r.bal0, inc: +r.inc, out: +r.outg, b1: +r.bal1 }])); MO.boxrep = m; }
+    catch (e) { if (noTbl(e)) { D.boxrep = new Map(); MO.boxrep = m; } else throw e; }
+  },
+  moves: async () => {
+    if (!isBoss()) return; const m = S.month;
+    try { const l = await all(() => sb.from('cash_moves').select('*').gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date', { ascending: false }).order('created_at', { ascending: false })); if (m !== S.month) return; D.moves = l; MO.moves = m; }
+    catch (e) { const no = noTbl(e); if (no || MO.moves !== m) D.moves = []; if (!no) throw e; }
+  },
+  // the owner's profit and loss compares with the month before
+  pnl: async () => {
+    if (S.role !== 'rahbar') return; const p = shiftMonth(S.month, -1);
+    try {
+      const [r, ex] = await Promise.all([q(sb.rpc('month_report', { m: p })), all(() => sb.from('expenses').select('category, amount').gte('date', p + '-01').lt('date', S.month + '-01').order('date'))]);
+      if (p !== shiftMonth(S.month, -1)) return;
+      D.pnl = { m: p, rep: { ...NOREP, ...r }, exps: ex }; MO.pnl = p;
+    } catch (e) { const no = noTbl(e); if (no || MO.pnl !== p) D.pnl = null; if (!no) throw e; MO.pnl = p; console.warn('pnl', e); }
+  },
+});
+typing({
+  '#mv_real': () => mvDiff(),
+  '#is_ex, #is_ac': () => isRes(),
+  '#cn_q': () => cnList(),
+  '.cn_a': t => { if (S.cn) { S.cn.amt.set(t.dataset.id, amt(t.value)); cnTot(); } },   // a collection's sum, as it is typed
+});
+changing({
+  '.cn_c': t => { if (S.cn) { t.checked ? S.cn.sel.add(t.value) : S.cn.sel.delete(t.value); t.closest('.cnr')?.classList.toggle('on', t.checked); cnTot(); } },
+  '#is_fm, #is_fb, #is_fw2': t => { S.f.is[{ is_fm: 'm', is_fb: 'box', is_fw2: 'who' }[t.id]] = t.value; render(); },
+});
+moneyFields('#p_amt, #cl_amt, #e_amt, #h_amt, #mv_amt');
+
+export { drvColCard, colStT, colPlaceT, colNoGps, onHand, delBtn, boxName, defBox, boxOf, boxOpts, IST, issDiff, issFine, issRk, issWait, issAlert };

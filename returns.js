@@ -1,6 +1,6 @@
-import { $, esc, fm, sum, ymd, today, dFull, tm, opts, RST, RK, monthName, monthOpts, S, D, HAS, rsn, M, VIEWS } from './base.js';
-import { sb, isBoss, sName, cName, cAddr, q, rpcOnce, toast, ask, openSheet, closeSheet, shHead, busy, saved, ready, render } from './core.js';
-import { pShort, itemsOf, telA, navLinks, staffBy, pickHtml, itemsHtml, readItems, recalc } from './orders.js';
+import { $, esc, fm, sum, ymd, today, addDays, dFull, tm, opts, RST, RK, monthName, shiftMonth, monthOpts, S, D, HAS, rsn, M, VIEWS, buttons, loaders, changing } from './base.js';
+import { sb, isBoss, sName, cName, cAddr, noTbl, q, all, rpcOnce, toast, ask, openSheet, closeSheet, shHead, busy, staffBy, MO, load, saved, ready, render } from './core.js';
+import { pShort, itemsOf, telA, navLinks, pickHtml, itemsHtml, readItems, recalc } from './orders.js';
 import { pinLine } from './routes.js';
 const drvRetCard = (x, n) => { const c = M.clients.get(x.client_id); return `<div class="card" style="cursor:default"><div class="t"><span class="nm">${n != null ? `<span class="num${n ? '' : ' x'}" title="${n ? 'Marshrutdagi tartib raqami' : 'Marshrutga kirmagan'}">${n || '+'}</span>` : ''}<b>${esc(c?.name || '—')}</b></span><span class="bdg warn">${x.kind === 'exchange' ? 'Almashtirish' : 'Qaytarish'}</span></div>
   <div class="m">${esc(cAddr(c))} · ${esc(x.no)}</div>${c?.phone ? `<div class="m">Tel: ${telA(c.phone)}${c.contact ? ' · ' + esc(c.contact) : ''}</div>` : ''}
@@ -108,4 +108,43 @@ function rtCancelSheet(id) {
     <label class="fld"><span>Izoh</span><textarea id="crn" rows="2"></textarea></label></div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Ortga</button><button class="btn pri" data-a="rtCancelSave" data-id="${esc(r.id)}">Bekor qilish</button></div>`);
 }
-export { drvRetCard, retSheet, rtOrders, rHint, rtSave, rtFinish, rtCancelSheet };
+
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  // returns
+  rtNew: () => retSheet(''),
+  rtOpen: id => retSheet(id),
+  rtSt(id) { S.f.q.st = id; render(); },
+  rtSave: (id, b) => rtSave(b, id === 'done'),
+  rtFinish: (id, b) => rtFinish(id, b),
+  rtCancel: id => rtCancelSheet(id),
+  rtCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': ');
+    await q(sb.rpc('cancel_return', { rid: id, reason: r })); closeSheet(); toast('Qaytarish bekor qilindi'); await saved('rets', 'debts', 'stock', 'rep', ...(HAS.qb ? ['rpend', 'rstock'] : [])); render(); }),
+  cRet: id => retSheet('', { client_id: id }),
+  oRet: id => retSheet('', { order_id: id }),
+});
+loaders({
+  // waiting returns always; besides them the office's month on screen, for others the last 30 days
+  rets: async () => {
+    const m = S.f.q.m;
+    try {
+      const sel = '*, return_items(*)', lists = [all(() => sb.from('returns').select(sel).eq('status', 'new').order('date'))];
+      lists.push(isBoss() ? all(() => sb.from('returns').select(sel).gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date'))
+        : all(() => sb.from('returns').select(sel).gte('date', addDays(today(), -30)).order('date')));
+      const got = await Promise.all(lists); if (m !== S.f.q.m) return;
+      const mp = new Map(); for (const l of got) for (const r of l) mp.set(r.id, r);
+      D.rets = [...mp.values()].sort((a, b) => (b.date + b.created_at).localeCompare(a.date + a.created_at)); MO.rets = m;
+    } catch (e) {
+      if (noTbl(e)) { console.warn('rets', e); D.rets = []; MO.rets = m; return; }
+      if (isBoss() && MO.rets !== m) D.rets = D.rets.filter(x => x.status === 'new');   // another month's: only the waiting ones are of any month
+      throw e;
+    }
+  },
+});
+changing({
+  '#q_m': t => { S.f.q.m = t.value; load('rets').then(render); },
+  '#r_oid': t => { if (t.value) retSheet('', { order_id: t.value }); },
+  '#r_kind': t => { $('#r_hint').textContent = rHint(t.value); const rs = $('#r_restock'); if (rs) rs.checked = t.value === 'return'; },
+});
+
+export { drvRetCard, rtOrders };

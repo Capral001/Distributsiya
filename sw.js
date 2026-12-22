@@ -3,8 +3,8 @@
 // downloaded whole, past the browser's own memory (GitHub lets it keep a file for 10 minutes), every file is checked by
 // its sum, and only then it takes the place of the old one. Data requests to the server are never cached.
 // A release: a new number here and in VER (base.js); the sums are written by testlar/run.py, never by hand.
-const CACHE = 'dist-v33';
-const FILES = { 'actions.js': '44aceb4e', 'app.css': '16706c9f', 'app.js': '447894f0', 'base.js': 'f54842c7', 'cash.js': 'cf816a07', 'clients.js': '19788630', 'config.js': 'df095078', 'core.js': '62870db2', 'equip.js': '8f6df0b8', 'icon-180.png': 'dbd1002a', 'icon-192.png': '028c9665', 'icon-512.png': 'b4cc05c1', 'icon.svg': '1c30f029', 'index.html': '61e4c77a', 'manifest.webmanifest': '2710a365', 'orders.js': '2fe2b96e', 'plan.js': '5a8e2b6c', 'promos.js': '2c936840', 'reports.js': 'd379b84f', 'returns.js': '9aa2aecc', 'routes.js': '26867c06', 'sdimport.js': '60957258', 'settings.js': '8e518a41', 'staff.js': 'dc29dfee', 'stock.js': '6e2757c0', 'xlsx.js': 'f3db1135', 'xlsxread.js': '41d9d6a2' };
+const CACHE = 'dist-v34';
+const FILES = { 'app.css': 'abe28ffa', 'app.js': '566e93ea', 'base.js': '17d33fd2', 'cash.js': 'f21a29a4', 'clients.js': '8c6cb037', 'config.js': 'df095078', 'core.js': '309b36b5', 'equip.js': '7c40027c', 'icon-180.png': 'dbd1002a', 'icon-192.png': '028c9665', 'icon-512.png': 'b4cc05c1', 'icon.svg': '1c30f029', 'index.html': '61e4c77a', 'manifest.webmanifest': '2710a365', 'orders.js': 'e3d8ee2b', 'plan.js': '48fdb0c6', 'promos.js': '9ea7b792', 'reports.js': '41712456', 'returns.js': 'acf241c5', 'routes.js': 'f4f51cea', 'sdimport.js': '60957258', 'settings.js': 'e60e4a84', 'staff.js': '9946cac1', 'stock.js': '700b0d0f', 'xlsx.js': 'f3db1135', 'xlsxread.js': '41d9d6a2' };
 const NAME = CACHE + '-' + Object.values(FILES).join(''); // where this version is kept: other files, another place
 
 const sumOf = async buf => [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].slice(0, 4).map(x => x.toString(16).padStart(2, '0')).join('');

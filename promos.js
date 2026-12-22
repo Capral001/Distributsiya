@@ -1,5 +1,5 @@
-import { $, $$, esc, fm, fmi, num, amt0, sum, today, addDays, dFull, tm, opts, RL, S, D, HAS, M, VIEWS } from './base.js';
-import { sb, sheet, sbox, isBoss, sName, cName, ptOf, priceOf, q, toast, ask, openSheet, closeSheet, shHead, busy, saved, ready, render } from './core.js';
+import { $, $$, esc, fm, fmi, num, amt0, sum, today, addDays, dFull, tm, opts, RL, S, D, HAS, M, VIEWS, buttons, loaders, typing, changing } from './base.js';
+import { sb, sheet, sbox, isBoss, sName, cName, ptOf, priceOf, noTbl, q, all, toast, ask, openSheet, closeSheet, shHead, busy, saved, ready, render } from './core.js';
 import { ST, pShort, itemsOf, orderSheet } from './orders.js';
 import { pc1, hiOf, cntBy, xulBox } from './reports.js';
 
@@ -375,4 +375,35 @@ async function grDel(id, btn) {
   if (!(await ask("Ruxsat o'chirilsinmi? U bilan buyurtma yozilgan bo'lsa, o'chirib bo'lmaydi: uni to'xtating («Amalda» belgisini oling)."))) return;
   await busy(btn, async () => { await q(sb.rpc('grant_delete', { gid: id })); closeSheet(); toast("Ruxsat o'chirildi"); await saved('promo'); render(); });
 }
-export { pctS, promoCtx, promoShow, savedNotes, savedPromo, promoCtl, promoForm, ordOpen, prTables, promoSheet, pmKind, pmEx, pmSave, pmDel, grantSheet, grForm, grShops, grSave, grDel };
+
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  prTab(id) { S.f.pr.tab = id; render(); },
+  pmNew: () => promoSheet(''), pmOpen: id => promoSheet(id), pmCopy: id => promoSheet(id, true), pmSave: (id, b) => pmSave(id, b), pmDel: (id, b) => pmDel(id, b),
+  grNew: () => grantSheet(''), grOpen: id => grantSheet(id), grSave: (id, b) => grSave(id, b), grDel: (id, b) => grDel(id, b),
+  ordOpen: id => ordOpen(id),
+});
+loaders({
+  // promotions and permissions (stage 10): every worker reads the promotions, the permissions as the database shows them to each
+  promo: async () => {
+    try {
+      const [p, g] = await Promise.all([all(() => sb.from('promos').select('*').order('created_at').order('id')),
+        S.role === 'driver' ? [] : all(() => sb.from('grants').select('*').order('created_at', { ascending: false }).order('id'))]);
+      D.promos = p; D.grants = g; HAS.promo = true;
+    } catch (e) { if (!noTbl(e)) throw e; console.warn('promo', e); D.promos = []; D.grants = []; HAS.promo = false; }
+  },
+});
+typing({
+  '#gr_cq': () => grShops(),
+  '#pm_step, #pm_gq, #pm_mg, #pm_pct, #pm_mq, #pm_mp': () => pmEx(),
+});
+changing({
+  '#pm_kind': () => pmKind(),
+  '#pm_gp, .pm_p, .pm_pt': () => pmEx(),
+  '#gr_st, #gr_kind': () => grForm(),
+  '.gr_c': t => { t.checked ? S.gs.sel.add(t.value) : S.gs.sel.delete(t.value); grShops(); },
+  '#gr_all': t => { S.gs.all = t.checked; grShops(); },
+  '#pr_d1, #pr_d2': t => { if (t.value) { S.f.pr[t.id.slice(3)] = t.value; S.prv = null; render(); } },
+});
+
+export { pctS, promoCtx, promoShow, savedNotes, savedPromo, promoCtl, promoForm, prTables };

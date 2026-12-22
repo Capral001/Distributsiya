@@ -1,6 +1,6 @@
-import { $, esc, today, dFull, opts, S, D, M, VIEWS } from './base.js';
-import { sb, isBoss, sName, cName, errText, q, openSheet, shHead, busy, ready } from './core.js';
-import { fileSheet } from './reports.js';
+import { $, esc, today, dFull, opts, S, D, HAS, M, VIEWS, buttons, loaders, typing, changing } from './base.js';
+import { sb, isBoss, sName, cName, errText, noTbl, q, all, toast, ask, openSheet, closeSheet, shHead, busy, fileSheet, saved, ready, render } from './core.js';
+import { shopPick } from './clients.js';
 // equipment standing at a shop, on its card
 function eqOfShop(cid, give) {
   const l = D.equip.filter(e => e.client_id === cid && e.state !== 'off'); if (!l.length && !give) return '';
@@ -62,4 +62,39 @@ async function eqXls(btn) {
     fileSheet(await xlsx([{ name: 'Jihozlar', rows }]), `Jihozlar_${today()}.xlsx`);
   });
 }
-export { eqOfShop, EQS, eqWhere, eqSheet, eqXls };
+
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  eqNew: () => eqSheet(''),
+  eqGive: id => eqSheet('', id),
+  eqOpen: id => eqSheet(id),
+  eqXls: (id, b) => eqXls(b),
+  eqSave: (id, b) => busy(b, async () => {
+    const name = $('#eq_n').value.trim(); if (!name) return toast('Jihoz nomini yozing', 1);
+    const p = { id: id || null, name, serial: $('#eq_s').value.trim() || null, state: $('#eq_state').value, note: $('#eq_note').value.trim() || null };
+    if (!id) { p.client_id = $('#eq_c').value || null; p.date = $('#eq_d').value || null; }
+    await q(sb.rpc('equipment_save', { p })); closeSheet(); toast(id ? 'Saqlandi' : "Jihoz qo'shildi"); await saved('eq'); render();
+  }),
+  eqMove: (id, b) => busy(b, async () => {
+    const v = $('#eq_c').value; if (!v) return toast(D.equip.find(e => e.id === id)?.client_id ? "Qayerga ko'chirishni tanlang" : "Do'konni qidirib tanlang", 1);
+    await q(sb.rpc('equipment_move', { eid: id, cid: v === '-' ? null : v, d: $('#eq_d').value || null, note: $('#eq_mn').value.trim() || null }));
+    closeSheet(); toast("Ko'chirildi"); await saved('eq'); render();
+  }),
+  eqDel: (id, b) => busy(b, async () => { const e = D.equip.find(x => x.id === id); if (!(await ask(`«${e?.name}» va uning tarixi o'chirilsinmi? Do'konda bo'lsa, «Ko'chirish» yoki holatini «Hisobdan chiqarilgan» qilish ma'qulroq.`))) return; await q(sb.rpc('equipment_delete', { eid: id })); closeSheet(); toast("O'chirildi"); await saved('eq'); render(); }),
+});
+loaders({
+  // equipment at shops (stage 9): every worker sees it, the office writes it
+  eq: async () => {
+    try { D.equip = await all(() => sb.from('equipment').select('*').order('created_at')); HAS.eq = true; }
+    catch (e) { if (!noTbl(e)) throw e; console.warn('eq', e); D.equip = []; HAS.eq = false; }
+  },
+});
+typing({
+  '#eq_cq': t => { const e = D.equip.find(x => x.id === $('#sheet [data-a="eqSave"]')?.dataset.id); shopPick(t, $('#eq_c'), e ? 'Qayerga — tanlang' : 'Omborda', e?.client_id ? [['-', 'Omborga qaytarish']] : []); },
+  '#eq_q': t => { S.f.eq.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { render(); const i = $('#eq_q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); },
+});
+changing({
+  '#eq_w, #eq_st': t => { S.f.eq[t.id === 'eq_w' ? 'where' : 'st'] = t.value; render(); },
+});
+
+export { eqOfShop, EQS, eqWhere };

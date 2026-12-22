@@ -75,13 +75,20 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
   promos: [], grants: [], watch: null, chains: [], copt: new Map(), wk: [], alog: [], rpend: [], racc: [], rstock: new Map(), cols: [] };
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
-// the app's version, the same as CACHE in sw.js: it goes with every error the phone sends
-const VER = 'dist-v33';
+// the app's version, the same as CACHE in sw.js: it goes with every error the phone sends, and stands at the bottom of the menu
+const VER = 'dist-v34';
 const NOREP = { sales: 0, n: 0, gross: null, exp: null, days: {}, prod: {}, ag: {}, ap: {}, pay: { cash: 0, transfer: 0, click: 0 }, paydays: {}, ret: 0, retn: 0, ret_ag: {} };
 const rsn = k => { const l = D.reasons.filter(r => r.kind === k && r.active).map(r => r.name); return l.length ? l : RSN0[k]; };
 D.rep = NOREP;
 const M = { staff: new Map(), clients: new Map(), products: new Map(), cats: new Map(), chains: new Map(), alog: new Map() };
 
 const VIEWS = {};
+/* ---------- what each section adds itself, at the end of its own file ----------
+   A: its buttons (data-a on the screen); LOAD: its loaders (what load() reads); TYPED and CHANGED: its fields, by their selector, while
+   something is typed in them and once they are changed; MONEY: its money fields, with «= 500 000 so'm» under them.
+   Two equal names stop the program at the start, so that the tests find it: nothing is replaced silently. */
+const A = {}, LOAD = {}, TYPED = {}, CHANGED = {}, MONEY = {};
+const adder = (to, what) => { const names = new Set(); return more => { for (const k in more) { for (const n of k.split(', ')) { if (names.has(n)) throw new Error(`two ${what} have one name: ${n}`); names.add(n); } to[k] = more[k]; } }; };
+const buttons = adder(A, 'buttons'), loaders = adder(LOAD, 'loaders'), typing = adder(TYPED, 'fields (typing)'), changing = adder(CHANGED, 'fields (changing)'), addMoney = adder(MONEY, 'money fields'), moneyFields = l => addMoney({ [l]: true });
 
-export { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, pad, ymd, setSkew, tkNow, today, tkHm, tkDay, addDays, dFull, hm, tm, ago, fmDist, dayRange, opts, RL, NPR, npOf, RST, RK, DIST, DAYS, DAYN, isoDay, daysTxt, DEPOT, PM, EXP, monthName, shiftMonth, monthOpts, monthSel, dim, weekIx, WW, rate, DEV, S, D, HAS, VER, NOREP, rsn, M, VIEWS };
+export { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, pad, ymd, setSkew, tkNow, today, tkHm, tkDay, addDays, dFull, hm, tm, ago, fmDist, dayRange, opts, RL, NPR, npOf, RST, RK, DIST, DAYS, DAYN, isoDay, daysTxt, DEPOT, PM, EXP, monthName, shiftMonth, monthOpts, monthSel, dim, weekIx, WW, rate, DEV, S, D, HAS, VER, NOREP, rsn, M, VIEWS, A, LOAD, TYPED, CHANGED, MONEY, buttons, loaders, typing, changing, moneyFields };

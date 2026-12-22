@@ -1,9 +1,8 @@
-import { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, today, addDays, dFull, hm, tm, dayRange, opts, S, D, HAS, M, VIEWS } from './base.js';
-import { sb, sheet, sbox, isBoss, isRahbar, sName, cName, q, addRow, rpcOnce, toast, ask, openSheet, closeSheet, shHead, busy, saved, ready, render } from './core.js';
+import { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, today, addDays, dFull, hm, tm, dayRange, opts, S, D, HAS, M, VIEWS, buttons, loaders, typing, changing, moneyFields } from './base.js';
+import { sb, sheet, sbox, isBoss, isRahbar, sName, cName, noTbl, q, addRow, rpcOnce, toast, ask, delDoc, openSheet, closeSheet, shHead, busy, fmq, NET, newer, saved, ready, render } from './core.js';
 import { pShort, itemsOf, itemsHtml, readItems } from './orders.js';
 import { delBtn, defBox, boxOf, boxOpts } from './cash.js';
 // the goods taken back (0021): a quantity may have a fraction; grouped by shop, and the totals by product
-const fmq = n => Math.abs(+n % 1) > 1e-9 ? String(Math.round(+n * 100) / 100).replace('.', ',') : fm(n);
 const qbTot = l => { const m = new Map(); for (const x of l) m.set(x.product_id, (m.get(x.product_id) || 0) + +x.qty); return m; };
 const qbTxt = m => [...m].filter(([, n]) => Math.abs(n) > 1e-9).map(([p, n]) => `${pShort(p)} × ${fmq(n)}`).join(', ') || '—';
 const qbBy = (l, k) => { const m = new Map(); for (const x of l) { const v = k(x); if (!m.has(v)) m.set(v, []); m.get(v).push(x); } return m; };
@@ -315,4 +314,92 @@ async function prodSave(id, btn) {
     closeSheet(); toast(id ? 'Mahsulot saqlandi' : `Mahsulot qo'shildi: ${name}`); await saved('products', 'costs', 'stock'); render();
   });
 }
-export { fmq, qbTot, qbBy, drvCar, lowStock, qbSheet, qbCalc, qbSave, qbOpen, supName, supSheet, supSave, spSheet, spSave, recSheet, recSave, woSheet, woSave, cntSheet, cntWhere, cntSave, prodSheet, prodSave };
+
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  // stock
+  rNew: () => recSheet(),
+  rSave: (id, b) => recSave(b),
+  rDel: (id, b) => busy(b, async () => { const r = D.receipts.find(x => x.id === id); const why = await ask(`${dFull(r.date)} kirimi${r.note ? ` («${r.note}»)` : ''} o'chirilsinmi? Ombor qoldig'i shuncha kamayadi${r.supplier_id && +r.total ? `, ${supName(r.supplier_id)}ga qarzimiz ${fm(r.total)} so'mga kamayadi` : ''}.`, 1); if (!why) return; await delDoc('receipts', id, why); toast("Kirim o'chirildi"); await saved('receipts', 'stock', 'sup'); render(); }),
+  // suppliers, write-offs, stock counts
+  supNew: () => supSheet(''),
+  supEdit: id => supSheet(id),
+  supSave: (id, b) => supSave(id, b),
+  supDel: (id, b) => busy(b, async () => { if (!(await ask(`«${supName(id)}» ro'yxatdan o'chirilsinmi?`))) return; await q(sb.from('suppliers').delete().eq('id', id)); closeSheet(); toast("O'chirildi"); await saved('sup'); render(); }),
+  spNew: id => spSheet(id),
+  spSave: (id, b) => spSave(id, b),
+  spDel: (id, b) => busy(b, async () => { const p = D.spays.find(x => x.id === id); if (!p) return; const why = await ask(`${supName(p.supplier_id)}ga ${fm(p.amount)} so'm to'lov o'chirilsinmi? Qarzimiz shuncha oshadi, pul kassaga qaytadi.`, 1); if (!why) return;
+    await delDoc('supplier_payments', id, why); toast("O'chirildi"); await saved('sup', 'spays', 'boxrep'); render(); }),
+  woNew: () => woSheet(),
+  woBrak: () => woSheet(true),
+  woSave: (id, b) => woSave(b, id === 'brak'),
+  omTab: id => { S.f.w.tab = id; render(); },
+  qbNew: id => qbSheet(id),
+  qbSave: (id, b) => qbSave(b),
+  qbOpen: id => qbOpen(id),
+  qbCancel: (id, b) => busy(b, async () => { const a = D.racc.find(x => x.id === id); if (!a) return;
+    const minus = [...qbTot((a.ret_accept_items || []).filter(i => i.active).map(i => ({ product_id: i.product_id, qty: i.good })))]
+      .filter(([p, g]) => { const s = D.stock.get(p); return g > 0 && (s ? s.in - s.out : 0) < g; }).map(([p]) => pShort(p));
+    const why = await ask(`${a.no} qabuli bekor qilinsinmi? Uning mollari yana «mashinada» bo'ladi: sotuv omboridan va brakdan chiqadi, keyin qaytadan qabul qilinadi.${minus.length ? ` Diqqat: ${minus.join(', ')} omborda kamroq qolgan (sotilgan) — qoldiq minusga tushadi, to'g'ri qabul qilinganda tiklanadi.` : ''}`, 1); if (!why) return;
+    await q(sb.rpc('cancel_accept', { aid: id, reason: why })); closeSheet(); toast('Qabul bekor qilindi'); await saved('rpend', 'racc', 'rstock', 'stock', 'rep', 'pnl'); render(); }),
+  woDel: (id, b) => busy(b, async () => { const w = D.woffs.find(x => x.id === id); if (!w) return; const why = await ask(`${dFull(w.date)}, «${w.reason}»: hisobdan chiqarish bekor qilinsinmi? Mollar ${w.brak ? 'brak omboriga' : 'omborga'} qaytadi.`, 1); if (!why) return;
+    await delDoc('write_offs', id, why); toast('Bekor qilindi'); await saved('woffs', 'stock', 'rep', 'pnl', ...(w.brak ? ['rstock'] : [])); render(); }),
+  cntNew: () => cntSheet(),
+  cntSave: (id, b) => cntSave(b),
+  cntDel: (id, b) => busy(b, async () => { const c = D.counts.find(x => x.id === id); if (!c) return; const why = await ask(`${dFull(c.date)} sanog'i bekor qilinsinmi? Ombor qoldig'i sanoqdan oldingi holiga qaytadi.`, 1); if (!why) return;
+    await delDoc('stock_counts', id, why); toast('Bekor qilindi'); await saved('counts', 'stock', 'rep', 'pnl'); render(); }),
+  pNew: () => prodSheet(''),
+  pEdit: id => prodSheet(id),
+  pSave: (id, b) => prodSave(id, b),
+});
+loaders({
+  products: async () => { D.products = await q(sb.from('products').select('*').order('sort')); M.products = new Map(D.products.map(p => [p.id, p])); },
+  // stock and purchase costs: office only
+  stock: async () => { if (!isBoss()) return; const n = NET.n, l = await q(sb.rpc('stock_levels')); if (newer('stock', n)) D.stock = new Map(l.map(r => [r.product_id, { in: +r.qty_in, out: +r.qty_out, res: +r.reserved }])); },
+  receipts: async () => { if (!isBoss()) return; D.receipts = await q(sb.from('receipts').select('*, receipt_items(*)').order('date', { ascending: false }).order('created_at', { ascending: false }).limit(100)); },
+  costs: async () => { if (!isBoss()) return; D.costs = new Map((await q(sb.from('product_costs').select('*'))).map(r => [r.product_id, +r.cost])); },
+  // the goods drivers took back from shops that the office has not taken in yet (they are in the vans), the evenings
+  // taken in (a driver: his own, their totals only — the lines carry the purchase cost) and the brak stock (0021).
+  // Before that database update there are none: a return taken back goes into the stock at once, as before
+  rpend: async () => {
+    if (!isBoss() && S.role !== 'driver') return;
+    try { D.rpend = (await q(sb.rpc('ret_pending'))) || []; HAS.qb = true; }
+    catch (e) { if (!noTbl(e)) throw e; console.warn('rpend', e); D.rpend = []; HAS.qb = false; }
+  },
+  racc: async () => {
+    if (!isBoss() && S.role !== 'driver') return;
+    try { D.racc = (await q(sb.from('ret_accepts').select(isBoss() ? '*, ret_accept_items(*)' : '*').order('created_at', { ascending: false }).limit(isBoss() ? 100 : 10))) || []; }
+    catch (e) { if (!noTbl(e)) throw e; console.warn('racc', e); D.racc = []; }
+  },
+  rstock: async () => {
+    if (!isBoss()) return;
+    try { D.rstock = new Map(((await q(sb.rpc('ret_stock'))) || []).map(r => [r.product_id, { b: +r.brak, c: +r.car }])); }
+    catch (e) { if (!noTbl(e)) throw e; console.warn('rstock', e); D.rstock = new Map(); }
+  },
+  // suppliers and what is owed to them, their payments, written-off goods and stock counts: office only
+  // (until the database update is run they do not exist: the stock screen then works as before)
+  sup: async () => {
+    if (!isBoss()) return;
+    try {
+      const [s, d] = await Promise.all([q(sb.from('suppliers').select('*').order('name')), q(sb.rpc('supplier_debts'))]);
+      D.sups = s; D.sdebt = new Map(d.map(r => [r.supplier_id, { b: +r.bought, p: +r.paid, d: +r.debt }])); HAS.sup = true;
+    } catch (e) { if (!noTbl(e)) throw e; console.warn('sup', e); D.sups = []; D.sdebt = new Map(); HAS.sup = false; }
+  },
+  spays: async () => { if (!isBoss()) return; try { D.spays = await q(sb.from('supplier_payments').select('*').order('date', { ascending: false }).order('created_at', { ascending: false }).limit(100)); } catch (e) { if (!noTbl(e)) throw e; D.spays = []; } },
+  woffs: async () => { if (!isBoss()) return; try { D.woffs = await q(sb.from('write_offs').select('*, write_off_items(*)').order('date', { ascending: false }).order('created_at', { ascending: false }).limit(50)); } catch (e) { if (!noTbl(e)) throw e; D.woffs = []; } },
+  counts: async () => { if (!isBoss()) return; try { D.counts = await q(sb.from('stock_counts').select('*, stock_count_items(*)').order('seq', { ascending: false }).limit(20)); } catch (e) { if (!noTbl(e)) throw e; D.counts = []; } },
+});
+typing({
+  '.acr input': () => qbCalc(),   // taking in a van: what is missing, as it is typed
+  '.cnt_o': () => cntWhere(),
+  '.cq': t => { // a stock count: the difference as it is typed
+    const el = $('.cd', t.closest('.it')), v = t.value.trim(), d = v === '' ? 0 : qn(v) - +t.dataset.h;
+    el.className = 'cd ' + (d < 0 ? 'red' : d > 0 ? 'grn' : ''); el.textContent = v === '' || !Number.isFinite(d) ? '' : Math.abs(d) < 0.001 ? '· farq yo\'q' : `· ${d > 0 ? '+' : '−'}${fm(Math.abs(d))}`;
+  },
+});
+changing({
+  '#qb_dr': t => qbSheet(t.value),
+});
+moneyFields('#pr_price, #pr_cost, #sp_amt');
+
+export { qbBy, drvCar, lowStock, supName };

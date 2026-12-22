@@ -1,11 +1,10 @@
 import CFG from './config.js';
-import { $, $$, esc, fm, setSkew, today, addDays, dayRange, opts, RL, DIST, DEPOT, shiftMonth, DEV, S, D, HAS, VER, NOREP, M, VIEWS } from './base.js';
-import { ACTIVE, setRange } from './orders.js';
+import { $, $$, esc, fm, setSkew, today, dayRange, opts, RL, DIST, DEPOT, monthName, DEV, S, D, HAS, VER, M, VIEWS, A, LOAD, buttons, changing } from './base.js';
+import { setRange } from './orders.js';
 import { wkHold, yqGps } from './routes.js';
 import { issWait } from './cash.js';
-import { H, hTabs, RD, EF } from './reports.js';
+import { hTabs } from './reports.js';
 import { watchTick, tgLive } from './settings.js';
-import { A } from './actions.js';
 
 const NAV = {
   rahbar: [['panel', 'Panel'], ['buyurtma', 'Buyurtmalar'], ['qaytarish', 'Qaytarish'], ['marshrut', 'Marshrutlar'], ['aksiya', 'Aksiyalar'], ['xarita', 'Xarita'], ['tashrif', 'Borilgan joylar'], ['mijoz', 'Mijozlar'], ['hafta', 'Haftalik reja'], ['jihoz', 'Jihozlar'], ['kassa', 'Kassa'], ['farq', 'Kassa farqlari'], ['foyda', 'Foyda'], ['hisobot', 'Hisobotlar'], ['narx', 'Narx siyosati'], ['ombor', 'Ombor'], ['reja', 'Reja'], ['xodim', 'Xodimlar'], ['vazifa', 'Vazifalar'], ['kpi', 'KPI'], ['ishhaqi', 'Ish haqi'], ['malumot', "Ma'lumotnomalar"], ['sozlama', 'Sozlamalar'], ['nazorat', 'Nazorat']],
@@ -244,262 +243,24 @@ function lmap(id, pts) {
 }
 const pin = (ll, html, cls = '', title = '') => L.marker(ll, { title, icon: L.divIcon({ className: '', html: `<div class="pin ${cls}">${html}</div>`, iconSize: null, iconAnchor: [14, 14] }) });
 
-/* ---------- data ---------- */
-const LOAD = {
-  staff: async () => { D.staff = await q(sb.from('staff').select('*').order('name')); M.staff = new Map(D.staff.map(s => [s.id, s])); },
-  products: async () => { D.products = await q(sb.from('products').select('*').order('sort')); M.products = new Map(D.products.map(p => [p.id, p])); },
-  // unfinished orders always; besides them, the period on screen (office), the chosen day (agent) or today's deliveries (driver)
-  orders: async () => {
-    const n0 = NET.n, sel = '*, order_items(*)', lists = [all(() => sb.from('orders').select(sel).in('status', ACTIVE).order('date'))];
-    if (S.role === 'supervisor') lists.push(all(() => sb.from('orders').select(sel).gte('date', S.f.o.from).lte('date', S.f.o.to).order('date')));
-    else if (isBoss()) lists.push(all(() => sb.from('orders').select(sel).gte('date', S.f.o.from).lte('date', S.f.o.to).order('date')),
-      all(() => sb.from('orders').select(sel).eq('status', 'delivered').gte('delivered_at', dayRange(today())[0]).order('date'))); // for the Panel's "today" table
-    else if (S.role === 'agent') lists.push(...[...new Set([S.f.a.date, today()])].map(d => all(() => sb.from('orders').select(sel).eq('date', d).order('date'))));   // and today's: «Xarita» marks the shops of today's orders
-    else lists.push(all(() => sb.from('orders').select(sel).eq('status', 'delivered').gte('delivered_at', dayRange(today())[0]).order('date')));
-    const m = new Map(); for (const l of await Promise.all(lists)) for (const o of l) m.set(o.id, o);
-    if (!newer('orders', n0)) return;
-    // written on this phone after this reading began: it cannot know them yet; one that began later does
-    for (const [id, t] of TMP) { if (t.n < n0) TMP.delete(id); else m.set(id, t.o); }
-    D.orders = [...m.values()];
-  },
-  // a function also gives at most 1000 rows a request: read it page by page
-  debts: async () => { const n = NET.n, l = await all(() => sb.rpc('client_debts').order('client_id')); if (!newer('debts', n)) return; D.debt = new Map(l.map(r => [r.client_id, +r.debt])); D.lastOrd = new Map(l.map(r => [r.client_id, r.last_order])); },
-  // money: the office gets the month on screen, a driver only their own payments of today
-  pays: async () => {
-    if (!isBoss() && S.role !== 'driver') return; const n = NET.n, m = S.month;
-    const l = isBoss() ? await all(() => sb.from('payments').select('*').gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date', { ascending: false }).order('created_at', { ascending: false }))
-      : await all(() => sb.from('payments').select('*').eq('staff_id', S.me.id).eq('date', today()).order('created_at', { ascending: false }));
-    if (newer('pays', n)) D.pays = l;
-  },
-  exps: async () => { if (!isBoss()) return; const n = NET.n, m = S.month, l = await all(() => sb.from('expenses').select('*').gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date', { ascending: false })); if (newer('exps', n)) D.exps = l; },
-  hands: async () => {
-    if (!isBoss() && S.role !== 'driver') return; const n = NET.n, m = S.month;
-    const l = isBoss() ? await all(() => sb.from('handovers').select('*').gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date', { ascending: false }))
-      : await q(sb.from('handovers').select('*').eq('staff_id', S.me.id).order('date', { ascending: false }).limit(20));
-    if (newer('hands', n)) D.hands = l;
-  },
-  cash: async () => { if (S.role === 'agent') return; const n = NET.n, l = await q(sb.rpc('cash_on_hand')); if (newer('cash', n)) D.cash = new Map(l.map(r => [r.staff_id, { got: +r.collected, gave: +r.handed }])); },
-  // stock and purchase costs: office only
-  stock: async () => { if (!isBoss()) return; const n = NET.n, l = await q(sb.rpc('stock_levels')); if (newer('stock', n)) D.stock = new Map(l.map(r => [r.product_id, { in: +r.qty_in, out: +r.qty_out, res: +r.reserved }])); },
-  receipts: async () => { if (!isBoss()) return; D.receipts = await q(sb.from('receipts').select('*, receipt_items(*)').order('date', { ascending: false }).order('created_at', { ascending: false }).limit(100)); },
-  costs: async () => { if (!isBoss()) return; D.costs = new Map((await q(sb.from('product_costs').select('*'))).map(r => [r.product_id, +r.cost])); },
-  routes: async () => { if (S.role === 'agent') return; D.routes = await q(sb.from('routes').select('*').eq('date', today())); },
-  // the office's times for today's shops («17:00 dan keyin»); a driver gets those of his own shops
-  pins: async () => {
-    if (S.role === 'agent') return;
-    try { D.pins = await q(sb.from('stop_times').select('*').eq('date', today())); HAS.pin = true; }
-    // no table (the database update is not run): no times; no internet: the times as they were
-    catch (e) { if (!noTbl(e)) throw e; D.pins = []; HAS.pin = false; }
-  },
-  // closed months are read-only; sizes and per-month counts only for the owner, and only on the Settings screen
-  closed: async () => { D.closed = new Set((await q(sb.from('closed_months').select('month'))).map(r => r.month)); },
-  arch: async () => { if (S.role !== 'rahbar') return; D.arch = await q(sb.rpc('archive_info')); },
-  // the month's figures come from the server: an agent gets only their own, gross profit and expenses only the office
-  rep: async () => { if (S.role === 'driver') return; const n = NET.n, l = await q(sb.rpc('month_report', { m: S.month })); if (newer('rep', n)) D.rep = { ...NOREP, ...l }; },
-  plan: async () => {
-    if (isBoss()) {
-      const n = NET.n, m = S.month, [p, was] = await Promise.all([q(sb.from('plans').select('*').eq('month', m).maybeSingle()),
-        q(sb.from('plans').select('*').lt('month', m).order('month', { ascending: false }).limit(1).maybeSingle())]);
-      if (m !== S.month || !newer('plan', n)) return; D.plan = p; D.prevPlan = was; MO.plan = m;
-    } else if (S.role === 'agent') D.target = +(await q(sb.rpc('my_target', { m: S.month }))) || 0;
-  },
-  // a driver gets his shops from the server's list: his usual ones, those he serves now and for a week after, with
-  // what the road needs only (a database before stage 17 still gives him the shop table)
-  clients: async () => {
-    const n = NET.n; let l;
-    if (S.role === 'driver') try { l = await all(() => sb.rpc('driver_shops').order('name').order('id')); }
-      catch (e) { if (!DSHOP_OLD.test(`${e.code || ''} ${e.message || ''}`)) throw e; console.warn('driver_shops', e); l = await all(() => sb.from('clients').select('*').order('name')); }
-    else l = await all(() => sb.from('clients').select('*').order('name'));
-    if (!newer('clients', n)) return;
-    D.clients = l; M.clients = new Map(D.clients.map(c => [c.id, c]));
-  },
-  settings: async () => { D.settings = (await q(sb.from('settings').select('*').eq('id', 1).maybeSingle())) || {}; HAS.road = 'road_k' in D.settings; },
-  // reference lists: territories, shop categories, price types and their prices
-  // (until the database update is run these tables do not exist: the app then works as before, without them)
-  ref: async () => {
-    try {
-      const [t, c, pt, pp] = await Promise.all([q(sb.from('territories').select('*').order('sort').order('name')), q(sb.from('client_categories').select('*').order('sort').order('name')),
-        q(sb.from('price_types').select('*').order('sort').order('name')), all(() => sb.from('product_prices').select('*').order('price_type_id').order('product_id'))]);
-      D.terr = t; D.cats = c; D.ptypes = pt; D.pp = new Map(pp.map(r => [r.price_type_id + '|' + r.product_id, +r.price])); M.cats = new Map(c.map(x => [x.id, x])); HAS.ref = true;
-    } catch (e) { if (!noTbl(e)) throw e; console.warn('ref', e); D.terr = []; D.cats = []; D.ptypes = []; D.pp = new Map(); M.cats = new Map(); HAS.ref = false; }
-  },
-  // a shop's own wholesale thresholds (stage 27; until the database update is run there are none, and no wholesale)
-  opt: async () => {
-    try { const r = await all(() => sb.from('client_opt').select('client_id, product_id, min_qty').order('client_id').order('product_id')); D.copt = new Map(r.map(x => [x.client_id + '|' + x.product_id, +x.min_qty])); HAS.opt = true; }
-    catch (e) { if (!noTbl(e)) throw e; console.warn('opt', e); D.copt = new Map(); HAS.opt = false; }
-  },
-  // reason lists and returns (until the database update is run they do not exist: built-in lists, no returns)
-  reasons: async () => { try { D.reasons = await q(sb.from('reasons').select('*').order('sort').order('name')); HAS.ret = true; } catch (e) { if (!noTbl(e)) throw e; console.warn('reasons', e); D.reasons = []; HAS.ret = false; } },
-  // waiting returns always; besides them the office's month on screen, for others the last 30 days
-  rets: async () => {
-    const m = S.f.q.m;
-    try {
-      const sel = '*, return_items(*)', lists = [all(() => sb.from('returns').select(sel).eq('status', 'new').order('date'))];
-      lists.push(isBoss() ? all(() => sb.from('returns').select(sel).gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date'))
-        : all(() => sb.from('returns').select(sel).gte('date', addDays(today(), -30)).order('date')));
-      const got = await Promise.all(lists); if (m !== S.f.q.m) return;
-      const mp = new Map(); for (const l of got) for (const r of l) mp.set(r.id, r);
-      D.rets = [...mp.values()].sort((a, b) => (b.date + b.created_at).localeCompare(a.date + a.created_at)); MO.rets = m;
-    } catch (e) {
-      if (noTbl(e)) { console.warn('rets', e); D.rets = []; MO.rets = m; return; }
-      if (isBoss() && MO.rets !== m) D.rets = D.rets.filter(x => x.status === 'new');   // another month's: only the waiting ones are of any month
-      throw e;
-    }
-  },
-  // the goods drivers took back from shops that the office has not taken in yet (they are in the vans), the evenings
-  // taken in (a driver: his own, their totals only — the lines carry the purchase cost) and the brak stock (0021).
-  // Before that database update there are none: a return taken back goes into the stock at once, as before
-  rpend: async () => {
-    if (!isBoss() && S.role !== 'driver') return;
-    try { D.rpend = (await q(sb.rpc('ret_pending'))) || []; HAS.qb = true; }
-    catch (e) { if (!noTbl(e)) throw e; console.warn('rpend', e); D.rpend = []; HAS.qb = false; }
-  },
-  racc: async () => {
-    if (!isBoss() && S.role !== 'driver') return;
-    try { D.racc = (await q(sb.from('ret_accepts').select(isBoss() ? '*, ret_accept_items(*)' : '*').order('created_at', { ascending: false }).limit(isBoss() ? 100 : 10))) || []; }
-    catch (e) { if (!noTbl(e)) throw e; console.warn('racc', e); D.racc = []; }
-  },
-  rstock: async () => {
-    if (!isBoss()) return;
-    try { D.rstock = new Map(((await q(sb.rpc('ret_stock'))) || []).map(r => [r.product_id, { b: +r.brak, c: +r.car }])); }
-    catch (e) { if (!noTbl(e)) throw e; console.warn('rstock', e); D.rstock = new Map(); }
-  },
-  // cash collection (0022): the open assignments and those of the last week (a driver: his own). Before that database
-  // update there are none, and the screens are as before
-  cols: async () => {
-    if (!isBoss() && S.role !== 'driver') return;
-    try {
-      const sel = () => sb.from('collections').select('*'), d = addDays(today(), -7);
-      const L = await Promise.all([all(() => sel().eq('status', 'open').order('date').order('id')), all(() => sel().gte('date', d).order('date').order('id')),
-        all(() => sel().gte('done_at', dayRange(d)[0]).order('done_at').order('id'))]);   // and done in the week, whatever day it was for
-      const m = new Map(); for (const x of L.flat()) m.set(x.id, x);
-      D.cols = [...m.values()].sort((x, y) => (x.date + x.created_at).localeCompare(y.date + y.created_at)); HAS.col = true;
-    } catch (e) { if (!noTbl(e)) throw e; console.warn('cols', e); D.cols = []; HAS.col = false; }
-  },
-  // cashboxes, expense types, money moves and the boxes' figures for the month on screen: office only
-  // (until the database update is run they do not exist: the cash screen then works as before)
-  boxes: async () => {
-    if (!isBoss()) return;
-    try { [D.boxes, D.ecats] = await Promise.all([q(sb.from('cashboxes').select('*').order('sort').order('name')), q(sb.from('expense_categories').select('*').order('sort').order('name'))]); HAS.box = true; }
-    catch (e) { if (!noTbl(e)) throw e; console.warn('boxes', e); D.boxes = []; D.ecats = []; HAS.box = false; }
-  },
-  // suppliers and what is owed to them, their payments, written-off goods and stock counts: office only
-  // (until the database update is run they do not exist: the stock screen then works as before)
-  sup: async () => {
-    if (!isBoss()) return;
-    try {
-      const [s, d] = await Promise.all([q(sb.from('suppliers').select('*').order('name')), q(sb.rpc('supplier_debts'))]);
-      D.sups = s; D.sdebt = new Map(d.map(r => [r.supplier_id, { b: +r.bought, p: +r.paid, d: +r.debt }])); HAS.sup = true;
-    } catch (e) { if (!noTbl(e)) throw e; console.warn('sup', e); D.sups = []; D.sdebt = new Map(); HAS.sup = false; }
-  },
-  spays: async () => { if (!isBoss()) return; try { D.spays = await q(sb.from('supplier_payments').select('*').order('date', { ascending: false }).order('created_at', { ascending: false }).limit(100)); } catch (e) { if (!noTbl(e)) throw e; D.spays = []; } },
-  woffs: async () => { if (!isBoss()) return; try { D.woffs = await q(sb.from('write_offs').select('*, write_off_items(*)').order('date', { ascending: false }).order('created_at', { ascending: false }).limit(50)); } catch (e) { if (!noTbl(e)) throw e; D.woffs = []; } },
-  counts: async () => { if (!isBoss()) return; try { D.counts = await q(sb.from('stock_counts').select('*, stock_count_items(*)').order('seq', { ascending: false }).limit(20)); } catch (e) { if (!noTbl(e)) throw e; D.counts = []; } },
-  // tasks: the office sees all open ones and those done in the last 60 days; everyone else their own (with the shops they name)
-  tasks: async () => {
-    try {
-      const sel = () => sb.from('tasks').select('*');
-      const [open, rest] = await Promise.all([all(() => sel().eq('status', 'open').order('due').order('created_at')),
-        q(sel().neq('status', 'open').gte('done_at', addDays(today(), -60) + 'T00:00:00').order('done_at', { ascending: false }).limit(300))]);
-      const ts = isBoss() ? null : new Map((await q(sb.rpc('task_shops'))).map(r => [r.task_id, r]));
-      D.tasks = [...open, ...rest]; if (ts) D.tshops = ts; HAS.task = true;
-    } catch (e) { if (!noTbl(e)) throw e; console.warn('tasks', e); D.tasks = []; D.tshops = new Map(); HAS.task = false; }
-  },
-  // shops in Telegram: their unanswered messages (not for drivers), and who of each shop is linked
-  reqs: async () => { if (S.role === 'driver') return; try { D.reqs = (await q(sb.from('shop_requests').select('*').eq('status', 'new').order('created_at', { ascending: false }).limit(300))).reverse(); HAS.shop = true; } catch (e) { if (!noTbl(e)) throw e; D.reqs = []; } },
-  shoptg: async () => {
-    try { const m = new Map(); for (const r of await all(() => sb.from('client_tg').select('*').order('linked_at'))) { if (!m.has(r.client_id)) m.set(r.client_id, []); m.get(r.client_id).push(r); } D.shopTg = m; HAS.shop = true; }
-    catch (e) { if (!noTbl(e)) throw e; D.shopTg = new Map(); HAS.shop = false; }
-  },
-  // how old the shops' debts are (the reports; an agent's debtors list)
-  aging: async () => { if (S.role === 'driver') return; try { D.aging = new Map((await all(() => sb.rpc('debt_aging').order('client_id'))).map(r => [r.client_id, r])); HAS.rep6 = isBoss(); HAS.aging = true; } catch (e) { if (!noTbl(e)) throw e; D.aging = new Map(); HAS.rep6 = false; HAS.aging = false; } },
-  // the reports screen asks the server again next time it is shown
-  hrep: async () => { H.key = ''; EF.at = 0; RD.at = 0; }, // reports read again when shown (the promotion effect keeps its figures until the new ones come)
-  // cash differences (the office): all of them, newest first (until the database update is run there are none)
-  // the archive's history (office): the last line of each shop and staff member, and the list for Nazorat
-  alog: async () => {
-    if (!isBoss()) { D.alog = []; M.alog = new Map(); return; }
-    try { D.alog = await q(sb.from('archive_log').select('*').order('at', { ascending: false }).limit(2000)); HAS.alog = true; }
-    catch (e) { if (!noTbl(e)) throw e; console.warn('alog', e); D.alog = []; HAS.alog = false; }
-    M.alog = new Map(); for (const r of D.alog) if (!M.alog.has(r.obj_id)) M.alog.set(r.obj_id, r);
-  },
-  // chains of shops («Tarmoq»): everybody working reads their names (until the database update is run there are none)
-  // the weekly plan's savings (0030): the office everyone's, a supervisor his agents'; until the database update there are none
-  wk: async () => {
-    if (!isBoss() && S.role !== 'supervisor') { D.wk = []; return; }
-    try { D.wk = await q(sb.from('week_plans').select('id, agent_id, at, by_id, n, undone_at, undone_by').order('at', { ascending: false }).limit(1000)); HAS.wk = true; }
-    // no table (the database update is not run): no screen; no internet: the list as it was
-    catch (e) { if (!noTbl(e)) throw e; console.warn('wk', e); D.wk = []; HAS.wk = false; }
-  },
-  chains: async () => {
-    try { D.chains = await q(sb.from('chains').select('*').order('sort').order('name')); HAS.chain = true; }
-    // no table (the database update is not run): no chains; no internet: the list as it was
-    catch (e) { if (!noTbl(e)) throw e; console.warn('chains', e); D.chains = []; HAS.chain = false; }
-    M.chains = new Map(D.chains.map(x => [x.id, x]));
-  },
-  watch: async () => { if (S.role !== 'rahbar') return; try { D.watch = await q(sb.rpc('watch_info')); HAS.watch = !!D.watch; } catch (e) { if (!noTbl(e)) throw e; console.warn('watch', e); D.watch = null; HAS.watch = false; } },
-  iss: async () => { if (!isBoss()) return; try { D.iss = await all(() => sb.from('cash_issues').select('*').order('date', { ascending: false }).order('created_at', { ascending: false })); HAS.iss = true; }
-    catch (e) { if (!noTbl(e)) throw e; console.warn('iss', e); D.iss = []; HAS.iss = false; } },
-  // the month's results of agents and drivers (the office: everyone; others: their own)
-  // (a list of one month: when another month's did not come, the old month's figures are not left under its name; a slow
-  // answer for a month already left is dropped)
-  kpi: async () => {
-    if (!S.role) return; const m = S.month;
-    try { const l = await q(sb.rpc('kpi_report', { m })); if (m !== S.month) return; D.kpi = l; MO.kpi = m; HAS.kpi = isBoss() || S.role === 'supervisor'; }
-    catch (e) { const no = noTbl(e); if (no || MO.kpi !== m) D.kpi = []; if (!no) throw e; HAS.kpi = false; }
-  },
-  // salary: the owner everyone's with the rules and the month's bonuses; others their own month
-  sal: async () => {
-    const m = S.month, own = S.role === 'rahbar';
-    try {
-      const [l, ru, ad] = await Promise.all([q(sb.rpc('salary_report', { m })), ...(own ? [q(sb.from('salary_rules').select('*').order('month', { ascending: false })), q(sb.from('salary_adj').select('*').eq('month', m).order('created_at'))] : [])]);
-      if (m !== S.month) return;
-      D.sal = l; if (own) { D.srules = ru; D.sadj = ad; } MO.sal = m; HAS.sal = own;
-    } catch (e) {
-      const no = noTbl(e); if (no || MO.sal !== m) { D.sal = []; D.sadj = []; }   // the rules are of every month: they stay
-      if (!no) throw e; D.srules = []; MO.sal = m; HAS.sal = false;
-    }
-  },
-  boxrep: async () => {
-    if (!isBoss()) return; const n = NET.n, m = S.month;
-    // MO.boxrep: the month the balances are of; for any other month the screen says «—», not nought
-    try { const l = await q(sb.rpc('cashbox_report', { m })); if (m !== S.month || !newer('boxrep', n)) return; D.boxrep = new Map(l.map(r => [r.box_id, { b0: +r.bal0, inc: +r.inc, out: +r.outg, b1: +r.bal1 }])); MO.boxrep = m; }
-    catch (e) { if (noTbl(e)) { D.boxrep = new Map(); MO.boxrep = m; } else throw e; }
-  },
-  // promotions and permissions (stage 10): every worker reads the promotions, the permissions as the database shows them to each
-  promo: async () => {
-    try {
-      const [p, g] = await Promise.all([all(() => sb.from('promos').select('*').order('created_at').order('id')),
-        S.role === 'driver' ? [] : all(() => sb.from('grants').select('*').order('created_at', { ascending: false }).order('id'))]);
-      D.promos = p; D.grants = g; HAS.promo = true;
-    } catch (e) { if (!noTbl(e)) throw e; console.warn('promo', e); D.promos = []; D.grants = []; HAS.promo = false; }
-  },
-  // equipment at shops (stage 9): every worker sees it, the office writes it
-  eq: async () => {
-    try { D.equip = await all(() => sb.from('equipment').select('*').order('created_at')); HAS.eq = true; }
-    catch (e) { if (!noTbl(e)) throw e; console.warn('eq', e); D.equip = []; HAS.eq = false; }
-  },
-  moves: async () => {
-    if (!isBoss()) return; const m = S.month;
-    try { const l = await all(() => sb.from('cash_moves').select('*').gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date', { ascending: false }).order('created_at', { ascending: false })); if (m !== S.month) return; D.moves = l; MO.moves = m; }
-    catch (e) { const no = noTbl(e); if (no || MO.moves !== m) D.moves = []; if (!no) throw e; }
-  },
-  // the owner's profit and loss compares with the month before
-  pnl: async () => {
-    if (S.role !== 'rahbar') return; const p = shiftMonth(S.month, -1);
-    try {
-      const [r, ex] = await Promise.all([q(sb.rpc('month_report', { m: p })), all(() => sb.from('expenses').select('category, amount').gte('date', p + '-01').lt('date', S.month + '-01').order('date'))]);
-      if (p !== shiftMonth(S.month, -1)) return;
-      D.pnl = { m: p, rep: { ...NOREP, ...r }, exps: ex }; MO.pnl = p;
-    } catch (e) { const no = noTbl(e); if (no || MO.pnl !== p) D.pnl = null; if (!no) throw e; MO.pnl = p; console.warn('pnl', e); }
-  },
-  visits: async () => { D.visits = await all(() => sb.from('visits').select('*').eq('date', S.f.v.date).order('at', { ascending: false })); },
-  tg: async () => {
-    const r = isBoss() ? await q(sb.rpc('tg_status')) : await q(sb.from('tg_links').select('*').eq('staff_id', S.me.id));
-    D.tg = new Map(r.map(x => [x.staff_id, x]));
-  },
-  locs: async () => { if (!isBoss()) return; const [a, b] = dayRange(S.f.v.date); D.locs = await all(() => sb.from('locations').select('*').gte('at', a).lt('at', b).order('at')); },
-};
+/* ---------- helpers that many sections use ---------- */
+const debtOf = cid => D.debt.get(cid) || 0;
+const staffBy = r => D.staff.filter(s => s.role === r && s.active);
+// a quantity that may have a fraction (goods taken back)
+const fmq = n => Math.abs(+n % 1) > 1e-9 ? String(Math.round(+n * 100) / 100).replace('.', ',') : fm(n);
+const fmBytes = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : b < 1073741824 ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB' : (b / 1073741824).toFixed(2).replace('.', ',') + ' GB';
+const isClosed = m => D.closed.has(m);
+const closedNote = m => isClosed(m) ? `<p class="note"><b>${monthName(m)} yopilgan.</b> Bu oyning yozuvlarini o'zgartirib bo'lmaydi${S.role === 'rahbar' ? `; kerak bo'lsa, <a href="#sozlama">Sozlamalar</a>da qayta oching` : ''}.</p>` : '';
+// a ready file: saved with a link; on a phone it can also go straight to Telegram, mail or Files
+function fileSheet(blob, name) {
+  if (S.file) URL.revokeObjectURL(S.file.url);
+  const file = new File([blob], name, { type: blob.type }), share = !!navigator.canShare?.({ files: [file] });
+  S.file = { file, url: URL.createObjectURL(blob) };
+  openSheet(`${shHead('Excel fayl tayyor')}<div class="sh-b"><p style="margin:0"><b>${esc(name)}</b> · ${fmBytes(blob.size)}</p>
+    <p class="mut" style="margin:0">Faylni saqlang${share ? ' yoki «Ulashish» orqali Telegram, pochta yoki Fayllarga yuboring' : ''}. Uni Excel, Google Sheets va telefondagi jadval ilovalari ochadi.</p></div>
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Yopish</button>${share ? '<button class="btn" data-a="xShare">Ulashish</button>' : ''}<a class="btn pri" id="x_dl" href="${S.file.url}" download="${esc(name)}">Yuklab olish</a></div>`);
+}
+
 /* ---------- what has come and what has not (the audit's SD-01 and SD-02) ---------- */
 // ok, bad: the number of the last reading of a list that came and of one that did not (a later reading decides);
 // run: the reading on its way and when it began; on: a page is on screen (not the login or «could not load»)
@@ -610,8 +371,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) netR
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'opt', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
   'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols'];
 const pending = new Set(); let pTimer = null;
-// the database has no driver's list yet (before stage 17, or after its way back): q() turns that into «bazani yangilash»
-const DSHOP_OLD = /driver_shops|PGRST202|does not exist|schema cache|bazani yangilash/i;
 // drawn again after a live update; on the weekly plan not while a day is being picked, the search typed or it saves:
 // then once that is done
 // (nor over prices typed and not saved yet)
@@ -823,12 +582,12 @@ function menuRender() {
     const on = items.some(([k]) => k === cur), body = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICO[id] || ICO.set}</svg><span>${esc(t)}</span>${items.map(([k]) => mBadge(k)).join('')}`;
     if (items.length === 1) return `<a href="#${items[0][0]}" class="ri${on ? ' on' : ''}"${on ? ' aria-current="page"' : ''} title="${esc(items[0][1])}">${body}</a>`;
     return `<div class="rg"><button class="ri${on ? ' on' : ''}" data-a="mOpen" data-id="r-${id}" aria-expanded="${open('r-' + id)}" aria-haspopup="true">${body}</button>${open('r-' + id) ? `<div class="fly"><b>${esc(t)}</b>${items.map(link).join('')}</div>` : ''}</div>`;
-  }).join('');
+  }).join('') + `<small class="ver">${VER}</small>`;
   rail.hidden = false;
   // the phone's list: single sections first, then the groups with their names
   const all = [...top, ...side], single = all.filter(g => g[2].length === 1).map(g => g[2][0]), multi = all.filter(g => g[2].length > 1);
   $('#dbox').innerHTML = `<div class="dh"><div><b>${esc(D.settings.company || 'Distributsiya')}</b><br><small>${esc(S.me?.name || '')} · ${esc(RL[S.role] || '')}</small></div><button class="x" data-a="mClose" aria-label="Menyuni yopish">×</button></div>
-    <div class="dg">${single.map(link).join('')}</div>${multi.map(([, t, items]) => `<div class="dg"><h4>${esc(t)}</h4>${items.map(link).join('')}</div>`).join('')}`;
+    <div class="dg">${single.map(link).join('')}</div>${multi.map(([, t, items]) => `<div class="dg"><h4>${esc(t)}</h4>${items.map(link).join('')}</div>`).join('')}<small class="ver">${VER}</small>`;
 }
 function menuClear() {
   nav.innerHTML = ''; rail.innerHTML = ''; rail.hidden = true; document.body.classList.remove('menu'); $('#burger').hidden = true; S.menu = null; drawerClose();
@@ -870,4 +629,21 @@ function devBar() {
   $('#dv_cam').onchange = e => { S.dev.cam = e.target.value; };
 }
 
-export { sb, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, q, all, fn, newId, nid, addRow, rpcOnce, toast, ask, delDoc, openSheet, closeSheet, tryClose, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, NET, MO, load, readIn, saved, tmpOrder, tmpOf, tmpWait, ready, netRetry, netDraw, ALL, boot, start, render, menuRender, drawerClose, gpsLine, phRender, phShot, uploadPhoto };
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  close: () => tryClose(),
+  async logout() { track.stop(); await sb?.auth.signOut(); location.hash = ''; location.reload(); },
+  phLive() { S.ph.live = true; phRender(); },
+  phShot: () => phShot().catch(e => toast(errText(e), 1)),
+  phRetake() { S.ph.photo = null; S.ph.live = true; if (S.ck) S.ck.path = null; if (S.dl) S.dl.path = null; phRender(); S.ph.onChange?.(); },
+  reload() { location.reload(); },
+  netGo: (id, b) => { b.disabled = true; netRetry(true).finally(() => { b.disabled = false; }); },
+  async xShare() { try { await navigator.share({ files: [S.file.file], title: S.file.file.name }); } catch (e) { if (e.name !== 'AbortError') toast(errText(e), 1); } },
+  mOpen: id => { S.menu = S.menu === id ? null : id; menuRender(); $(`[data-a="mOpen"][data-id="${id}"]`)?.focus(); },
+  mClose: () => drawerClose(),
+});
+changing({
+  '#k_m': async t => { S.month = t.value; await load('pays', 'exps', 'hands', 'rep', 'plan', 'boxrep', 'moves', 'pnl', 'kpi', 'sal'); render(); },   // the month on screen: one for the money, the results and the salary
+});
+
+export { sb, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, nid, addRow, rpcOnce, toast, ask, delDoc, openSheet, closeSheet, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, fileSheet, NET, newer, MO, TMP, load, readIn, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, drawerClose, gpsLine, phRender, uploadPhoto };

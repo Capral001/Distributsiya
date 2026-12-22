@@ -1,13 +1,12 @@
-import { esc, fm, sum, pad, today, addDays, dFull, hm, tm, opts, PM, monthName, shiftMonth, dim, S, D, HAS, NOREP, M, VIEWS } from './base.js';
-import { sb, sheet, isBoss, sName, cName, ptOf, q, all, openSheet, shHead, busy, render } from './core.js';
-import { ST, pShort, itemsOf, debtOf, staffBy } from './orders.js';
+import { esc, fm, sum, pad, today, addDays, dFull, hm, tm, opts, PM, monthName, shiftMonth, dim, S, D, HAS, NOREP, M, VIEWS, buttons, loaders, changing } from './base.js';
+import { sb, sheet, isBoss, sName, cName, ptOf, noTbl, q, all, busy, debtOf, staffBy, fmq, isClosed, fileSheet, NET, newer, load, render, drawerClose } from './core.js';
+import { ST, pShort, itemsOf } from './orders.js';
 import { kmTxt, roadK } from './routes.js';
 import { colStT, colPlaceT, colNoGps, boxName, IST, issDiff, issFine, issRk } from './cash.js';
-import { fmq, qbBy, supName } from './stock.js';
+import { qbBy, supName } from './stock.js';
 import { EQS, eqWhere } from './equip.js';
 import { pctS, prTables } from './promos.js';
 import { planSum } from './plan.js';
-import { fmBytes, isClosed } from './settings.js';
 
 /* ---------- reports (the office) ---------- */
 S.f.h = { r: 'month', from: today().slice(0, 7) + '-01', to: today(), tab: 'prod', sleep: 30, ag: '', ek: 'sum', rk: 'dr', rs: '', qv: 'prod' };
@@ -957,14 +956,44 @@ async function exportMonth(m, btn) {
     } finally { if (btn) btn.textContent = t; }
   });
 }
-// a ready file: saved with a link; on a phone it can also go straight to Telegram, mail or Files
-function fileSheet(blob, name) {
-  if (S.file) URL.revokeObjectURL(S.file.url);
-  const file = new File([blob], name, { type: blob.type }), share = !!navigator.canShare?.({ files: [file] });
-  S.file = { file, url: URL.createObjectURL(blob) };
-  openSheet(`${shHead('Excel fayl tayyor')}<div class="sh-b"><p style="margin:0"><b>${esc(name)}</b> · ${fmBytes(blob.size)}</p>
-    <p class="mut" style="margin:0">Faylni saqlang${share ? ' yoki «Ulashish» orqali Telegram, pochta yoki Fayllarga yuboring' : ''}. Uni Excel, Google Sheets va telefondagi jadval ilovalari ochadi.</p></div>
-    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Yopish</button>${share ? '<button class="btn" data-a="xShare">Ulashish</button>' : ''}<a class="btn pri" id="x_dl" href="${S.file.url}" download="${esc(name)}">Yuklab olish</a></div>`);
-}
 
-export { H, hPer, hLoad, pc1, hTabSet, hTabs, hiOf, nmList, cntBy, xulBox, hTables, RD, rdLoad, QR, qrLoad, EF, efLoad, efTables, hXls, NP, NPK, npLoad, npXls, exportMonth, fileSheet };
+/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+buttons({
+  // Excel, closing months, freeing space
+  xlsx: (m, b) => exportMonth(m || S.month, b),
+  // reports
+  hPer: id => { const [a, b] = hPer(id); Object.assign(S.f.h, { r: id, from: a, to: b }); render(); },
+  hTab: id => { hTabSet(id); render(); },
+  hEk: id => { S.f.h.ek = id; render(); },
+  npPer: id => { const [a, b] = hPer(id); Object.assign(S.f.np, { r: id, from: a, to: b }); render(); },
+  npCut: id => { S.f.np.cut = id; render(); },
+  npRe: () => { NP.at = 0; npLoad(true); render(); },
+  npXls: (id, b) => npXls(b),
+  hRk: id => { S.f.h.rk = id; render(); },
+  hQv: id => { S.f.h.qv = id; render(); },
+  rdSt: id => { Object.assign(S.f.h, { rk: 'day', rs: id }); render(); },
+  rdDay: async id => { const [st, d] = id.split('|'); Object.assign(S.f.v, { date: d, st, q: '' }); S.view = 'tashrif'; history.replaceState(null, '', '#tashrif'); await load('visits', 'locs'); render(); },
+  mRep: id => { hTabSet(id); S.menu = null; drawerClose(); if (S.view !== 'hisobot') location.hash = 'hisobot'; else render(); },
+  hRe: (id, b) => busy(b, async () => { H.key = ''; EF.k = ''; RD.k = ''; QR.k = ''; await Promise.all([hLoad(), load('debts', 'aging'), S.f.h.tab === 'eff' ? efLoad() : null, S.f.h.tab === 'road' ? rdLoad() : null, S.f.h.tab === 'rq' ? qrLoad() : null]); render(); }),
+  hXls: (id, b) => hXls(b),
+});
+loaders({
+  // the month's figures come from the server: an agent gets only their own, gross profit and expenses only the office
+  rep: async () => { if (S.role === 'driver') return; const n = NET.n, l = await q(sb.rpc('month_report', { m: S.month })); if (newer('rep', n)) D.rep = { ...NOREP, ...l }; },
+  // how old the shops' debts are (the reports; an agent's debtors list)
+  aging: async () => { if (S.role === 'driver') return; try { D.aging = new Map((await all(() => sb.rpc('debt_aging').order('client_id'))).map(r => [r.client_id, r])); HAS.rep6 = isBoss(); HAS.aging = true; } catch (e) { if (!noTbl(e)) throw e; D.aging = new Map(); HAS.rep6 = false; HAS.aging = false; } },
+  // the reports screen asks the server again next time it is shown
+  hrep: async () => { H.key = ''; EF.at = 0; RD.at = 0; }, // reports read again when shown (the promotion effect keeps its figures until the new ones come),
+});
+changing({
+  '#h_from, #h_to': t => { if (t.value) { S.f.h[t.id.slice(2)] = t.value; S.f.h.r = ''; render(); } },
+  '#h_ag': t => { S.f.h.ag = t.value; render(); },
+  '#np_from, #np_to': t => { if (t.value) { S.f.np[t.id.slice(3)] = t.value; S.f.np.r = ''; render(); } },
+  '#np_p': t => { S.f.np.pid = t.value; render(); },
+  '#np_rev': t => { S.f.np.rev = t.checked; render(); },
+  '#h_rs': t => { S.f.h.rs = t.value; render(); },
+  '#h_sleep': t => { S.f.h.sleep = +t.value || 30; render(); },
+  '#h_icd': t => { S.f.h.icd = t.value; render(); },
+});
+
+export { H, pc1, hTabs, hiOf, nmList, cntBy, xulBox, hTables, RD, EF, efTables, NPK };
