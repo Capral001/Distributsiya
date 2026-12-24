@@ -1,5 +1,5 @@
 import { $, $$, esc, fm, fmi, amt, sum, today, tkDay, dFull, hm, tm, opts, RST, DAYS, DAYN, isoDay, daysTxt, PM, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing } from './base.js';
-import { sb, sbox, isBoss, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, hasLL, parseLoc, ymap, errText, noTbl, q, all, newId, write, noDup, wWho, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, stamp, toBlob, fillPhotos, lmap, debtOf, staffBy, fmq, fileSheet, NET, newer, load, readIn, saved, ready, render } from './core.js';
+import { sb, sbox, isBoss, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, hasLL, parseLoc, ymap, errText, noTbl, q, all, newId, write, wPick, wCell, wCells, wasIn, noDup, wWho, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, stamp, toBlob, fillPhotos, lmap, debtOf, staffBy, fmq, fileSheet, NET, newer, load, readIn, saved, ready, render, SEEN } from './core.js';
 import { ST, telA } from './orders.js';
 import { llOf, ynav } from './routes.js';
 import { eqOfShop } from './equip.js';
@@ -431,10 +431,12 @@ async function impGo(btn) {
     await saved('clients', 'ref', 'debts'); render();
   });
 }
-// one change for every shop on screen
+// one change for every shop on screen (one of them is not as the page shows it any more: the page first)
+const BULK = 'agent_id agent2_id driver_id district category_id price_type_id debt_limit visit_days';
 function bulkSheet() {
   if (!ready(bulkSheet, ['ref'])) return;
-  const ids = clientsF().map(c => c.id), K = '__';
+  const l = clientsF(), ids = l.map(c => c.id), K = '__', on = new Map(SEEN.clients.map(c => [c.id, c])), see = c => JSON.stringify(wPick(c, BULK));
+  if (l.some(c => see(on.get(c.id)) !== see(c))) { render(); return toast("Do'konlar shu orada o'zgargan: ro'yxat yangilandi. Ko'rib chiqib, yana bosing.", 1, 9e3); }
   const sel = (id, list, none) => `<select id="${id}">${opts([[K, "— o'zgartirilmasin —"], ...(none ? [['', none]] : []), ...list], K)}</select>`;
   S.bulk = ids;
   openSheet(`${shHead(`${fm(ids.length)} ta do'konni o'zgartirish`)}<div class="sh-b"><p class="mut" style="margin:0">Faqat tanlagan maydonlaringiz o'zgaradi; «o'zgartirilmasin»lar avvalgicha qoladi.</p>
@@ -443,7 +445,7 @@ function bulkSheet() {
     <div class="row2"><label class="fld"><span>Toifa</span>${sel('b_cat', D.cats.filter(x => x.active).map(x => [x.id, x.name]), 'Toifasiz')}</label><label class="fld"><span>Narx turi</span>${sel('b_pt', D.ptypes.filter(x => x.active).map(x => [x.id, x.name]), 'Asosiy narx')}</label></div>
     <div class="row2"><div class="fld"><span><label class="chk" style="min-height:0"><input type="checkbox" id="b_limx"> Qarz limitini o'zgartirish</label></span><input id="b_lim" inputmode="numeric" placeholder="bo'sh — limitsiz"></div></div>
     <div class="fld"><span><label class="chk" style="min-height:0"><input type="checkbox" id="b_dx"> Agentning tashrif kunlarini o'zgartirish</label></span><div class="days">${DAYS.map((d, i) => `<label class="chk"><input type="checkbox" class="b_d" value="${i + 1}"> ${d}</label>`).join('')}</div></div></div>
-    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cBulkGo">Qo'llash</button></div>`);
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cBulkGo">Qo'llash</button></div>`); S.was = new Map(l.map(c => [c.id, c]));
 }
 async function bulkGo(btn) {
   const K = '__', p = {}, set = (k, id) => { const v = $('#' + id).value; if (v !== K) p[k] = v; };
@@ -452,7 +454,7 @@ async function bulkGo(btn) {
   if ($('#b_dx').checked) p.visit_days = $$('.b_d', sbox).filter(x => x.checked).map(x => +x.value);
   if (!Object.keys(p).length) return toast("Hech narsa tanlanmadi", 1);
   if (!(await ask(`${fm(S.bulk.length)} ta do'kon o'zgartirilsinmi?`))) return;
-  await busy(btn, () => write('bulk', { id: 'all', p: { ids: S.bulk, patch: p } }, async (id, n) => { closeSheet(); toast(`${fm(n)} ta do'kon o'zgartirildi`); await saved('clients', 'ref');
+  await busy(btn, () => write('bulk', { id: 'all', p: { ids: S.bulk, patch: { ...p, was: Object.fromEntries(S.bulk.map(id => [id, wPick(S.was.get(id), Object.keys(p).join(' '))])) } } }, async (id, n) => { closeSheet(); toast(`${fm(n)} ta do'kon o'zgartirildi`); await saved('clients', 'ref');
     if (S.f.c.ag.startsWith('sd')) S.f.c.ag = ''; // those shops now have an agent: back to all shops
     render(); }));
 }
@@ -480,17 +482,17 @@ function coHtml(cid, boss) {
     <button class="btn" type="button" data-a="coSave" data-id="${esc(cid)}">Optom chegaralarini saqlash</button></details>`;
 }
 async function coSave(btn) {
-  const cid = btn.dataset.id, up = [], del = [];
+  const cid = btn.dataset.id, l = [];
   for (const i of $$('.coi', sbox)) { if (i.value.trim() === i.defaultValue.trim()) continue;   // only what was changed here
-    const pid = i.dataset.p, was = D.copt.get(cid + '|' + pid), s = i.value.trim(), v = amt(s);
-    if (!s) { if (was != null) del.push(pid); } else if (!(v > 0) || v % 1) { i.focus(); return toast(`Chegarani butun son bilan yozing: «${s}» noto'g'ri`, 1); } else if (was == null || Math.abs(was - v) > 0.001) up.push({ client_id: cid, product_id: pid, min_qty: v }); }
-  if (!up.length && !del.length) return toast("O'zgarish yo'q");
-  const cells = $$('.coi', sbox).map(i => [i, i.value]), done = f => { for (const [i, v] of cells) if (f(i.dataset.p)) i.defaultValue = v; };   // as in ppSave
+    const pid = i.dataset.p, was = wasIn(i, D.copt.get(cid + '|' + pid)), s = i.value.trim(), v = s ? amt(s) : null;
+    if (s && (!(v > 0) || v % 1)) { i.focus(); return toast(`Chegarani butun son bilan yozing: «${s}» noto'g'ri`, 1); } if ((v == null) !== (was == null) || v != null && Math.abs(was - v) > 0.001) l.push({ pid, was, now: v, i, s: i.value }); }
+  if (!l.length) return toast("O'zgarish yo'q");
   await busy(btn, async written => {
-    if (up.length) { if (!(await write('shopopt', { id: cid, c: cid, p: { up } }, () => { }))) return; for (const x of up) D.copt.set(cid + '|' + x.product_id, x.min_qty); done(p => up.some(x => x.product_id === p)); }
-    if (del.length) { if (!(await write('shopopt', { id: cid, c: cid, p: { del } }, () => { }))) return; for (const x of del) D.copt.delete(cid + '|' + x); }
-    done(() => true);
-    toast(`Optom chegaralari saqlandi (${up.length + del.length} ta o'zgarish)`); written(); await saved('opt');   // written: the window may be closed while the list is read
+    // each written one is at once the known one; what another person has written meanwhile stays, is shown, and the next press goes over it
+    const no = []; if (!(await write('shopopt', { id: cid, c: cid, p: l.map(({ pid, was, now }) => ({ pid, was, now })) }, (id, r) => { l.forEach((x, n) => { const v = r[n].ok ? x.now : r[n].row ? +r[n].row.min_qty : null, k = cid + '|' + x.pid;
+      if (v == null) D.copt.delete(k); else D.copt.set(k, v); x.i.defaultValue = r[n].ok ? x.s : v == null ? '' : fmi(v); if (!r[n].ok) no.push(`${M.products.get(x.pid)?.name || ''} — ${v == null ? "yo'q" : fm(v)}`); }); }))) return;
+    if (no.length) toast(`Optom chegarasi shu orada o'zgargan. Bazada: ${no.join('; ')}. Siz yozganingiz saqlanmadi: uning ustidan yozish uchun yana bosing.`, 1, 12e3); else toast(`Optom chegaralari saqlandi (${l.length} ta o'zgarish)`);
+    written(); await saved('opt');   // written: the window may be closed while the list is read
   });
 }
 // the office is told of new shops an agent added (they wait for approval)
@@ -586,11 +588,12 @@ writes({
   card: { step: 1, t: "Do'kon kartasi", tbl: 'clients', lists: ['clients'], txt: c => c.name, see: seeC, row: (w, old) => ({ ...w.p, updated_at: old?.updated_at ?? null }), cond: [], open: id => clientSheet(id) },
   approve: { step: 1, t: "Do'konni tasdiqlash", tbl: 'clients', rpc: 'client_approve', arg: w => ({ cid: w.id }), lists: ['clients'], act: c => c.approved !== false, at: c => c.approved_at, who: c => c.approved_by },
   merge: { step: 1, t: "Do'konlarni birlashtirish", tbl: 'clients', rpc: 'client_merge', arg: w => ({ keep: w.p.keep, dup: w.id }), lists: ['clients', 'debts', 'orders', 'rets', 'pays', 'visits', 'routes'], act: c => !!c.merged_into, see: x => ({ "Qo'shilgan karta": [x.keep || x.merged_into || '', cName(x.keep || x.merged_into)] }) },
-  // sent again they do no harm: the same patch over the same shops, a list where a shop is known by its number of Sales Doctor, a shop's own thresholds
+  // sent again they do no harm: the same patch over the same shops (was: what each of them had when the window was opened), a list where a shop is known by
+  // its number of Sales Doctor, a shop's own thresholds (each written only over the one that was seen)
   bulk: { step: 1, free: 1, t: "Do'konlarni o'zgartirish", rpc: 'clients_bulk', arg: w => w.p, lists: ['clients', 'ref'] },
   sdimp: { step: 1, free: 1, t: "Do'konlarni yuklash", rpc: 'import_clients', arg: w => w.p, lists: ['clients', 'ref', 'debts'] },
-  shopopt: { step: 1, free: 1, t: 'Optom chegaralari', ops: ['upsert client_opt', 'delete client_opt'], lists: ['opt'],
-    send: (k, w) => w.p.up ? k.from('client_opt').upsert(w.p.up, { onConflict: 'client_id,product_id' }) : k.from('client_opt').delete().eq('client_id', w.id).in('product_id', w.p.del) },
+  shopopt: { step: 1, free: 1, t: 'Optom chegaralari', ops: ['insert client_opt', 'update client_opt', 'delete client_opt'], lists: ['opt'],
+    send: (k, w) => wCells(w.p.map(x => wCell(k, 'client_opt', { client_id: w.id, product_id: x.pid }, x.was == null ? null : { min_qty: x.was }, x.now == null ? null : { min_qty: x.now }))) },
   chain: { t: 'Tarmoq', tbl: 'chains', lists: ['chains'], txt: x => x.name, see: x => ({ Nomi: x.name }), about: (x, w) => chNorm(x.name).toLowerCase() === chNorm(w.p.name).toLowerCase(), says: e => noDup(e), fix: "Nomini «Ma'lumotnomalar → Tarmoqlar»da tuzatasiz." },
   // a photo of a shop that is there: the two sides are two kinds, so that one never stands for the other
   shotout: { ...shotW, t: 'Tashqaridan rasm' }, shotin: { ...shotW, t: 'Ichkaridan rasm' },

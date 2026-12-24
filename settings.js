@@ -1,5 +1,5 @@
 import { $, $$, esc, fm, fmi, amt, sum, today, tkHm, tkDay, addDays, dFull, hm, tm, dayRange, RL, PM, monthName, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders } from './base.js';
-import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, write, noDup, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, ALL, render } from './core.js';
+import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, write, wCell, wCells, wasIn, noDup, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, ALL, render, SEEN } from './core.js';
 import { chNorm } from './clients.js';
 import { badge, orderSheet } from './orders.js';
 import { boxName, IST, issDiff, issFine } from './cash.js';
@@ -64,34 +64,37 @@ function refSheet(key) {
   S.was = r;
 }
 async function ppSave(btn) {
-  const up = [], del = [], pu = [];
+  const up = [], pu = [];
   // the wholesale price and threshold of each product (an empty price: no wholesale for it)
-  // only what was changed on this page: a price another person has changed meanwhile is not written back
-  const ch = i => !!i && i.value.trim() !== i.defaultValue.trim();
+  // only what was changed on this page, and only over what it showed (was): a price another person has changed meanwhile is not written over
+  const ch = i => !!i && i.value.trim() !== i.defaultValue.trim(), other = (v, x) => (v == null) !== (x == null) || v != null && Math.abs(v - x) > 0.001;
   for (const i of $$('.opi')) { const p = M.products.get(i.dataset.p), m = $(`.omi[data-p="${i.dataset.p}"]`), s = i.value.trim(), v = s ? amt(s) : null, mn = amt(m?.value.trim() || '');
-    if (!ch(i) && !ch(m)) continue;
+    if (!p || !ch(i) && !ch(m)) continue;
     if (s && (!(v > 0) || v % 1)) { i.focus(); return toast(`Optom narxni butun son bilan yozing: «${s}» noto'g'ri`, 1); }
-    if (!(mn > 0) || mn % 1) { m?.focus(); return toast(`«${p?.name || ''}»: optom chegarasini butun son bilan yozing`, 1); }
-    const vch = p && ch(i) && ((v == null) !== (p.opt_price == null) || (v != null && Math.abs(v - p.opt_price) > 0.001));
+    if (!(mn > 0) || mn % 1) { m?.focus(); return toast(`«${p.name}»: optom chegarasini butun son bilan yozing`, 1); }
+    const w = wasIn(i, p.opt_price), mw = wasIn(m, p.opt_min ?? 50), vch = ch(i) && other(v, w), mch = ch(m) && other(mn, mw);
     // a wholesale price being written must be below the usual one (one written before stays as it is: it is simply not offered)
     if (vch && v != null && v >= +p.price) { i.focus(); return toast(`«${p.name}»: optom narx oddiy narxdan (${fm(p.price)} so'm) past bo'lsin`, 1); }
-    const mch = p && ch(m) && Math.abs(mn - (+p.opt_min || 50)) > 0.001;
-    if (vch || mch) pu.push([p.id, { ...(vch ? { opt_price: v } : {}), ...(mch ? { opt_min: mn } : {}) }]); }
-  for (const i of $$('.ppi').filter(ch)) { const k = i.dataset.t + '|' + i.dataset.p, was = D.pp.get(k), s = i.value.trim(), v = amt(s);
-    if (!s) { if (was != null) del.push([i.dataset.t, i.dataset.p]); } else if (!(v >= 0)) { i.focus(); return toast(`Narxni raqam bilan yozing: «${s}» noto'g'ri`, 1); } else if (was == null || Math.abs(was - v) > 0.001) up.push({ price_type_id: i.dataset.t, product_id: i.dataset.p, price: v }); }
-  if (!up.length && !del.length && !pu.length) { for (const i of $$('.ppi, .opi, .omi').filter(ch)) i.value = i.defaultValue; return toast("O'zgarish yo'q"); }
+    if (vch || mch) pu.push({ t: 'products', key: { id: p.id }, was: { ...(vch ? { opt_price: w } : {}), ...(mch ? { opt_min: mw } : {}) }, now: { ...(vch ? { opt_price: v } : {}), ...(mch ? { opt_min: mn } : {}) }, i: [i, m] }); }
+  for (const i of $$('.ppi').filter(ch)) { const k = i.dataset.t + '|' + i.dataset.p, was = wasIn(i, D.pp.get(k)), s = i.value.trim(), v = s ? amt(s) : null;
+    if (s && !(v >= 0)) { i.focus(); return toast(`Narxni raqam bilan yozing: «${s}» noto'g'ri`, 1); }
+    if (other(v, was)) up.push({ t: 'product_prices', key: { price_type_id: i.dataset.t, product_id: i.dataset.p }, was: was == null ? null : { price: was }, now: v == null ? null : { price: v }, i: [i] }); }
+  if (!up.length && !pu.length) { for (const i of $$('.ppi, .opi, .omi').filter(ch)) i.value = i.defaultValue; return toast("O'zgarish yo'q"); }
   // a cell counts as written with what it held when the button was pressed: typed over meanwhile, it is a change again
-  const cells = $$('.ppi, .opi, .omi').filter(ch).map(i => [i, i.value]), done = f => { for (const [i, v] of cells) if (f(i)) i.defaultValue = v; };
-  const ofType = l => i => i.matches('.ppi') && l.some(([t, p]) => t === i.dataset.t && p === i.dataset.p);
+  const cells = new Map($$('.ppi, .opi, .omi').filter(ch).map(i => [i, i.value])), no = [];
+  // each written price is at once the known one: put back to the old one before the lists come, it is a change again. One that another person
+  // has changed meanwhile stays; it is shown, it is the known one now, and the next press goes over it
+  const end = (x, r) => { const v = r.ok ? x.now : r.row, id = x.key.product_id;
+    if (id) { const k = x.key.price_type_id + '|' + id; if (v) D.pp.set(k, +v.price); else D.pp.delete(k); } else if (v) Object.assign(M.products.get(x.key.id) || {}, r.ok ? v : { opt_price: v.opt_price, opt_min: v.opt_min });
+    for (const i of x.i) if (cells.has(i)) { const b = v && (id ? v.price : i.matches('.opi') ? v.opt_price : v.opt_min); i.defaultValue = r.ok ? cells.get(i) : b == null ? '' : fmi(b); cells.delete(i); }
+    if (!r.ok) no.push(`${M.products.get(id || x.key.id)?.name || ''}${id ? ` (${D.ptypes.find(t => t.id === x.key.price_type_id)?.name || ''})` : ''} — ${id ? v ? fm(v.price) : "yo'q" : v ? `optom ${v.opt_price == null ? "yo'q" : fm(v.opt_price)}, kamida ${fm(v.opt_min ?? 50)}` : "yo'q"}`); };
   await busy(btn, async () => {
     // part by part: what is written is said, and pressed again only the rest goes
-    let n = 0; const put = async (p, k) => { try { if (!(await write('prices', { id: 'all', p, part: n ? `${n} ta narx yozildi, qolgani noma'lum. ` : '' }, () => { n += k; }))) return false; } catch (e) { throw n ? new Error(`${n} ta narx yozildi, qolgani yozilmadi: ${errText(e)}`) : e; } return true; };
-    // each written price is at once the known one: put back to the old one before the lists come, it is a change again
-    if (up.length) { if (!(await put({ up }, up.length))) return; for (const x of up) D.pp.set(x.price_type_id + '|' + x.product_id, x.price); done(ofType(up.map(x => [x.price_type_id, x.product_id]))); }
-    for (const [t, p] of del) { if (!(await put({ del: [t, p] }, 1))) return; D.pp.delete(t + '|' + p); done(ofType([[t, p]])); }
-    for (const [id, row] of pu) { if (!(await put({ id, row }, 1))) return; Object.assign(M.products.get(id) || {}, row); done(i => !i.matches('.ppi') && i.dataset.p === id); }
-    done(() => true);
-    toast(`Narxlar saqlandi (${up.length + del.length + pu.length} ta o'zgarish)`);
+    let n = 0; const put = async l => { try { return await write('prices', { id: 'all', p: l.map(({ t, key, was, now }) => ({ t, key, was, now })), part: n ? `${n} ta narx yozildi, qolgani noma'lum. ` : '' }, (id, r) => { l.forEach((x, j) => { end(x, r[j]); if (r[j].ok) n++; }); }); } catch (e) { throw n ? new Error(`${n} ta narx yozildi, qolgani yozilmadi: ${errText(e)}`) : e; } };
+    if (up.length && !(await put(up))) return; for (const x of pu) if (!(await put([x]))) return;
+    for (const [i, v] of cells) i.defaultValue = v;
+    if (no.length) toast(`${n ? `${n} ta narx yozildi. ` : ''}Shu orada o'zgargan narxlar bor. Bazada: ${no.join('; ')}. Siz yozganingiz saqlanmadi: uning ustidan yozish uchun yana bosing.`, 1, 15e3);
+    else toast(`Narxlar saqlandi (${n} ta o'zgarish)`);
     // drawn again with the prices as written, whether the lists came or not — but not over a price being typed meanwhile
     await saved('ref', 'products'); netDraw();
   });
@@ -332,7 +335,7 @@ const LIMITS = { db: 500 * 1048576, photos: 1024 * 1048576 }; // Supabase free p
 async function archFill(again = false) {
   if (!$('#arch')) return;
   if (again || !D.arch) try { await load('arch'); } catch (e) { const t = errText(e), b = $('#arch'); if (b) b.innerHTML = /^Internet aloqasi/.test(t) ? '<p class="mut">Yuklanmadi: internet qaytganda o\'zi chiqadi.</p>' : `<p class="red">${esc(t)}</p>`; return; }
-  const b = $('#arch'); if (b && D.arch) b.innerHTML = archHtml();
+  const b = $('#arch'); if (b && D.arch) { b.innerHTML = archHtml(); SEEN.arch = D.arch; }
 }
 function archHtml() {
   const a = D.arch, cur = today().slice(0, 7);
@@ -358,12 +361,12 @@ writes({
   setup: { step: 1, t: 'Sozlamalar', tbl: 'settings', lists: ['settings'], row: w => ({ ...w.p, updated_at: new Date().toISOString() }), of: () => '', who: () => null,
     see: x => ({ Nomi: x.company || '', 'Masofa, m': +x.checkin_radius, Ombor: [x.depot_lat == null ? '' : `${+x.depot_lat}, ${+x.depot_lng}`][0], 'Yetkazishda rasm': yn(x.photo_deliver), 'Agent narxi': yn(x.agent_price) }) },
   mclose: { step: 1, make: 1, t: 'Oyni yopish', lists: ['closed'], rpc: 'close_month', arg: w => ({ m: w.id }), look: m => sb.from('closed_months').select('*').eq('month', m).maybeSingle(), at: x => x.closed_at, who: x => x.closed_by, of: m => monthName(m) },
-  mopen: { step: 1, gone: 1, t: 'Oyni qayta ochish', lists: ['closed'], rpc: 'reopen_month', arg: w => ({ m: w.id }), look: m => sb.from('closed_months').select('*').eq('month', m).maybeSingle(), of: m => monthName(m) },
+  mopen: { step: 1, gone: 1, t: 'Oyni qayta ochish', lists: ['closed', 'arch'], rpc: 'reopen_month_was', arg: (w, old) => ({ m: w.id, was: old?.closed_at ?? null }), look: m => sb.from('closed_months').select('*').eq('month', m).maybeSingle(), of: m => monthName(m) },
   rqclose: { step: 1, t: 'Xabarni yopish', tbl: 'shop_requests', lists: ['reqs'], rpc: 'shop_request_set', arg: w => ({ rid: w.id, st: 'done' }), act: x => x.status !== 'new', at: x => x.done_at, who: x => x.done_by, txt: x => cName(x.client_id) },
   tgsdel: { step: 1, gone: 1, t: "Do'kon botidan uzish", tbl: 'client_tg', key: 'tg_user_id', lists: ['shoptg'] },
-  // sent again they do no harm: the same prices, a new code instead of the old one, a photo that is gone already
-  prices: { step: 1, free: 1, t: 'Narxlar', lists: ['ref', 'products'], ops: ['upsert product_prices', 'delete product_prices', 'update products'],
-    send: (k, w) => w.p.up ? k.from('product_prices').upsert(w.p.up, { onConflict: 'price_type_id,product_id' }) : w.p.del ? k.from('product_prices').delete().eq('price_type_id', w.p.del[0]).eq('product_id', w.p.del[1]) : k.from('products').update(w.p.row).eq('id', w.p.id) },
+  // sent again they do no harm: the same prices (each written only over the one that was seen), a new code instead of the old one, a photo that is gone already
+  prices: { step: 1, free: 1, t: 'Narxlar', lists: ['ref', 'products'], ops: ['insert product_prices', 'update product_prices', 'delete product_prices', 'update products'],
+    send: (k, w) => wCells(w.p.map(x => wCell(k, x.t, x.key, x.was, x.now))) },
   tgsetup: { step: 1, free: 1, t: 'Botni ulash', lists: ['settings'], fn: 'telegram', arg: () => ({ action: 'setup' }) },
   tglink: { step: 1, free: 1, t: "Telegram kodi", lists: ['tg'], rpc: 'tg_link_code', arg: () => undefined },
   tgoff: { step: 1, free: 1, t: "Telegram'ni uzish", lists: ['tg'], rpc: 'tg_unlink', arg: w => w.p },
@@ -402,9 +405,10 @@ buttons({
     const iw = mi.length ? `\n\nKassa farqlari, ${monthName(m)}: kamomad ${fm(sh)} so'm, ortiqcha ${fm(ov)} so'm${fines ? `, jarimalar ${fm(fines)} so'm` : ''}.\n${top.map(line).join('\n')}${mi.length > top.length ? `\n… yana ${mi.length - top.length} ta — «Kassa farqlari»da` : ''}${w.length ? `\nDiqqat: ${w.length} ta farq hal qilinmagan (${r} qizil, ${w.length - r} sariq). Yopilgandan keyin ham sabab, jarima va «hal qilindi» yoziladi.` : ''}` : '';
     if (!(await ask(`${monthName(m)} yopilsinmi? Shundan keyin bu oyning buyurtma, to'lov, xarajat, kirim va tashriflarini hech kim o'zgartira olmaydi, orqa sana bilan yozuv ham qo'shib bo'lmaydi. Kerak bo'lsa, oyni qayta ochishingiz mumkin.${iw}`))) return;
     await write('mclose', { id: m }, async (x, r, was) => { if (!was) toast(`${monthName(m)} yopildi`); await saved('closed'); await archFill(true); }); }),
-  arOpen: (m, b) => busy(b, async () => {
+  arOpen: (m, b) => busy(b, async () => { const old = SEEN.arch?.months.find(r => r.month === m);
     if (!(await ask(`${monthName(m)} qayta ochilsinmi? Bu oyning yozuvlarini yana o'zgartirish mumkin bo'ladi.`))) return;
-    await write('mopen', { id: m }, async (x, r, was) => { if (!was) toast(`${monthName(m)} qayta ochildi`); await saved('closed'); await archFill(true); }); }),
+    try { await write('mopen', { id: m, old }, async (x, r, was) => { if (!was) toast(`${monthName(m)} qayta ochildi`); await saved('closed'); await archFill(true); }); }
+    catch (e) { await archFill(); throw e; } }),   // what is there now is shown, whatever is being typed above it
   arPhotos: (m, b) => busy(b, async () => {
     const x = D.arch?.months.find(r => r.month === m); if (!x?.photo_n) return;
     if (!(await ask(`${monthName(m)}ning ${fm(x.photo_n)} ta rasmi (${fmBytes(+x.photo_bytes)}) butunlay o'chirilsinmi? Tashrif va yetkazish yozuvlari qoladi, faqat rasmlar o'chadi. Buni qaytarib bo'lmaydi.`))) return;
@@ -430,7 +434,7 @@ buttons({
     const dep = parseLoc($('#z_dep').value); if (dep === undefined) return toast("Ombor joylashuvini o'qib bo'lmadi", 1);
     const r = Math.round(+$('#z_r').value); if (!(r >= 10 && r <= 500)) return toast('Masofa 10 dan 500 metrgacha bo\'lsin', 1);
     const row = { company: $('#z_co').value.trim() || null, checkin_radius: r, depot_lat: dep?.[0] ?? null, depot_lng: dep?.[1] ?? null, photo_deliver: $('#z_ph').checked, agent_price: $('#z_ap').checked };
-    await write('setup', { id: '1', p: row, old: D.settings }, async (x, y, was) => {
+    await write('setup', { id: '1', p: row, old: SEEN.settings }, async (x, y, was) => {
     D.settings = { ...D.settings, ...row };   // written: true on the screen too, even if it is not read again now
     if (!was) toast('Saqlandi'); await saved('settings'); $('#cname').textContent = D.settings.company || 'Distributsiya'; render(); });
   }),

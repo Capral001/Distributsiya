@@ -1,5 +1,5 @@
 import { $, esc, fm, fmi, num, amt, sum, today, addDays, dFull, tm, fmDist, dayRange, opts, RL, PM, EXP, monthName, shiftMonth, monthSel, DEV, S, D, HAS, NOREP, rsn, M, VIEWS, tkDay, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, isBoss, sName, cName, cAddr, noTbl, q, all, write, wSum, wWho, wDay, toast, ask, openSheet, closeSheet, shHead, busy, simPos, debtOf, staffBy, isClosed, closedNote, NET, newer, MO, load, saved, ready, render } from './core.js';
+import { sb, isBoss, sName, cName, cAddr, noTbl, q, all, write, wPick, wSum, wWho, wDay, toast, ask, openSheet, closeSheet, shHead, busy, simPos, debtOf, staffBy, isClosed, closedNote, NET, newer, MO, load, saved, ready, render } from './core.js';
 import { hereOnce } from './clients.js';
 import { telA, navLinks, pickHtml } from './orders.js';
 import { pendingOf, colsOf, pinLine } from './routes.js';
@@ -634,10 +634,11 @@ writes({
     look: (id, w, e) => sb.from('cash_moves').select('*').eq('created_by', S.me.id).gte('created_at', new Date(e.t - 6e4).toISOString()).order('created_at', { ascending: false }).then(r => { if (r.error) return r;
       const l = r.data.filter(x => x.from_id === id || x.to_id === id), x = w && l.find(x => Math.abs((x.to_id === id ? +x.amount : -x.amount) - w.p.seen) < 0.005) || l[0]; return { data: x ? { ...x, box: id } : null }; }),
     see: (x, p) => { const v = 'seen' in x ? +x.seen : x.to_id === x.box ? +x.amount : -x.amount; return { Qoldiq: [Math.round(v * 100) / 100, wSum('counted' in x ? x.counted : p ? +p.counted - +p.seen + v : v)] }; }, open: (id, x) => openMove(x.id) },
-  issfix: { ...issW, t: "Kassa farqini o'zgartirish", rpc: 'cash_issue_save', arg: w => ({ p: w.p }), lists: ['iss', 'moves', 'boxrep'], at: x => x.edited_at, who: x => x.edited_by, see: seeI, open: id => issOpen(id) },
-  issreason: { ...issW, t: 'Farqning sababi', rpc: 'cash_issue_reason', arg: w => ({ iid: w.id, kind: w.p.kind, txt: w.p.txt }), at: x => x.reason_at, who: x => x.reason_by, see: x => 'kind' in x ? { Sabab: x.kind, Batafsil: x.txt || '' } : { Sabab: x.reason_kind || '', Batafsil: x.reason || '' }, open: id => issOpen(id) },
-  issfine: { ...issW, t: 'Jarima', rpc: 'cash_issue_fine', arg: w => ({ iid: w.id, ...w.p }), at: x => x.fine_at, who: x => x.fine_by, see: x => 'fine_sum' in x ? { Jarima: sumW(x.fine_sum), "Kim to'laydi": wWho(x.fine_who), Izoh: x.note || '' } : { Jarima: sumW(x.fine || 0), "Kim to'laydi": wWho(x.fine_staff), Izoh: x.fine_note || '' }, open: id => isFineSheet(id) },
-  issfinedel: { ...issW, t: 'Jarimani olib tashlash', rpc: 'cash_issue_fine', arg: w => ({ iid: w.id, fine_sum: null, fine_who: null, note: null }), act: x => !x.fine },
+  issfix: { ...issW, t: "Kassa farqini o'zgartirish", rpc: 'cash_issue_save', lists: ['iss', 'moves', 'boxrep'], at: x => x.edited_at,
+    arg: (w, old) => ({ p: { ...w.p, was: wPick(old, 'date cashbox_id expected actual agent_id driver_id taker_id note' + ('reason_kind' in w.p ? ' reason_kind reason' : '')) } }), who: x => x.edited_by, see: seeI, open: id => issOpen(id) },
+  issreason: { ...issW, t: 'Farqning sababi', rpc: 'cash_issue_reason_was', arg: (w, old) => ({ iid: w.id, kind: w.p.kind, txt: w.p.txt, was: wPick(old, 'reason_kind reason') }), at: x => x.reason_at, who: x => x.reason_by, see: x => 'kind' in x ? { Sabab: x.kind, Batafsil: x.txt || '' } : { Sabab: x.reason_kind || '', Batafsil: x.reason || '' }, open: id => issOpen(id) },
+  issfine: { ...issW, t: 'Jarima', rpc: 'cash_issue_fine_was', arg: (w, old) => ({ iid: w.id, ...w.p, was: wPick(old, 'fine fine_staff fine_note') }), at: x => x.fine_at, who: x => x.fine_by, see: x => 'fine_sum' in x ? { Jarima: sumW(x.fine_sum), "Kim to'laydi": wWho(x.fine_who), Izoh: x.note || '' } : { Jarima: sumW(x.fine || 0), "Kim to'laydi": wWho(x.fine_staff), Izoh: x.fine_note || '' }, open: id => isFineSheet(id) },
+  issfinedel: { ...issW, t: 'Jarimani olib tashlash', rpc: 'cash_issue_fine_was', arg: (w, old) => ({ iid: w.id, fine_sum: null, fine_who: null, note: null, was: wPick(old, 'fine fine_staff fine_note') }), act: x => !x.fine },
   issok: { ...issW, t: 'Farqni «Hal qilindi» deb belgilash', rpc: 'cash_issue_resolve', arg: w => ({ iid: w.id, ok: true }), act: x => x.status === 'resolved', at: x => x.resolved_at, who: x => x.resolved_by },
   issopen: { ...issW, t: 'Farqni qayta ochish', rpc: 'cash_issue_resolve', arg: w => ({ iid: w.id, ok: false }), act: x => x.status !== 'resolved' },
   issdel: { ...issW, t: "Kassa farqini o'chirish", gone: 1, kept: 1, rpc: 'cash_issue_delete', arg: w => ({ iid: w.id, why: w.p.why }), lists: ['iss', 'moves', 'boxrep'] },
@@ -688,7 +689,7 @@ buttons({
   isFineAll: id => { const x = D.iss.find(y => y.id === id); if (!x) return; $('#is_fine').value = String(-issDiff(x)); const w = x.driver_id || x.agent_id || x.taker_id;
     if (w) { const sel = $('#is_fw'); if (![...sel.options].some(o => o.value === w)) sel.insertAdjacentHTML('beforeend', opts([[w, sName(w)]], w)); sel.value = w; } },
   isFineDel: (id, b) => busy(b, async () => { if (!(await ask("Jarima olib tashlansinmi?"))) return;
-    await write('issfinedel', { id, ok: 'Jarima olib tashlandi' }); }),
+    await write('issfinedel', { id, old: S.was, ok: 'Jarima olib tashlandi' }); }),
   isReopen: (id, b) => busy(b, async () => { if (!(await ask("Farq qayta ochilsinmi? U sariq bo'ladi: sababini va summalarini yana o'zgartirish mumkin. Jarima o'z holicha qoladi."))) return;
     await write('issopen', { id, ok: 'Qayta ochildi' }); }),
   isDel: (id, b) => busy(b, async () => { const x = D.iss.find(y => y.id === id); if (!x) return;

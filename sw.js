@@ -3,8 +3,8 @@
 // downloaded whole, past the browser's own memory (GitHub lets it keep a file for 10 minutes), every file is checked by
 // its sum, and only then it takes the place of the old one. Data requests to the server are never cached.
 // A release: a new number here and in VER (base.js); the sums are written by testlar/run.py, never by hand.
-const CACHE = 'dist-v38';
-const FILES = { 'app.css': 'abe28ffa', 'app.js': '1e2462f2', 'base.js': 'd66dc788', 'cash.js': '3861430f', 'clients.js': '69fe3bae', 'config.js': 'df095078', 'core.js': '15ce2d14', 'equip.js': '719b33e0', 'icon-180.png': 'dbd1002a', 'icon-192.png': '028c9665', 'icon-512.png': 'b4cc05c1', 'icon.svg': '1c30f029', 'index.html': '61e4c77a', 'manifest.webmanifest': '2710a365', 'orders.js': 'e87e7c77', 'plan.js': 'ec68009b', 'promos.js': '8bb26b28', 'reports.js': '41712456', 'returns.js': '50064c75', 'routes.js': '71268a69', 'sdimport.js': '60957258', 'settings.js': '691041d8', 'staff.js': '7c967ddf', 'stock.js': 'f57bad77', 'xlsx.js': 'f3db1135', 'xlsxread.js': '41d9d6a2' };
+const CACHE = 'dist-v39';
+const FILES = { 'app.css': 'abe28ffa', 'app.js': '1e2462f2', 'base.js': 'a0141c2e', 'cash.js': '6e13139f', 'clients.js': 'cc4f2e01', 'config.js': 'df095078', 'core.js': '3cae2c91', 'equip.js': '72eec83e', 'icon-180.png': 'dbd1002a', 'icon-192.png': '028c9665', 'icon-512.png': 'b4cc05c1', 'icon.svg': '1c30f029', 'index.html': '61e4c77a', 'manifest.webmanifest': '2710a365', 'orders.js': 'dc4e2bdc', 'plan.js': 'ec68009b', 'promos.js': 'e038ba39', 'reports.js': '41712456', 'returns.js': 'e151d8ad', 'routes.js': '0010b22c', 'sdimport.js': '60957258', 'settings.js': 'df560202', 'staff.js': 'e22b15ca', 'stock.js': 'f57bad77', 'xlsx.js': 'f3db1135', 'xlsxread.js': '41d9d6a2' };
 const NAME = CACHE + '-' + Object.values(FILES).join(''); // where this version is kept: other files, another place
 
 const sumOf = async buf => [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].slice(0, 4).map(x => x.toString(16).padStart(2, '0')).join('');

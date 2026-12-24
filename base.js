@@ -66,7 +66,7 @@ function rate(r, m) {
 }
 
 const DEV = new URLSearchParams(location.search).has('dev');
-const S = { uid: null, me: null, role: null, view: null, pos: null, month: today().slice(0, 7), urls: new Map(), maps: [], ck: null, ph: null, od: null, dl: null, sel: new Set(), onClose: null, dev: { gps: 'near', cam: 'test' },
+const S = { uid: null, me: null, role: null, view: null, pos: null, month: today().slice(0, 7), urls: new Map(), maps: [], ck: null, ph: null, od: null, dl: null, sel: new Set(), selDr: new Map(), onClose: null, dev: { gps: 'near', cam: 'test' },
   f: { v: { date: today(), st: '', q: '' }, c: { q: '', dist: '', map: false, cat: '', ag: '', day: '', loc: '', who: 'mine' }, y: { tab: 'near', who: 'mine', q: '' }, o: { r: 'today', from: today(), to: today(), st: '', ag: '', dr: '', q: '' }, t: { st: 'open', who: '' }, a: { date: today() }, d: { tab: 'act', map: false }, r: { dr: '' }, q: { m: today().slice(0, 7), st: '' } } };
 const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs: [], orders: [], debt: new Map(), lastOrd: new Map(),
   pays: [], exps: [], hands: [], cash: new Map(), stock: new Map(), receipts: [], costs: new Map(), plan: null, prevPlan: null, target: 0, rep: null, routes: [], pins: [], closed: new Set(), arch: null, tg: new Map(),
@@ -76,7 +76,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends, and stands at the bottom of the menu
-const VER = 'dist-v38';
+const VER = 'dist-v39';
 const NOREP = { sales: 0, n: 0, gross: null, exp: null, days: {}, prod: {}, ag: {}, ap: {}, pay: { cash: 0, transfer: 0, click: 0 }, paydays: {}, ret: 0, retn: 0, ret_ag: {} };
 const rsn = k => { const l = D.reasons.filter(r => r.kind === k && r.active).map(r => r.name); return l.length ? l : RSN0[k]; };
 D.rep = NOREP;
@@ -99,7 +99,7 @@ const buttons = adder(A, 'buttons'), loaders = adder(LOAD, 'loaders'), typing = 
    «file: function» → why, then exactly what it may write. The core takes the access by that name (byName) and can do nothing else with
    it; a section has no name to take. These lists only get shorter. */
 const READS = Object.freeze(['archive_info', 'cash_on_hand', 'cashbox_balance', 'cashbox_report', 'client_act', 'client_debts', 'debt_aging', 'demo_info', 'drive_report', 'driver_shops', 'extra_report', 'has_owner', 'kpi_report',
-  'month_report', 'my_target', 'price_policy', 'promo_effect', 'promo_report', 'ret_pending', 'ret_report', 'ret_stock', 'salary_report', 'sales_report', 'server_time', 'shop_history', 'stock_levels',
+  'month_report', 'my_rec', 'my_target', 'price_policy', 'promo_effect', 'promo_report', 'ret_pending', 'ret_report', 'ret_stock', 'salary_report', 'sales_report', 'server_time', 'shop_history', 'stock_levels',
   'supplier_act', 'supplier_debts', 'task_shops', 'tekshiruv_qoidalar', 'tg_status', 'watch_info']);
 const frozen = l => Object.freeze(Object.assign(Object.create(null), Object.fromEntries(Object.entries(l).map(([k, v]) => [k, Object.freeze(v)]))));
 const LATER = frozen({});   // moved, every one of them (part 2 of the task)

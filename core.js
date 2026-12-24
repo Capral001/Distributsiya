@@ -1,5 +1,5 @@
 import CFG from './config.js';
-import { $, $$, esc, fm, setSkew, today, dayRange, opts, RL, DIST, DEPOT, monthName, DEV, S, D, HAS, VER, M, VIEWS, A, LOAD, WRITE, READS, LATER, STAY, buttons, changing, tkNow, tkHm, tkDay, dFull } from './base.js';
+import { $, $$, esc, fm, fmi, amt, setSkew, today, dayRange, opts, RL, DIST, DEPOT, monthName, DEV, S, D, HAS, VER, M, VIEWS, A, LOAD, WRITE, READS, LATER, STAY, buttons, changing, tkNow, tkHm, tkDay, dFull } from './base.js';
 import { setRange } from './orders.js';
 import { wkHold, yqGps } from './routes.js';
 import { issWait } from './cash.js';
@@ -185,7 +185,7 @@ const newId = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-400
      blind: [name, p => …] — what was typed but is not kept in the base as such: only compared with what was sent before
      redo(w, row) — how a record that holds exactly what this window sent is brought to what is typed now; open(id) — its window, to correct it; fix — else, in words
      far(e) — the office may have handed the record to somebody else: is it there? { row }, { hid } — nobody shows it to me; by(row) — where it came from, when nobody's name is on it
-     again — the function of the base knows the number even of a record it does not show
+     again — the function of the base knows the number even of a record it does not show; old — the name this kind had in dist-v38 (its numbers in the phone's memory)
    w: { c — the shop (the driver, the supplier) it is about, s — the sum, p — what is written, id — the record and seen — its version, for an action,
         prep(id, k) — what has to be sent before it (photos, by the access k); false stops }
    done(id, row): what the window does once it is in the database.
@@ -193,7 +193,8 @@ const newId = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-400
    kind, which shop, the sum, the time, the number, the version seen and a print of what was sent (a checksum: nothing can be read from it).
    Mine is what has my number and holds exactly what this window sent, never «written by the same employee»: two phones of
    one person are two people. The check of the fate only reads and tells: only a person's press sends.
-   A new record takes the number of an earlier one only when that one surely did not arrive; «I am not shown it» is not «it did not arrive».
+   A new record takes the number of an earlier one only when that one surely did not arrive; «I am not shown it» is not «it did not arrive»: the base is asked (my_rec).
+   Under a number nothing is ever changed: the base takes the very same thing once and refuses anything else (rec_new), whichever of the two comes first.
    One that was found to have arrived after its answer was lost is remembered till the end of the day (OKEY): the very same thing typed
    again is asked about, once; anything else is written without a question. */
 const WKEY = 'dist.yozuv', OKEY = 'dist.yozuv.ok', WR = { next: 3e3, t: null, busy: false, mem: new Map(), gone: new Set(), ok: [], asked: new Set(), run: new Set() }, DAY = 864e5;
@@ -228,17 +229,22 @@ const wHalf = (kind, id, p) => !okAll().some(x => x.id === id) && (okStore([...o
 const wNone = r => !!r.error && (/^(PGRST\w+|[0-9A-Z]{5})$/.test(r.error.code || '') ? /^(PGRST00[01]|08...|57P0[12])$/.test(r.error.code) : !(r.status >= 400 && r.status < 500 && r.status !== 408));
 const wAnswer = p => { let t; return Promise.race([Promise.resolve(p).then(r => wNone(r) ? { lost: true } : r, () => ({ lost: true })), new Promise(r => { t = setTimeout(() => r({ lost: true }), wMs()); })]).finally(() => clearTimeout(t)); };
 // what the base has under this number: { row } — null when it is surely not there; { hid } — it may be there, but this person
-// is not shown it: 'me' — dismissed or with another role, 'row' — the record may be somebody else's now; { lost } — it could not be asked
+// is not shown it: 'me' — dismissed or with another role, 'row' — the record may be somebody else's now, 'in' — it is there, and mine; { lost } — it could not be asked
 const wTbl = (K, c) => typeof K.tbl === 'function' ? K.tbl(c) : K.tbl;
 const wId = (K, e) => K.step ? e.id.slice(e.id.indexOf(':') + 1) : e.id;   // an action keeps its kind before the number: one record may have several of them
-// the base does not keep the number of such a record yet (guess; task № 2б): one just like what was sent (by its print), written by me since then
+// sent by dist-v38 under a number the base did not keep then (guess; to be taken away in the next version): one just like what was sent (by its print), written by me since then
 const wAlike = (K, e) => sb.from(K.tbl).select('*').eq('created_by', S.me.id).gte('created_at', new Date(e.t - 6e4).toISOString()).order('created_at').limit(50).then(r => r.error ? r : { data: r.data.find(x => wSame(K, e.h, x)) || null });
 async function wLook(K, e, w) {
   const r = await wAnswer(once(() => K.guess ? wAlike(K, e) : K.look ? K.look(wId(K, e), w, e) : sb.from(wTbl(K, e.c)).select(K.sel || '*').eq(K.key || 'id', wId(K, e)).maybeSingle()));
   if (r.lost || r.error) return { lost: true }; if (r.data) return { row: r.data };
   // nothing is shown: would it be shown to me? A dismissed employee is not shown even the own row
   const m = await wAnswer(once(() => sb.from('staff').select('role, active').eq('id', S.me.id).maybeSingle()));
-  if (m.lost || m.error) return { lost: true }; if (!m.data?.active || m.data.role !== S.role || e.r && e.r !== S.role) return { hid: 'me', role: !!m.data?.active };   // e.r: what he was when he sent it
+  if (m.lost || m.error) return { lost: true }; if (!m.data?.active) return { hid: 'me' };
+  if (m.data.role !== S.role || e.r && e.r !== S.role) {   // e.r: what he was when he sent it
+    // not shown in the new role: a new record of mine the base knows by its number in any role (0031). Not kept in that table, or a base without it: as before
+    if (!K.step && (!K.act || K.about) && !K.guess) { const x = await wAnswer(once(() => sb.rpc('my_rec', { tbl: wTbl(K, e.c), rid: e.id }))); if (x.lost || x.error && !noTbl(x.error)) return { lost: true }; if (!x.error && x.data != null) return x.data ? { hid: 'in' } : { row: null }; }
+    return { hid: 'me', role: true };
+  }
   if (K.step) return { row: null };   // an action: what it means that there is none, its kind says (sFate)
   return K.act && (w || !K.look) ? { hid: 'row' } : K.far && !isBoss() ? K.far(e) : { row: null };   // an action: the record was there, and now it is not shown
 }
@@ -255,7 +261,38 @@ function sSend(K, w, old) {
   if (old && !K.gone) for (const c of K.cond || Object.keys(w.p)) if (old[c] == null) b.is(c, null); else b.eq(c, old[c]);
   return wSome(b.select(key));
 }
-const wSend = (K, w, id, ed) => wAnswer(K.step ? sSend(K, w, ed) : ed ? REAL.rpc(ed.rpc, ed.arg) : K.tbl && !K.rpc ? REAL.from(wTbl(K, w.c)).insert({ ...w.p, id }) : REAL.rpc(w.rpc || K.rpc, K.arg ? K.arg(w, id) : { p: { ...w.p, rid: id } }));
+// a new record goes through rec_new (0031): what lies under its number already is never changed, by whatever comes later. (A promotion, a permission,
+// equipment, an assignment, a debt taken: their functions look themselves.) A base before the update has none: the function itself, as before
+const NEWREC = ['save_order', 'order_from_request', 'save_return', 'cash_issue_save', 'save_receipt', 'save_write_off', 'save_stock_count', 'accept_returns', 'shop_new', 'col_fail'];
+function wRpc(K, w, id) {
+  const f = w.rpc || K.rpc, a = K.arg ? K.arg(w, id) : { p: { ...w.p, rid: id } }; if (w.id || !NEWREC.includes(f)) return REAL.rpc(f, a);
+  return REAL.rpc('rec_new', { fn: f, p: a.p, ...(a.rid ? { req: a.rid } : {}) }).then(r => /^(42883|PGRST202)$/.test(r.error?.code || '') ? REAL.rpc(f, a).then(o => ({ ...o, old: true })) : r.error ? r : { ...r, sure: true });   // sure: exactly this lies under the number now; old: not known what does
+}
+const wSend = (K, w, id, ed) => wAnswer(K.step ? sSend(K, w, ed) : ed ? REAL.rpc(ed.rpc, ed.arg) : K.tbl && !K.rpc ? REAL.from(wTbl(K, w.c)).insert({ ...w.p, id }) : wRpc(K, w, id));
+// what the window showed of these fields: a function of the base compares it with what is there (0031). null — nothing was shown
+const wPick = (x, keys) => x ? Object.fromEntries(keys.split(' ').map(k => [k, x[k] ?? null])) : null, wSaw = x => x ? x.updated_at || x.created_at : null;
+// the same of a cell on a page: v — what the program knows now; the cell shows another number — then that one was seen
+const wasIn = (i, v) => { const s = i.defaultValue.trim(); return s === (v == null ? '' : fmi(v)) ? v ?? null : s ? amt(s) : null; };
+/* a cell of a table (a price, a shop's threshold, a stop's time): written only over what this person saw there. key — which cell; was — what was there
+   (null: nothing), now — what is wanted (null: taken away). { ok } — it is so now, whoever did it; { row } — something else is there: nothing is written */
+async function wCell(k, t, key, was, now) {
+  const at = b => Object.entries(key).reduce((x, [c, v]) => x.eq(c, v), b), seen = b => Object.entries(was).reduce((x, [c, v]) => v == null ? x.is(c, null) : x.eq(c, v), b), one = Object.keys(key)[0];
+  const same = (a, b) => typeof b === 'number' && a != null ? Math.abs(a - b) < 0.001 : (a ?? null) === (b ?? null), all = (row, o) => Object.keys(o).every(c => same(row[c], o[c]));
+  const b = was && now ? seen(at(k.from(t).update(now)))
+    : was ? seen(at(k.from(t).delete()))
+    : now && k.from(t).insert({ ...key, ...now });
+  const r = b ? await b.select(one) : { data: [] };
+  if (r.error ? r.error.code !== '23505' : r.data.length) return r.error ? { error: r } : { ok: true };
+  const x = await at(k.from(t).select('*')).maybeSingle(); if (x.error) return { error: x };
+  if (x.data ? now && all(x.data, now) : !now) return x.data ? { ok: true } : { ok: true, none: true };
+  return x.data && was && all(x.data, was) ? { error: { error: { code: '42501', message: 'permission denied' } } } : { row: x.data };
+}
+// several cells at once, each by itself: the answer of each, in their order. Nothing is seen at all: so it is for a dismissed person too (none)
+async function wCells(l) {
+  const r = await Promise.all(l), e = r.find(x => x.error); if (e) return e.error;
+  if (!r.every(x => !x.row && (!x.ok || x.none))) return { data: r };
+  const m = await sb.from('staff').select('active').eq('id', S.me.id).maybeSingle(); return m.error ? m : m.data?.active ? { data: r } : { none: true };
+}
 // what was typed and what is in the base, compared by everything the person typed
 const wRaw = v => JSON.stringify(Array.isArray(v) ? v[0] ?? '' : v ?? ''), wShow = v => String((Array.isArray(v) ? v[1] : v) ?? '') || '—';
 const wDiff = (K, p, row) => { if (!K.see) return []; const a = K.see(p, p), b = K.see(row, p); return Object.keys(a).filter(k => a[k] !== undefined && wRaw(a[k]) !== wRaw(b[k])).map(k => [k, wShow(b[k]), wShow(a[k])]); };
@@ -276,7 +313,7 @@ function wNote(t) { let n = $('#wr_note'); if (!t) return n?.remove(); if (!n) {
 // has anything in the window been changed since it was sent
 const wPrint = () => JSON.stringify([$$('input, select, textarea', sbox).map(i => /^(checkbox|radio)$/.test(i.type) ? i.checked : i.value), $$('[data-kind], [data-mode]', sbox).map(i => i.dataset.kind || i.dataset.mode), $$('img', sbox).length, S.od?.client_id]);
 const wOf = (K, id) => { if (typeof K.of === 'function') return K.of(id); const x = K.of[0]().find(y => y.id === id); return x ? K.of[1](x) : ''; };
-const wName = (K, e, row) => { const s = row && K.txt ? K.txt(row) : K.of ? wOf(K, wId(K, e)) : [M.clients.get(e.c)?.name || M.staff.get(e.c)?.name, wSum(e.s)].filter(Boolean).join(', '); return K.t + (s ? ` (${s})` : ''); };
+const wName = (K, e, row) => { const s = row && K.txt && Object.keys(row).length ? K.txt(row) : K.of ? wOf(K, wId(K, e)) : [M.clients.get(e.c)?.name || M.staff.get(e.c)?.name, wSum(e.s)].filter(Boolean).join(', '); return K.t + (s ? ` (${s})` : ''); };
 const wVer = (K, row) => K.step ? wAt(K, row) : K.ver?.(row) || row.updated_at || row.done_at || row.created_at;   // when it was last changed
 const wAt = (K, row, e) => K.step ? row && (K.at ? K.at(row) : row.updated_at) || null : row && (K.at?.(row) || row.created_at) || e?.at || e?.t;   // when it was written
 const wBy = (row, K) => K?.step ? row && (K.who ? K.who(row) : row.updated_by) || null : row.updated_by || row.edited_by || row.done_by || row.delivered_by || row.created_by;
@@ -311,7 +348,7 @@ function wUnk(K, e, before, part) {
   for (const k of K.lists || []) NET.due.set(k, NET.n);
   const t = before ? `Avvalgi yozuv — ${wName(K, e)}, ${wWhen(e.t)} — bazaga yetgan-yetmagani hali noma'lum, aloqa yo'qligi uchun tekshirib bo'lmadi. Yangisi yozilmadi: aloqa qaytgach yana bosing.`
     : K.step ? `Bajarilgan-bajarilmagani noma'lum: serverdan javob kelmadi. ${part || ''}${K.free ? "Aloqa qaytgach yana bosing: qayta bosishning zarari yo'q." : `${K.here ? 'Oynani yopmang: aloqa' : 'Aloqa'} qaytgach ilova o'zi tekshirib, shu yerda aytadi. Yana bossangiz ham ikki marta bajarilmaydi.`}`
-    : `Yozilgan-yozilmagani noma'lum: serverdan javob kelmadi. ${K.part || ''}Aloqa qaytgach ilova o'zi tekshirib, shu yerda aytadi. ${K.guess ? "Yana bossangiz, avval ro'yxatni tekshiradi: xuddi shunday yozuv bo'lsa, so'raydi." : "Yana bossangiz ham ikkinchi yozuv bo'lmaydi."}`;
+    : `Yozilgan-yozilmagani noma'lum: serverdan javob kelmadi. ${K.part || ''}Aloqa qaytgach ilova o'zi tekshirib, shu yerda aytadi. Yana bossangiz ham ikkinchi yozuv bo'lmaydi.`;
   wNote(t); toast(t, 1, $('#wr_note') ? 7e3 : 12e3); WR.next = 3e3; if (!K.free) wPlan(); return false;   // in a window the words stay: the red one only covers its buttons
 }
 // the program would not see it even if it were there: it does not say «not arrived». The number stays until the fate is known
@@ -321,6 +358,8 @@ function wHid(K, e, hid, quiet) {
     : `bazaga yetgan-yetmaganini tekshirib bo'lmadi, ${hid === 'me' ? 'yozuvlar sizga hozir ko\'rsatilmayapti (hisobingiz yopilgan yoki lavozimingiz o\'zgargan)' : 'bu yozuv endi sizga ko\'rinmaydi (boshqa xodimga berilgan bo\'lishi mumkin)'}. Yozilgan-yozilmaganini ofisdan so'rang.`);
   if (!quiet) toast(t, 1, 15e3); return t;
 }
+// it is there, though this role is not shown it: nothing is unknown any more
+const wThere = (K, e) => `${wName(K, e)}, ${wWhen(e.t)}: bazaga yozilgan. Lavozimingiz o'zgargani uchun u hozir sizga ko'rinmaydi.`;
 // what the base says of an action that is done: when, and by whom, where it keeps that
 // (a deleted document: the owner's list of deleted ones; else the time when this phone sent it)
 const wTrace = (K, id) => (K.doc || K.kept) && isRahbar() ? wAnswer(sb.from('deleted_docs').select('at, actor').eq('tbl', K.tbl).eq('row_id', id).order('id', { ascending: false }).limit(1)).then(r => r.data?.[0] ? { updated_at: r.data[0].at, updated_by: r.data[0].actor } : null) : null;
@@ -352,14 +391,15 @@ async function wOther(K, a, p, row, quiet) {
 const wTwo = async (K, row, c, e) => ask(`${tkDay(wAt(K, row, e)) === today() ? 'Bugun' : 'Avvalroq'} yozilgan, ${wWhen(wAt(K, row, e))}: ${wName(K, e || { c }, row)}. Yozgan: ${e ? 'siz, shu telefondan' : row.created_by === S.me.id ? 'siz' : row.created_by ? sName(row.created_by) : await K.by?.(row) || "noma'lum"}. Bu ikkinchisimi?`, 0, ['Bu boshqa — yozilsin', "Bu o'sha — yozilmasin"]);
 async function write(kind, w, done) {
   const K = WRITE[kind]; if (!K) refuse(`«${kind}»`); if (K.step) return wStep(K, kind, w, done);
-  if (K.guess && !w.id) { const g = await wGuess(K, kind, w, done); if (g !== undefined) return g; }
   const c = w.c || '', wr = S.wr = S.wr || {}, seen = K.act ? w.seen || w.p.seen : null, stop = r => r.hid && (r.hid === 'me' ? !(r.role && !w.id) : !K.again), sig = wSig(K, w.p), now = JSON.stringify(w.p); let a = wr[kind], r = null, other = false, ed = null;
   if (a && w.id && a.id !== w.id) a = null;
   // one of the same kind and shop whose fate this phone does not know yet: first that one
-  if (!a) for (const e of wMine(x => x.k === kind && (w.id ? x.id === w.id : x.c === c))) {
+  if (!a) for (const e of wMine(x => (x.k === kind || K.old && x.k === K.old) && (w.id ? x.id === w.id : x.c === c))) {
     const was = { id: e.id, t: e.t, c: e.c, s: e.s, r: e.r, sent: true, x: 1, k: kind };
     if (w.id) { a = { ...was, seen }; break; }                       // an action: the record itself says
-    const l = await wLook(K, e); if (l.lost) return wUnk(K, e, true);
+    const l = await wLook(WRITE[e.k], e); if (l.lost) return wUnk(K, e, true);
+    // it is there, though my new role is not shown it: said, and this one is another one (the very same is asked about below)
+    if (l.hid === 'in') { wEnd(K, e); okKeep(K, kind, e, null, e.h); toast(wThere(K, e), 0, 9e3); continue; }
     // not shown to me: the earlier one stays unknown, which is said once, and this one has a number of its own. Taken for «did not arrive», its
     // number would make the base refuse this one, or change the earlier one. (K.again: asked by its number, the base itself says whether it has it)
     if (l.hid && !(K.again && l.hid === 'new')) { wHid(K, e, l.hid, e.hid); continue; }
@@ -370,22 +410,28 @@ async function write(kind, w, done) {
     a = { ...was, h0: e.h, told: true }; r = l; break;                        // the same one: what is typed is compared with it
   }
   // exactly this was sent today, its answer was lost, and it was found later that it had arrived: is it a second one? (a person may not have read that it was written)
-  if (!w.id && !other && (!a || !a.sent || a.lent) && S.wyes?.[kind] !== now) for (const e of okAll().filter(x => x.u === S.me.id && x.k === kind && x.c === c && x.h === sig)) {
-    const l = await wLook(K, e); if (!l.lost && !l.hid && (!l.row || l.row.status === 'cancelled')) { okDrop(e.id); continue; }   // taken away since: nothing to ask about
+  if (!w.id && !other && (!a || !a.sent || a.lent) && S.wyes?.[kind] !== now) for (const e of okAll().filter(x => x.u === S.me.id && (x.k === kind || K.old && x.k === K.old) && x.c === c && x.h === sig)) {
+    const l = await wLook(WRITE[e.k], e); if (!l.lost && !l.hid && (!l.row || l.row.status === 'cancelled')) { okDrop(e.id); continue; }   // taken away since: nothing to ask about
     const two = await wTwo(K, l.row, c, e); okDrop(e.id); if (two) { other = true; continue; }
     if (!l.row) { toast('Yozilmadi: avvalgisi bazada turibdi.', 0, 6e3); return false; }
     a = { id: e.id, t: e.t, c: e.c, s: e.s, h0: e.h, sent: true, told: true, asked: true }; r = l; break;
   }
   // what is there is not what is typed now. If the number was an earlier record's, and it is that one that has arrived after all, this one is another: asked (rule 4)
   const fresh = () => { wDrop(a.id); delete wr[kind]; S.wyes = { ...S.wyes, [kind]: JSON.stringify(w.p) }; return write(kind, w, done); };
-  const differs = async row => { const l = a.lent; if (!l || l.h === sig || !K.blind && !wSame(K, l.h, row)) return wOther(K, a, w.p, row); wEnd(K, l); a.told = true; return await wTwo(K, row, c, l) ? fresh() : wOther(K, a, w.p, row); };
+  const differs = async row => { const l = a.lent, mine = l && l.r && l.r !== S.role && row.created_by === S.me.id;   // sent in another role: the fields of its window were others, so its print tells nothing, but its number does
+    if (!l || l.h === sig || !K.blind && !mine && !wSame(K, l.h, row)) return wOther(K, a, w.p, row); wEnd(K, l); a.told = true; return await wTwo(K, row, c, l) ? fresh() : wOther(K, a, w.p, row); };
+  // what was sent from this window is there, though it is not shown to me now: this very thing — done; typed over since — that is not written, and it is said
+  const there = () => { if (a.ps?.length ? !a.ps.some(p => JSON.stringify(p) !== now) : a.h0 === sig) return wDone(K, kind, a, w, done, {}, true);
+    wEnd(K, a); okKeep(K, kind, a, null, a.h || a.h0); const t = `${wThere(K, a)} Keyin o'zgartirganingiz saqlanmadi: tuzatishni ofisdan so'rang.`; wNote(t); toast(t, 1, 12e3); return false; };
   // the earlier one, whose number this one has taken, is not there: said once this one is written
   const missed = () => { const l = a.lent; if (l && l.h !== sig && !l.no) toast(`Avvalgisi — ${wName(K, l)}, ${wWhen(l.t)} — bazaga yetib bormagan. Kerak bo'lsa, uni qaytadan kiriting.`, 1, 12e3); };
   wr[kind] = a || (a = { id: w.id || newId(), t: wNow(), seen });
   if (a.sent) {
     if (!r) r = await wLook(K, a, w);
     if (a.over) return true; if (r.lost) return wUnk(K, a);
-    if (stop(r)) { wNote(wHid(K, a, r.hid)); return false; }
+    // (it, or the earlier one whose number it has taken? the base tells when it is sent)
+    if (r.hid === 'in' && !(a.lent && a.lent.h !== sig)) return there();
+    if (r.hid !== 'in' && stop(r)) { wNote(wHid(K, a, r.hid)); return false; }
     const f = wFate(K, a, r.row, w.p); if (f === 'is') return wDone(K, kind, a, w, done, r.row, true);
     // sent on top only over exactly what this very window wrote, and only now, when the person has pressed
     if (f === 'mine') ed = K.redo?.(w, r.row); if (f !== 'no' && !ed) return differs(r.row);
@@ -401,15 +447,17 @@ async function write(kind, w, done) {
   const x = await wSend(K, w, a.id, ed); if (a.over) return true;
   if (x.lost) { wKeep({ ...e, x: 1 }); a.x = 1; return wUnk(K, a); }
   // sent before under this number, or refused: the base says whether it is there, and with what in it
-  const dup = x.error?.code === '23505';
-  if ((again || dup) && (x.error || K.rpc && !w.id && !ed)) {
+  // (or changed by another person while its window was open: what is there now is shown beside what was typed)
+  const dup = x.error?.code === '23505', late = !!K.act && !!w.id && staleWin(x.error);
+  if ((again || dup || late) && (x.error || K.rpc && !w.id && !ed && !x.sure)) {
     r = await wLook(K, a, w); if (r.lost) { wKeep({ ...e, x: 1 }); a.x = 1; return wUnk(K, a); }
     if (r.row) {
       const f = wFate(K, a, r.row, w.p); if (f === 'is') { missed(); return wDone(K, kind, a, w, done, r.row, !!x.error); }
       if (f !== 'no' && !(ed && f === 'mine')) return differs(r.row);   // it arrived at that very moment
-    } else if (!x.error || dup && /_pkey/.test(x.error.message) && again) {   // it is there, but not shown to me: the earlier one, somebody else's now
-      if (lent && lent.h !== sig) { wEnd(K, lent); return fresh(); }
-      if (a.ps.some(p => JSON.stringify(p) !== now)) { wNote(wHid(K, a, r.hid || 'row')); return false; }   // corrected in the window meanwhile: which of them it holds cannot be seen
+    } else if (!x.error || r.hid === 'in' || dup && /_pkey|lekin boshqacha/.test(x.error.message) && again) {   // it is there, but not shown to me: the earlier one, somebody else's now
+      const cur = JSON.stringify(w.p);   // with the names of the photos, which it has only since prep
+      if (a.ps.some(p => JSON.stringify(p) !== cur)) { if (r.hid === 'in') return there(); wNote(wHid(K, a, r.hid || 'row')); return false; }   // corrected in the window meanwhile: which of them it holds cannot be seen
+      if ((x.error || x.old) && lent && lent.h !== sig) { wEnd(K, lent); if (r.hid === 'in') toast(wThere(K, lent), 0, 9e3); return fresh(); }
       return wDone(K, kind, a, w, done, {}, true);
     } else if (r.hid && !(K.again && r.hid === 'new')) { wNote(`${wHid(K, a, r.hid)} Server javobi: «${errText(x.error)}»`); return false; }   // refused, and what was sent before cannot be seen: not «did not arrive»
   }
@@ -417,19 +465,6 @@ async function write(kind, w, done) {
   a.no = 1; const no = r?.hid ? {} : { no: lent?.no || wNow() };   // «did not arrive» — only when it would have been seen
   if (ed) wEnd(K, a); else if (lent) wKeep({ ...lent, ...no }); else if (again) wKeep({ ...e, x: 1, ...no }); else { wDrop(a.id); a.sent = false; a.ps = null; }   // nothing is on its way: the number stays this window's
   throw Object.assign(new Error(K.says?.(x.error) || errText(x.error)), { keep: again });   // keep: the window stays, whatever the server said: what was typed is not lost
-}
-// a new record whose number the base does not keep yet (guess): what was sent before and not answered is looked for in the list, and one just like it
-// is asked about; none — it is sent under the same number, which the base will know after the task № 2б. undefined: nothing in the way
-async function wGuess(K, kind, w, done) {
-  const wr = S.wr = S.wr || {}, a0 = wr[kind], l = wMine(e => e.k === kind); let free = null;
-  if (a0?.sent && !l.some(e => e.id === a0.id)) l.push({ k: kind, id: a0.id, t: a0.t, c: a0.c, s: a0.s, h: a0.h, r: S.role });
-  for (const e of l) {
-    const r = await wLook(K, e); if (r.lost) return wUnk(K, e, e.id !== a0?.id); if (r.hid) { wNote(wHid(K, e, r.hid)); return false; }
-    if (!r.row) { if (free) wDrop(e.id); else free = e; continue; }
-    const two = await wTwo(K, r.row, e.c); wDrop(e.id); if (two) continue;
-    const a = wr[kind] = { ...e, sent: true }; return wDiff(K, w.p, r.row).length ? wOther(K, a, w.p, r.row) : wDone(K, kind, a, w, done, r.row, true);
-  }
-  if (free) wr[kind] = { id: free.id, t: wNow(), seen: null }; else if (a0?.sent) delete wr[kind];
 }
 const NOANS = "serverdan javob kelmadi";
 /* an action on what is there: a change, a cancellation, a deletion, a list written over. Its kind says step: 1, and
@@ -445,7 +480,7 @@ const NOANS = "serverdan javob kelmadi";
 async function wStep(K, kind, w, done) {
   const id = `${kind}:${w.id}`; if (WR.run.has(id)) return false; WR.run.add(id);   // the list is drawn again and its button lives: the same thing is on its way
   try {
-    const p = w.p || {}, sig = wSig(K, p), was = w.old && K.see ? wSig(K, w.old) : null, wr = S.wr = S.wr || {}, c = w.c || '', s = w.s ?? null; let a = wr[kind], old = w.old || null, r = null;
+    const p = w.p || {}, sig = wSig(K, p), was = w.old && K.see && !K.act ? wSig(K, w.old) : null, wr = S.wr = S.wr || {}, c = w.c || '', s = w.s ?? null; let a = wr[kind], old = w.old || null, r = null;
     if (a?.id !== id) { const e = !K.free && !K.here && wMine(x => x.id === id)[0]; a = e ? { id, t: e.t, c: e.c, s: e.s, r: e.r, h0: e.h, seen: was || e.v, sent: true, x: 1, k: kind } : { id, t: wNow(), c, s, seen: was }; }
     wr[kind] = a; a.win = !sheet.hidden; const again = a.again = !!a.sent && !K.free, lack = () => { wDrop(id); delete wr[kind]; const t = `${wName(K, a)}: bu yozuv bazada topilmadi — o'chirilgan yoki endi sizga ko'rinmaydi. Hech narsa yozilmadi.`; wNote(t); toast(t, 1, 12e3); return false; };
     if (again) {
@@ -470,9 +505,10 @@ async function wStep(K, kind, w, done) {
       } else if (r.hid && again) { wNote(wHid(K, a, r.hid)); return false; }
     }
     if (again) { a.no = 1; if (keep) wKeep({ ...e, x: 1, no: wNow() }); } else { if (keep) wDrop(id); a.sent = false; a.ps = null; }
+    const stale = staleWin(x.error) && !K.row; if (stale || K.act && r?.row && old && r.row.status !== old.status) await readIn(K.lists || []).then(netDraw);   // opened again, the window shows what is there now
     // the record has another version now, but what is changed in this window was not touched: it may go over that version, when the person presses again
     if (r?.row && w.old && K.row && staleWin(x.error)) { S.was = r.row; const by = wBy(r.row, K); throw Object.assign(new Error(`${wName(K, a, r.row)}: shu orada boshqa maydonlari o'zgargan${wIn(wWhen(wAt(K, r.row)), by && by !== S.me.id && sName(by))}. Siz o'zgartirganlar joyida turibdi: saqlash uchun yana bosing.`), { keep: true }); }
-    throw Object.assign(new Error(x.none ? "Hech narsa o'zgarmadi: bu amalga ruxsatingiz yo'q yoki hisobingiz yopilgan. Ofisdan so'rang." : K.says?.(x.error, r?.row, w) || errText(x.error)), { keep: true });
+    throw Object.assign(new Error(x.none ? "Hech narsa o'zgarmadi: bu amalga ruxsatingiz yo'q yoki hisobingiz yopilgan. Ofisdan so'rang." : K.says?.(x.error, r?.row, w) || (stale && !a.win ? errText(x.error).replace('oynani yopib, qayta oching', "ro'yxat yangilandi, ko'rib chiqib, yana bosing") : errText(x.error))), { keep: true });   // a button of a list has no window to close
   } finally { WR.run.delete(id); }
 }
 /* before a window opens again: what was sent from it on this phone and never answered (rule 4). want(e): which of this person's own.
@@ -482,7 +518,7 @@ async function* wAgo(want) {
   for (const e of wMine(want)) {
     const K = WRITE[e.k], r = await wLook(K, e), x = { k: e.k, id: e.id, t: e.t };
     if (r.lost) { wUnk(K, e, true); yield { ...x, lost: true }; return; }
-    if (r.hid) { wHid(K, e, r.hid, e.hid); yield { ...x, hid: r.hid }; continue; }
+    if (r.hid) { if (r.hid === 'in') { wEnd(K, e); okKeep(K, e.k, e, null, e.h); } else wHid(K, e, r.hid, e.hid); yield { ...x, hid: r.hid }; continue; }
     const fate = wFate(K, { ...e, seen: e.v }, r.row); if (fate === 'is') wEnd(K, e); else if (fate !== 'no') wDrop(e.id);
     if (fate !== 'no' && S.wr?.[e.k]?.id === e.id) delete S.wr[e.k];
     yield { ...x, row: r.row, fate, by: r.row && wBy(r.row, K) };
@@ -506,10 +542,16 @@ async function wCheck(now) {
       const go = await wLock(async () => {
         r = await wLook(K, e, win()?.w); if (ep !== NET.ep) return 'end'; if (r.lost) return 'lost'; if (S.win?.size || WR.run.has(e.id)) return 'later';
         a = win(); if (!wGet(e.id) && !a) return 'next';   // the person was quicker, or the other window
-        f = r.hid || wFate(K, a || { ...e, seen: e.v }, r.row, a?.w.p); if ((f === 'is' || f === 'mine') && !(K.guess && a)) wEnd(K, a || e, a?.w);
+        // (it, or the earlier one whose number it has taken: the base tells when it is sent again)
+        if (r.hid === 'in' && a?.lent && a.lent.h !== a.h) return 'next';
+        f = r.hid || wFate(K, a || { ...e, seen: e.v }, r.row, a?.w.p); if (f === 'is' || f === 'mine' || f === 'in') wEnd(K, a || e, a?.w);
       });
       if (go === 'end') return; if (go === 'lost') { left = true; break; } if (go === 'later') { left = true; continue; } if (go) continue;
       const still = a && (K.one || wPrint() === a.fp);
+      if (f === 'in') {
+        if (a && still) { await busy($('.sh-f .btn.pri', sbox), () => wDone(K, e.k, a, a.w, a.done, {}, true)); continue; }
+        okKeep(K, e.k, e, null, e.h); const t = wThere(K, e); if (a) wNote(`Avvalgi bosganingiz: ${t}`); else toast(t, 0, 12e3); continue;
+      }
       if (r.hid) { if (a) { if (a.hid === r.hid) continue; a.hid = r.hid; } const t = wHid(K, e, r.hid, e.hid); if (a) wNote(t); continue; }
       if (f === 'no') {
         if (a ? a.no : e.no) continue; if (a) a.no = 1; if (!e.own && !e.no) wKeep({ ...e, no: wNow(), hid: undefined });
@@ -517,7 +559,6 @@ async function wCheck(now) {
         if (a) { wNote(`${t} Kerak bo'lsa, yana bosing.`); toast(t, 1, 9e3); } else toast(`${t} ${K.step ? "Kerak bo'lsa, qaytadan bajaring" : "Kerak bo'lsa, qaytadan kiriting"}.`, 1, 15e3);
         continue;
       }
-      if (K.guess && a) { wNote(`Bazada xuddi shunday yozuv bor: ${wName(K, e, r.row)}, ${wWhen(wAt(K, r.row, e))}. Shu yozuv bo'lsa, oynani yoping: u saqlangan. Yana bossangiz, ilova so'raydi.`); continue; }
       (K.lists || []).forEach(k => keys.add(k));
       if (a && still && f !== 'lack') { await busy($('.sh-f .btn.pri', sbox), () => f === 'is' ? wDone(K, e.k, a, a.w, a.done, r.row, true) : wOther(K, a, a.w.p, r.row)); if (K.part && !sheet.hidden) wNote(K.next); continue; }
       if (a && f === 'other') { await wOther(K, a, a.w.p, r.row, true); continue; }   // he is typing: told in the window, no question over it
@@ -566,7 +607,7 @@ async function busy(btn, f) {
   // S.win: the writings of the window that is open; over when the window is closed by one of them or when they end
   const job = {}, win = !sheet.hidden && (!btn || sbox.contains(btn)) ? S.win || (S.win = new Set()) : null; win?.add(job);
   bs.forEach(b => { b.disabled = true; }); S.saving = true; S.jobs = (S.jobs || 0) + 1; const a = btn?.dataset?.a || ''; WORKS.push(a);
-  try { return await f(() => win?.delete(job)); } catch (e) { toast(errText(e), 1); if (e?.constructor !== Error || /bazani yangilash kerak/.test(e.message)) logErr(e, S.view); if (staleWin(e) && !e.keep) { closeSheet(); await load('orders', 'clients').catch(() => { }); render(); } } finally { S.saving = --S.jobs > 0; WORKS.splice(WORKS.indexOf(a), 1); win?.delete(job); bs.forEach(b => { b.disabled = false; }); }
+  try { return await f(() => win?.delete(job)); } catch (e) { toast(errText(e), 1); if (e?.constructor !== Error || /bazani yangilash kerak/.test(e.message)) logErr(e, S.view); if (staleWin(e) && !e.keep) { closeSheet(); await load('orders', 'clients', 'rets').catch(() => { }); render(); } } finally { S.saving = --S.jobs > 0; WORKS.splice(WORKS.indexOf(a), 1); win?.delete(job); bs.forEach(b => { b.disabled = false; }); }
 }
 
 /* ---------- GPS: real, or simulated in test mode ---------- */
@@ -947,11 +988,14 @@ function claimView() {
 }
 
 /* ---------- render ---------- */
+// the lists as the page on the screen shows them. The program may know more already: they are read again by themselves, and the page waits while something
+// is being typed or chosen on it. A button of the page that says to the base «this is what was seen» takes it from here (a window remembers its own: S.was)
+const SEEN = {};
 function render() {
   S.wkLate = false; S.netLate = false;
   for (const m of S.maps.splice(0)) { try { m.stop(); m.remove(); } catch (e) { } }
   menuRender();
-  const v = VIEWS[S.view]; main.innerHTML = v.html(); v.after?.(); fillPhotos().catch(() => { });
+  const v = VIEWS[S.view]; main.innerHTML = v.html(); Object.assign(SEEN, D); v.after?.(); fillPhotos().catch(() => { });
   netBar();
 }
 // on phones a table turns into cards: each cell is labelled with its column's name
@@ -1062,4 +1106,4 @@ changing({
   '#k_m': async t => { S.month = t.value; await load('pays', 'exps', 'hands', 'rep', 'plan', 'boxrep', 'moves', 'pnl', 'kpi', 'sal'); render(); },   // the month on screen: one for the money, the results and the salary
 });
 
-export { wHalf, okDrop, sb, place, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, write, wAnswer, wMine, wAgo, wTold, wWhen, wSum, wItems, wWho, wDay, wSome, wSame, noDup, sameN, NOANS, toast, ask, openSheet, closeSheet, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, fileSheet, NET, newer, MO, TMP, load, readIn, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, drawerClose, gpsLine, phRender, uploadPhoto };
+export { wHalf, okDrop, sb, place, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, write, wAnswer, wMine, wAgo, wTold, wWhen, wSum, wItems, wWho, wDay, wSome, wSame, wPick, wSaw, wasIn, wCell, wCells, noDup, sameN, NOANS, toast, ask, openSheet, closeSheet, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, fileSheet, NET, newer, MO, TMP, load, readIn, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, SEEN, drawerClose, gpsLine, phRender, uploadPhoto };

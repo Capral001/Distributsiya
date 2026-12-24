@@ -1,5 +1,5 @@
 import { $, esc, today, dFull, opts, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing } from './base.js';
-import { sb, isBoss, sName, cName, errText, noTbl, q, all, write, wDay, toast, ask, openSheet, closeSheet, shHead, busy, fileSheet, saved, ready, render } from './core.js';
+import { sb, isBoss, sName, cName, errText, noTbl, q, all, write, wPick, wDay, toast, ask, openSheet, closeSheet, shHead, busy, fileSheet, saved, ready, render } from './core.js';
 import { shopPick } from './clients.js';
 // equipment standing at a shop, on its card
 function eqOfShop(cid, give) {
@@ -67,11 +67,12 @@ async function eqXls(btn) {
 const eqT = e => [e.name, e.serial && '№ ' + e.serial].filter(Boolean).join(', '), eqS = x => ({ Nomi: x.name, 'Seriya raqami': (x.serial || '').trim(), Holati: [x.state, EQS[x.state]?.[1]], Izoh: x.note || '' });
 // where it stands now, and the words of its last move
 const eqL = x => [...(x.equipment_moves || [])].sort((a, b) => a.created_at < b.created_at ? 1 : -1)[0];
+const eqW = { t: 'Jihoz', tbl: 'equipment', rpc: 'equipment_save', lists: ['eq'], txt: eqT, see: x => ({ ...eqS(x), Qayerda: [x.client_id || '', x.client_id ? cName(x.client_id) : 'omborda'], Qachondan: wDay('since' in x ? x.since : x.date) }), open: id => eqSheet(id) };
 writes({
-  // its number goes with it already, but the base keeps it only after the task № 2б: till then one just like it is looked for in the list
-  eqnew: { guess: 1, t: 'Jihoz', tbl: 'equipment', rpc: 'equipment_save', lists: ['eq'], txt: eqT, see: x => ({ ...eqS(x), Qayerda: [x.client_id || '', x.client_id ? cName(x.client_id) : 'omborda'], Qachondan: wDay('since' in x ? x.since : x.date) }), open: id => eqSheet(id) },
-  eqfix: { step: 1, t: "Jihozni o'zgartirish", tbl: 'equipment', rpc: 'equipment_save', arg: w => ({ p: w.p }), lists: ['eq'], txt: eqT, see: eqS, open: id => eqSheet(id) },
-  eqmove: { step: 1, t: "Jihozni ko'chirish", tbl: 'equipment', sel: '*, equipment_moves(*)', rpc: 'equipment_move', arg: w => ({ eid: w.id, ...w.p }), lists: ['eq'], txt: eqT, at: x => eqL(x)?.created_at, who: x => eqL(x)?.created_by,
+  equip: { ...eqW, old: 'eqnew' },
+  eqnew: { ...eqW, guess: 1 },   // what dist-v38 sent and does not know the fate of; to be taken away in the next version
+  eqfix: { step: 1, t: "Jihozni o'zgartirish", tbl: 'equipment', rpc: 'equipment_save', arg: (w, old) => ({ p: { ...w.p, was: wPick(old, 'name serial state note') } }), lists: ['eq'], txt: eqT, see: eqS, open: id => eqSheet(id) },
+  eqmove: { step: 1, t: "Jihozni ko'chirish", tbl: 'equipment', sel: '*, equipment_moves(*)', rpc: 'equipment_move_was', arg: (w, old) => ({ eid: w.id, ...w.p, was: wPick(old, 'client_id since') }), lists: ['eq'], txt: eqT, at: x => eqL(x)?.created_at, who: x => eqL(x)?.created_by,
     see: x => 'cid' in x ? { Qayerda: [x.cid || '', x.cid ? cName(x.cid) : 'omborda'], Sana: wDay(x.d), Izoh: x.note || '' } : { Qayerda: [x.client_id || '', x.client_id ? cName(x.client_id) : 'omborda'], Sana: wDay(x.since), Izoh: x.equipment_moves ? eqL(x)?.note || '' : undefined }, open: id => eqSheet(id) },
   eqdel: { step: 1, gone: 1, t: "Jihozni o'chirish", tbl: 'equipment', rpc: 'equipment_delete', arg: w => ({ eid: w.id }), lists: ['eq'], of: [() => D.equip, eqT] },
 });
@@ -84,7 +85,7 @@ buttons({
     const name = $('#eq_n').value.trim(); if (!name) return toast('Jihoz nomini yozing', 1);
     const p = { id: id || null, name, serial: $('#eq_s').value.trim() || null, state: $('#eq_state').value, note: $('#eq_note').value.trim() || null };
     if (!id) { p.client_id = $('#eq_c').value || null; p.date = $('#eq_d').value || null; }
-    await write(id ? 'eqfix' : 'eqnew', { ...(id ? { id, old: S.was } : {}), c: p.client_id, p }, async () => { closeSheet(); toast(id ? 'Saqlandi' : "Jihoz qo'shildi"); await saved('eq'); render(); });
+    await write(id ? 'eqfix' : 'equip', { ...(id ? { id, old: S.was } : {}), c: p.client_id, p }, async () => { closeSheet(); toast(id ? 'Saqlandi' : "Jihoz qo'shildi"); await saved('eq'); render(); });
   }),
   eqMove: (id, b) => busy(b, async () => {
     const v = $('#eq_c').value; if (!v) return toast(D.equip.find(e => e.id === id)?.client_id ? "Qayerga ko'chirishni tanlang" : "Do'konni qidirib tanlang", 1);

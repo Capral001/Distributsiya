@@ -1,5 +1,5 @@
 import { $, esc, fm, fmi, amt, sum, ymd, today, tkDay, addDays, dFull, hm, tm, dayRange, opts, RL, monthName, monthSel, rate, S, D, HAS, rsn, M, VIEWS, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, isBoss, sName, cName, cAddr, hasLL, km, ymap, errText, noTbl, q, all, write, wSum, wWho, wDay, wSome, toast, ask, openSheet, closeSheet, shHead, busy, fillPhotos, lmap, pin, debtOf, isClosed, closedNote, MO, load, saved, ready, netDraw, render } from './core.js';
+import { sb, isBoss, sName, cName, cAddr, hasLL, km, ymap, errText, noTbl, q, all, write, wPick, wSum, wWho, wDay, wSome, toast, ask, openSheet, closeSheet, shHead, busy, fillPhotos, lmap, pin, debtOf, isClosed, closedNote, MO, load, saved, ready, netDraw, render, SEEN } from './core.js';
 import { vBadge, visitRow } from './orders.js';
 import { hasDepot, roadK } from './routes.js';
 import { onHand, delBtn, defBox, boxOpts, seeE, sumW } from './cash.js';
@@ -201,9 +201,10 @@ async function taskSave(id, btn) {
   await busy(btn, () => write(id ? 'taskfix' : 'task', { ...(id ? { id, old: S.was } : {}), c: who, p: row }, async (x, y, was) => { closeSheet(); if (!id || !was) toast(id ? 'Saqlandi' : `Vazifa berildi: ${sName(who)}`); await saved('tasks', 'kpi'); render(); }));
 }
 function taskDoneSheet(id) {
-  const t = D.tasks.find(x => x.id === id); if (!t) return;
+  const t = D.tasks.find(x => x.id === id);   // (the page may show as open what is not any more)
+  if (t?.status !== 'open') { render(); return toast(`Vazifa shu orada o'zgargan: ${t ? TST[t.status].toLowerCase() : "ro'yxatda yo'q"}. Ro'yxat yangilandi.`, 1); }
   openSheet(`${shHead(t.title)}<div class="sh-b"><label class="fld"><span>Natija (ixtiyoriy)</span><input id="td_note" placeholder="Masalan: 500 000 so'm undirildi"></label></div>
-    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="tDoneSave" data-id="${esc(id)}">Bajarildi</button></div>`);
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="tDoneSave" data-id="${esc(id)}">Bajarildi</button></div>`); S.was = t;
 }
 
 /* ---------- staff results (KPI) ---------- */
@@ -309,7 +310,7 @@ writes({
   task: { t: 'Vazifa', tbl: 'tasks', lists: ['tasks', 'kpi'], txt: taskT, see: seeT, open: id => taskSheet(id) },
   taskfix: { step: 1, t: "Vazifani o'zgartirish", tbl: 'tasks', lists: ['tasks', 'kpi'], txt: taskT, see: seeT, at: () => null, open: id => taskSheet(id) },
   taskst: { step: 1, t: 'Vazifa holati', tbl: 'tasks', lists: ['tasks', 'kpi'], cond: ['status'], txt: taskT, see: seeTs, at: x => x.done_at, who: () => null },
-  taskdone: { step: 1, t: 'Vazifa holati', tbl: 'tasks', lists: ['tasks', 'kpi'], rpc: 'task_done', arg: w => ({ tid: w.id, done: w.p.status === 'done', msg: w.p.done_note }), txt: t => t.title, see: seeTs, at: x => x.done_at, who: () => null },
+  taskdone: { step: 1, t: 'Vazifa holati', tbl: 'tasks', lists: ['tasks', 'kpi'], rpc: 'task_done_was', arg: (w, old) => ({ tid: w.id, done: w.p.status === 'done', msg: w.p.done_note, was: wPick(old, 'status done_note') }), txt: t => t.title, see: seeTs, at: x => x.done_at, who: () => null },
   taskdel: { step: 1, gone: 1, t: "Vazifani o'chirish", tbl: 'tasks', lists: ['tasks', 'kpi'], of: [() => D.tasks, taskT] },
   // an account: its login is one in the whole base, so there cannot be two. The login and the password are kept on no phone (here)
   staffnew: { step: 1, make: 1, on: 1, here: 1, t: 'Yangi xodim', tbl: 'staff', key: 'login', lists: ['staff'], part: 1, next: "Xodim qo'shilgan. Tugatish uchun «Saqlash»ni yana bosing.", fn: 'staff-admin', arg: w => ({ action: 'create', login: w.id, password: w.password, ...w.p }), at: x => x.created_at, who: () => null, txt: x => x.name,
@@ -373,8 +374,8 @@ buttons({
   tCancel: (id, b) => busy(b, () => write('taskst', { id, p: { status: 'cancelled', done_at: new Date().toISOString(), done_note: null }, old: S.was, ok: 'Bekor qilindi' })),
   tReopen: (id, b) => busy(b, () => write('taskst', { id, p: { status: 'open', done_at: null, done_note: null }, old: S.was, ok: 'Qayta ochildi' })),
   tDone: id => taskDoneSheet(id),
-  tDoneSave: (id, b) => busy(b, () => write('taskdone', { id, p: { status: 'done', done_note: $('#td_note').value.trim() || null }, old: D.tasks.find(x => x.id === id), ok: 'Bajarildi deb belgilandi' })),
-  tUndo: (id, b) => busy(b, () => write('taskdone', { id, p: { status: 'open', done_note: null }, old: D.tasks.find(x => x.id === id), ok: 'Bajarilmagan deb qaytarildi' })),
+  tDoneSave: (id, b) => busy(b, () => write('taskdone', { id, p: { status: 'done', done_note: $('#td_note').value.trim() || null }, old: S.was, ok: 'Bajarildi deb belgilandi' })),
+  tUndo: (id, b) => busy(b, () => write('taskdone', { id, p: { status: 'open', done_note: null }, old: SEEN.tasks.find(x => x.id === id), ok: 'Bajarilmagan deb qaytarildi' })),
   // salary
   salRule: id => salRuleSheet(id),
   salRuleSave: (id, b) => salRuleSave(id, b),

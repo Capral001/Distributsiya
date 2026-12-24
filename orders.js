@@ -125,6 +125,8 @@ VIEWS.buyurtma = {
     }
     const f = S.f.o, l = ordersF(), act = l.filter(o => o.status !== 'cancelled'), shown = l.slice(0, 400);
     const sv = S.role === 'supervisor';
+    // whose each ticked order was when its row was last on the screen (oAssign): one that a filter or the map hides keeps what was shown
+    const drs = new Map(f.map ? [] : shown.map(o => [o.id, o.driver_id ?? null])); S.selDr = new Map([...S.sel].filter(id => drs.has(id) || S.selDr.has(id)).map(id => [id, (drs.has(id) ? drs : S.selDr).get(id)]));
     return `<div class="vh"><h1>Buyurtmalar</h1>${sv ? '' : '<button class="btn pri" data-a="oNew">+ Yangi buyurtma</button>'}</div>${sv ? '' : reqsHtml() + lowStock()}
       <div class="tools${f.open ? '' : ' folded'}"><div class="seg" role="group" aria-label="Davr">${[['today', 'Bugun'], ['yest', 'Kecha'], ['week', 'Shu hafta'], ['month', 'Shu oy']].map(([k, t]) => `<button data-a="oRange" data-id="${k}" class="${f.r === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <button class="btn ftog" data-a="oFold" aria-expanded="${f.open ? 'true' : 'false'}">${f.open ? 'Filtrlarni yopish' : 'Filtrlar'}${[!f.r, f.st, f.ag, f.dr].filter(Boolean).length ? ` · ${[!f.r, f.st, f.ag, f.dr].filter(Boolean).length}` : ''}</button>
@@ -381,6 +383,7 @@ async function dSave(btn) {
   const over = isBoss() ? null : items.find(i => i.qty > (+itemsOf(d.o).find(x => x.product_id === i.product_id)?.qty || 0));
   if (over) return toast(`«${pShort(over.product_id)}»: buyurtmada ${fm(+itemsOf(d.o).find(x => x.product_id === over.product_id)?.qty || 0)} ta. Ko'prog'iga yangi buyurtma yozing`, 1);
   if (Object.values(pays).some(v => v < 0)) return toast("To'lov manfiy bo'lishi mumkin emas", 1);
+  if (items.some(i => i.qty < 0)) return toast("Miqdor manfiy bo'lishi mumkin emas", 1);
   await busy(btn, async () => {
     const p = { id: o.id, seen: d.o.updated_at || d.o.created_at, items: items.map(i => ({ product_id: i.product_id, qty: i.qty })), pays, note: $('#o_note').value.trim(), visit_id: d.visit, ...(np ? { nophoto_reason: np } : {}) };
     await write('dlv', { id: o.id, c: o.client_id, s: pays.cash + pays.transfer + pays.click, p, prep: async (id, k) => {
@@ -399,11 +402,11 @@ async function dSave(btn) {
 }
 function cancelSheet(id) {
   const o = D.orders.find(x => x.id === id); S.onClose?.(); S.onClose = null;
-  openSheet(`${shHead('Buyurtmani bekor qilish')}<div class="sh-b"><p style="margin:0"><b>${esc(cName(o.client_id))}</b> · ${esc(o.no)} · ${fm(o.total)} so'm</p>
+  openSheet(`${shHead('Buyurtmani bekor qilish')}<div class="sh-b"><p style="margin:0"><b>${esc(cName(o.client_id))}</b> · ${esc(o.no)} · ${fm(o.total)} so'm ${badge(o.status)}</p>
     ${o.status === 'delivered' ? `<p class="note" style="margin:0">Yetkazilgan buyurtma bekor qilinsa, mollar omborga qaytgan hisoblanadi va do'kon qarzi kamayadi; olingan to'lovlar qoladi. Faqat xato yozilgan bo'lsa bekor qiling; mol qaytsa — «Qaytarish» yozing.</p>` : ''}
     <label class="fld"><span>Sababi</span><select id="cr">${opts(rsn('cancel').map(x => [x, x]), rsn('cancel')[0])}</select></label>
     <label class="fld"><span>Izoh</span><textarea id="crn" rows="2"></textarea></label></div>
-    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Ortga</button><button class="btn pri" data-a="oCancelSave" data-id="${esc(o.id)}">Bekor qilish</button></div>`);
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Ortga</button><button class="btn pri" data-a="oCancelSave" data-id="${esc(o.id)}">Bekor qilish</button></div>`); S.was = o;
 }
 
 /* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
@@ -427,6 +430,10 @@ function seeO(x, p) {
   if (row || x.status) { const to = y => y.status === 'new' && y.driver_id ? 'confirmed' : y.status, s = row && p?.status && x.updated_by && x.updated_by !== S.me.id && RANK[x.status] > RANK[to(p)] ? to(p) : to(x); o.Holat = [s, ST[s] || s]; }
   return o;
 }
+// a driver is given to several orders, and the base has refused: those another person has given meanwhile (and the one the base names, if the list was not read again).
+// None is written, and it is said which of them are whose now
+const givenOf = (e, p) => /-buyurtmaning dostavshigi o'zgargan/.test(e.message) ? D.orders.filter(o => o.id in p.was && ((o.driver_id ?? null) !== p.was[o.id] && o.driver_id !== p.drv || e.message.startsWith(o.no + '-'))) : [];
+const givenTxt = (l, p) => { const n = p.ids.length - l.length; return `Dostavshigi shu orada o'zgargan: ${l.slice(0, 5).map(o => `№ ${o.no} (${cName(o.client_id)}), hozir — ${(o.driver_id ?? null) === p.was[o.id] ? "kimdaligi noma'lum, ro'yxat o'qilmadi" : o.driver_id ? sName(o.driver_id) : 'dostavshiksiz'}`).join('; ')}${l.length > 5 ? ` va yana ${l.length - 5} ta` : ''}. Hech biri yozilmadi${n > 0 ? `: qolgan ${n} tasi uchun yana bosing` : ''}.`; };
 const orderTxt = o => [cName(o.client_id), o.no, wSum(o.total)].filter(Boolean).join(', ');
 // brought to what is typed now, as a change of the order that is there. write() asks for it only when a person has pressed, and only
 // when the order holds exactly what this window itself sent: this is the version he saw. Changed since — not even then
@@ -453,11 +460,12 @@ writes({
   dphoto: { t: 'Topshirish rasmi', tbl: 'visits', lists: ['visits'], quiet: true, part: 'Bu — topshirish rasmi; yetkazish hali yozilmagan. ', next: 'Topshirish rasmi yozilgan. Endi «Yetkazildi»ni yana bosing.', about: (v, w) => v.order_id === w.p.order_id, see: x => ({ Buyurtma: x.order_id }), at: v => v.at, fix: "Rasm boshqa buyurtmaga tegishli: oynani yopib, qaytadan oching." },
   visit: { t: 'Tashrif', tbl: 'visits', lists: ['visits'], txt: v => [cName(v.client_id), v.result].filter(Boolean).join(', '), see: x => ({ Natija: x.result || '', Izoh: x.note || '' }), at: v => v.at, fix: "Saqlangan tashrif o'zgartirilmaydi. Xato bo'lsa, ofisga ayting." },
   // what is done to an order that is there
-  ocancel: { ...ordW, t: 'Buyurtmani bekor qilish', lists: ['orders', 'stock', 'debts'], arg: w => ({ oid: w.id, st: 'cancelled', reason: w.p.reason }), act: o => o.status === 'cancelled', see: x => ({ Sababi: (x.status ? x.cancel_reason : x.reason) || '' }) },
+  ocancel: { ...ordW, rpc: 'set_order_status_was', t: 'Buyurtmani bekor qilish', lists: ['orders', 'stock', 'debts'], arg: (w, old) => ({ oid: w.id, st: 'cancelled', reason: w.p.reason, was: old?.status ?? null }), act: o => o.status === 'cancelled',
+    says: (e, x, w) => x && w.old && x.status !== w.old.status ? `Buyurtma holati shu orada o'zgargan. Bazada — ${ST[x.status] || x.status}. Bekor qilinmadi: oynani yopib, qayta oching.` : '', see: x => ({ Sababi: (x.status ? x.cancel_reason : x.reason) || '' }) },
   oonway: { ...ordW, t: "«Yo'lda» deb belgilash", lists: ['orders', 'stock'], arg: w => ({ oid: w.id, st: 'onway' }), act: o => o.status === 'onway' || o.status === 'delivered' },
   odel: { step: 1, gone: 1, t: "Buyurtmani o'chirish", tbl: 'orders', lists: ['orders', 'debts', 'stock'], of: [() => D.orders, orderTxt] },
-  // a driver given to several orders: the same thing sent again changes nothing
-  oassign: { step: 1, free: 1, t: 'Dostavshikka biriktirish', rpc: 'assign_driver', arg: w => w.p, lists: ['orders'] },
+  // a driver given to several orders (was: whose each of them was): the same thing sent again changes nothing
+  oassign: { step: 1, free: 1, t: 'Dostavshikka biriktirish', rpc: 'assign_driver_was', arg: w => w.p, lists: ['orders'], says: (e, x, w) => { const l = w.given = givenOf(e, w.p); return l.length ? givenTxt(l, w.p) : ''; } },
 });
 buttons({
   ckOpen: () => ckOpen(),
@@ -487,11 +495,14 @@ buttons({
   oSel(id) { S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); render(); },
   oSelAll() { const ids = ordersF().slice(0, 400).filter(o => ACTIVE.includes(o.status)).map(o => o.id), all = ids.every(i => S.sel.has(i)); ids.forEach(i => all ? S.sel.delete(i) : S.sel.add(i)); render(); },
   oSelClear() { S.sel.clear(); render(); },
-  oAssign: (id, b) => busy(b, async () => { const dr = $('#bk_dr').value; if (!dr) return toast('Dostavshikni tanlang', 1); await write('oassign', { id: dr, c: dr, p: { ids: [...S.sel], drv: dr } }, async (id, n) => { S.sel.clear(); toast(`${n} ta buyurtma ${sName(dr)}ga biriktirildi`); await saved('orders'); render(); }); }),
+  oAssign: (id, b) => busy(b, async () => { const dr = $('#bk_dr').value; if (!dr) return toast('Dostavshikni tanlang', 1);
+    const w = { id: dr, c: dr, p: { ids: [...S.sel], drv: dr, was: Object.fromEntries(S.selDr) } };
+    try { await write('oassign', w, async (id, n) => { S.sel.clear(); toast(`${n} ta buyurtma ${sName(dr)}ga biriktirildi`); await saved('orders'); render(); }); }
+    catch (e) { if (w.given?.length) { w.given.forEach(o => S.sel.delete(o.id)); render(); const s = $('#bk_dr'); if (s) s.value = dr; } throw e; } }),   // those are ticked no more, the rest and the driver stay chosen: pressed again, they are given
   oDel: (id, b) => busy(b, async () => { const o = D.orders.find(x => x.id === id); if (!(await ask(`${o.no} buyurtma butunlay o'chirilsinmi? Buni qaytarib bo'lmaydi.`))) return; await write('odel', { id, c: o.client_id, s: o.total, ok: "O'chirildi" }); }),
   oCancel: id => cancelSheet(id),
   oCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': '); const o = D.orders.find(x => x.id === id);
-    await write('ocancel', { id, c: o?.client_id, s: o?.total, p: { reason: r }, ok: 'Buyurtma bekor qilindi' }, async () => { tmpOrder({ ...o, status: 'cancelled', cancel_reason: r }); closeSheet(); render(); await saved('orders', 'stock', 'debts'); render(); }); }),
+    await write('ocancel', { id, c: o?.client_id, s: o?.total, p: { reason: r }, old: S.was, ok: 'Buyurtma bekor qilindi' }, async () => { tmpOrder({ ...o, status: 'cancelled', cancel_reason: r }); closeSheet(); render(); await saved('orders', 'stock', 'debts'); render(); }); }),
   oOnway: (id, b) => busy(b, async () => { const o = D.orders.find(x => x.id === id);
     await write('oonway', { id, c: o?.client_id, s: o?.total }, async (x, row) => { tmpOrder({ ...o, status: row?.status || 'onway' }); render(); await saved('orders', 'stock'); render(); }); }),
   dTab(id) { S.f.d.tab = id; render(); },

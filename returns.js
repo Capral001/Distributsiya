@@ -107,7 +107,7 @@ function rtCancelSheet(id) {
       : `<p class="note red" style="margin:0">Bu qaytarish qabul qilingan: bekor qilinsa, do'kon qarzi va ombor qoldig'i avvalgi holiga qaytadi.</p>`}
     <label class="fld"><span>Sababi</span><select id="cr">${opts(rsn('cancel').map(x => [x, x]), rsn('cancel')[0])}</select></label>
     <label class="fld"><span>Izoh</span><textarea id="crn" rows="2"></textarea></label></div>
-    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Ortga</button><button class="btn pri" data-a="rtCancelSave" data-id="${esc(r.id)}">Bekor qilish</button></div>`);
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Ortga</button><button class="btn pri" data-a="rtCancelSave" data-id="${esc(r.id)}">Bekor qilish</button></div>`); S.was = r;
 }
 
 /* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
@@ -120,12 +120,13 @@ const retTxt = r => [cName(r.client_id), r.no, +r.total ? wSum(r.total) : ''].fi
 const retW = { rpc: 'save_return', tbl: 'returns', sel: '*, return_items(*)', lists: ['rets', 'debts', 'stock', 'rep', 'rpend', 'rstock'], see: seeR, txt: retTxt, open: id => retSheet(id) };
 writes({
   ret: { ...retW, t: 'Qaytarish', twin: w => D.rets.find(r => r.client_id === w.p.client_id && r.kind === w.p.kind && r.status !== 'cancelled' && tkDay(r.created_at) === today() && bagR(r.return_items) === bagR(w.p.items)) },
-  // a waiting return changed or taken back: the server does not compare its version (task № 2б), so the window does it itself
-  // before it sends again; mine is what holds what this window sent, whoever's name is on it
-  retfix: { ...retW, t: 'Qaytarish', arg: w => ({ p: w.p }), at: r => r.done_at || r.updated_at || r.created_at, act: () => true },
-  retfin: { ...retW, t: 'Qaytgan mollarni olish', rpc: 'finish_return', arg: w => ({ p: w.p }), at: r => r.done_at, act: r => r.status === 'done', open: null, fix: "Xato bo'lsa, ofisga ayting.",
+  // a waiting return changed or taken back: with the version this window showed (the base refuses an older one); mine is what holds what this
+  // window sent, whoever's name is on it
+  retfix: { ...retW, t: 'Qaytarish', arg: w => ({ p: { ...w.p, seen: w.seen } }), at: r => r.done_at || r.updated_at || r.created_at, act: () => true },
+  retfin: { ...retW, t: 'Qaytgan mollarni olish', rpc: 'finish_return', arg: w => ({ p: { ...w.p, seen: w.seen } }), at: r => r.done_at, act: r => r.status === 'done', open: null, fix: "Xato bo'lsa, ofisga ayting.",
     see: x => ({ Mahsulotlar: wItems(x.items || x.return_items), Izoh: x.note || undefined }) },
-  rcancel: { step: 1, t: 'Qaytarishni bekor qilish', tbl: 'returns', rpc: 'cancel_return', arg: w => ({ rid: w.id, reason: w.p.reason }), lists: ['rets', 'debts', 'stock', 'rep'], act: r => r.status === 'cancelled', txt: retTxt, see: x => ({ Sababi: (x.status ? x.cancel_reason : x.reason) || '' }) },
+  rcancel: { step: 1, t: 'Qaytarishni bekor qilish', tbl: 'returns', rpc: 'cancel_return_was', arg: (w, old) => ({ rid: w.id, reason: w.p.reason, was: old?.status ?? null }), lists: ['rets', 'debts', 'stock', 'rep'], act: r => r.status === 'cancelled',
+    says: (e, x, w) => x && w.old && x.status !== w.old.status ? `Qaytarish holati shu orada o'zgargan. Bazada — ${RST[x.status] || x.status}. Bekor qilinmadi: oynani yopib, qayta oching.` : '', txt: retTxt, see: x => ({ Sababi: (x.status ? x.cancel_reason : x.reason) || '' }) },
 });
 buttons({
   // returns
@@ -137,7 +138,7 @@ buttons({
   rtCancel: id => rtCancelSheet(id),
   rtCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': ');
     const x = D.rets.find(y => y.id === id);
-    await write('rcancel', { id, c: x?.client_id, s: x?.total, p: { reason: r }, ok: 'Qaytarish bekor qilindi' }, async () => { closeSheet(); await saved('rets', 'debts', 'stock', 'rep', ...(HAS.qb ? ['rpend', 'rstock'] : [])); render(); }); }),
+    await write('rcancel', { id, c: x?.client_id, s: x?.total, p: { reason: r }, old: S.was, ok: 'Qaytarish bekor qilindi' }, async () => { closeSheet(); await saved('rets', 'debts', 'stock', 'rep', ...(HAS.qb ? ['rpend', 'rstock'] : [])); render(); }); }),
   cRet: id => retSheet('', { client_id: id }),
   oRet: id => retSheet('', { order_id: id }),
 });

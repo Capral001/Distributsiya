@@ -1,5 +1,5 @@
 import { $, $$, esc, fm, sum, today, tkDay, dFull, hm, tm, ago, dayRange, opts, RL, DAYS, DAYN, isoDay, daysTxt, S, D, HAS, M, VIEWS, WRITE, buttons, writes, loaders, typing, changing } from './base.js';
-import { sb, logErr, sheet, sbox, isBoss, sName, cName, isMine, cAddr, cDays, hasLL, depot, km, distM, ymap, errText, noTbl, q, all, write, wAgo, wSame, wSome, wWhen, NOANS, toast, ask, openSheet, closeSheet, shHead, busy, lmap, pin, debtOf, staffBy, load, saved, ready, netDraw, render } from './core.js';
+import { sb, logErr, sheet, sbox, isBoss, sName, cName, isMine, cAddr, cDays, hasLL, depot, km, distM, ymap, errText, noTbl, q, all, write, wAgo, wSame, wSome, wPick, wCell, wCells, wWhen, NOANS, toast, ask, openSheet, closeSheet, shHead, busy, lmap, pin, debtOf, staffBy, load, saved, ready, netDraw, render, SEEN } from './core.js';
 import { shpOpen, clientSheet } from './clients.js';
 import { ckOpen, telA, orderSheet } from './orders.js';
 import { tgBadge } from './settings.js';
@@ -72,12 +72,14 @@ function makeRoute(did, keep = null) {
 // fresh: the office lets go of its order by hand and makes the way shortest again; hold: keep today's order (a shop's
 // time was just set: only that shop moves, new ones are put in) without marking it as set by hand.
 // Every saving says which version of the route it changes (rev): when another phone changed it meanwhile, the route is
-// loaded again and made once more from what is saved
+// loaded again and made once more from what is saved; but an order set by hand that nobody here has seen is not let go of
+// (fresh: the stops as the page showed them)
 async function saveRoute(did, quiet = false, fresh = false, hold = false) {
   for (let n = 0; ; n++) {
     await load('routes', 'pins');   // the office may have just set the order or a time on another phone: start from what is saved
     const r0 = routeOf(did), man = !fresh && !!r0?.manual, keep = man || (hold && r0) ? r0.stops : null, r = makeRoute(did, keep);
     if (!r.stops.length) { if (!quiet) toast(`${sName(did)}: faol buyurtma yoki qaytarish yo'q`); return false; }
+    if (fresh && String(r0?.stops) !== String(fresh)) return rtNew(did);
     try {
       // made again from what is saved, it is the same route: pressed again after a lost answer it does no harm (quiet: what called it says what came of it)
       if (!(await write('route', { id: did, c: did, hush: quiet, p: { date: r.date, driver_id: did, stops: r.stops, km: r.km, ...(HAS.pin !== false ? { rev: (r0?.rev ?? 0) + 1, ...(isBoss() ? { manual: man } : {}) } : {}) } }, () => { }))) return false;
@@ -86,6 +88,9 @@ async function saveRoute(did, quiet = false, fresh = false, hold = false) {
     return true;
   }
 }
+// the stops as the page shows them; the order is another one by now: it is shown, and the person decides again
+const rtSeen = did => SEEN.routes.find(r => r.driver_id === did)?.stops || [];
+const rtNew = did => { render(); toast(`${sName(did)}: marshrut tartibi shu orada o'zgargan. Yangisi ko'rsatildi: ko'rib chiqib, kerak bo'lsa yana bosing.`, 1, 9e3); return false; };
 const routeRace = e => /boshqa telefonda o'zgardi/.test(e?.message || '');
 // shops of the driver's jobs (orders to take, goods to take back, debts to collect) in route order; several jobs at
 // one shop are one stop; shops added after the route was made come last, without a number
@@ -132,7 +137,7 @@ const routeList = did => {
 // the office moves a stop one place up or down among the numbered stops of its kind (and hour); the route keeps that
 // order. A route changed meanwhile on another phone is shown again, not overwritten
 async function rtMove(key, dir) {
-  const [did, cid] = key.split('|');
+  const [did, cid] = key.split('|'), seen = rtSeen(did);
   // moved before and never answered: if that has arrived, moving again would move it one place more
   for await (const x of wAgo(e => e.id === 'rtmove:' + did)) {
     if (x.lost || x.hid) return;
@@ -140,6 +145,7 @@ async function rtMove(key, dir) {
   }
   await load('routes', 'pins'); const r = routeOf(did); if (!r) return render();
   const num = routeStops(did).filter(s => s.n), i = num.findIndex(s => s.id === cid), j = i + dir;
+  const l = seen.filter(id => num.some(s => s.id === id)); if (l[l.indexOf(cid) + dir] !== num[j]?.id) return rtNew(did);   // beside it stands another one than on the screen
   if (i < 0 || j < 0 || j >= num.length) return render();
   if (!pinSame(num[j].id, cid)) { render(); return toast("Vaqti belgilangan do'kon vaqti bo'yicha turadi: uni «Vaqt» bilan o'zgartiring"); }
   const st = r.stops.slice(), a = st.indexOf(cid), b = st.indexOf(num[j].id); [st[a], st[b]] = [st[b], st[a]];
@@ -154,12 +160,14 @@ function pinSheet(key) {
     <div class="row2"><label class="fld"><span>Qachon</span><select id="pn_m">${opts([['', "Vaqt yo'q"], ['after', '… dan keyin'], ['before', '… gacha']], p?.mode || '')}</select></label>
     <label class="fld"><span>Soat</span><input id="pn_t" type="time" value="${esc(String(p?.at || '').slice(0, 5))}"></label></div>
     <label class="fld"><span>Dostavshikka izoh</span><input id="pn_n" maxlength="200" value="${esc(p?.note || '')}" placeholder="Mas'ul kechqurun bo'ladi"></label></div>
-    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="rtPinSave" data-id="${esc(key)}">Saqlash</button></div>`);
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="rtPinSave" data-id="${esc(key)}">Saqlash</button></div>`); S.was = p || null;
 }
 async function pinSave(key) {
   const [did, cid] = key.split('|'), m = $('#pn_m').value, t = $('#pn_t').value, n = $('#pn_n').value.trim();
   if (m && !/^\d\d:\d\d/.test(t)) { $('#pn_t').focus(); return toast('Soatni yozing', 1); }
-  if (!(await write('pin', { id: cid, c: cid, p: m ? { date: today(), client_id: cid, mode: m, at: t, note: n || null } : null }, () => { }))) return;
+  let now = null; if (!(await write('pin', { id: cid, c: cid, p: { key: { date: today(), client_id: cid }, was: wPick(S.was, 'mode at note'), now: m ? { mode: m, at: t.length === 5 ? t + ':00' : t, note: n || null } : null } }, (id, r) => { now = r[0]; }))) return;
+  // another person has set it meanwhile: not written over, and the next press goes over what is said here
+  if (!now.ok) { S.was = now.row; load('pins').then(netDraw, () => { }); return toast(`${cName(cid)}: vaqti shu orada o'zgargan. Bazada — ${now.row ? [pinTxt(now.row), now.row.note].filter(Boolean).join(', ') : "vaqt yo'q"}. Sizniki saqlanmadi: uning ustidan yozish uchun yana bosing.`, 1, 12e3); }
   closeSheet();
   // the time is written: if the routes cannot be made again now, that is said by itself, not as «try again»
   let ok = await saved('pins', 'routes');
@@ -210,7 +218,7 @@ async function splitSave(btn) {
     // given driver by driver: broken off in the middle, it says how many are given already; pressed again, it gives the rest
     let n = 0; const all = sum(g, l => l.length), said = () => n ? `${all} ta buyurtmadan ${n} tasi biriktirildi (${dids.filter((d, i) => g[i].done).map(sName).join(', ')}). ` : '';
     for (let i = 0; i < dids.length; i++) if (g[i].length) {
-      try { if (!(await write('oassign', { id: dids[i], c: dids[i], p: { ids: g[i], drv: dids[i] }, part: said() }, (x, k) => { n += k; g[i].done = 1; }))) { if (n) load('orders').then(netDraw, () => { }); return; } }
+      try { if (!(await write('oassign', { id: dids[i], c: dids[i], p: { ids: g[i], drv: dids[i], was: Object.fromEntries(g[i].map(x => [x, null])) }, part: said() }, (x, k) => { n += k; g[i].done = 1; }))) { if (n) load('orders').then(netDraw, () => { }); return; } }
       catch (e) { if (!n) throw e; load('orders').then(netDraw, () => { }); throw new Error(`${said()}Qolgani biriktirilmadi: ${errText(e)}`); }
     }
     // the orders are given to the drivers: if the routes cannot be made now, that is said by itself, not as «try again»
@@ -299,7 +307,7 @@ const wkMay = aid => isBoss() || (S.role === 'supervisor' && M.staff.get(aid)?.s
 const wkSame = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const wkDays = l => [...new Set((l || []).map(Number))].filter(d => d >= 1 && d <= 7).sort((a, b) => a - b);
 // an agent's shops: f 1 he is its agent (its visit_days), 2 its second agent (visit_days2)
-const wkShops = aid => D.clients.filter(c => c.active !== false && !c.merged_into && (c.agent_id === aid || c.agent2_id === aid)).map(c => {
+const wkShops = (aid, l = D.clients) => l.filter(c => c.active !== false && !c.merged_into && (c.agent_id === aid || c.agent2_id === aid)).map(c => {
   const f = c.agent_id === aid ? 1 : 2; return { c, id: c.id, f, cur: wkDays(f === 1 ? c.visit_days : c.visit_days2), ll: hasLL(c) ? llOf(c) : null };
 });
 // m more visits spread so that the days come out as equal as they can: each to the day that has the fewest so far
@@ -451,7 +459,7 @@ VIEWS.hafta = {
   },
 };
 // a shop's new days, made over the days now on screen
-function wkSet(id, d) { const w = wkS(), s = wkShops(w.aid).find(x => x.id === id); if (!s || w.saving) return; d = wkDays(d); if (wkSame(d, s.cur)) w.edit.delete(id); else w.edit.set(id, { d, base: s.cur }); }
+function wkSet(id, d) { const w = wkS(), s = wkShops(w.aid, SEEN.clients).find(x => x.id === id); if (!s || w.saving) return; d = wkDays(d); if (wkSame(d, s.cur)) w.edit.delete(id); else w.edit.set(id, { d, base: s.cur }); }   // (over the days that stand on the page)
 function wkDaysSheet(id) {
   const w = wkS(), s = wkShops(w.aid).find(x => x.id === id); if (!s || !wkMay(w.aid) || w.saving) return;
   const cur = wkNd(w, s);
@@ -671,10 +679,9 @@ function yolHtml(r, k) {
 const wkL = l => [l.map(x => [x.id || x.c, [...(x.days || x.a)].sort()]).sort((a, b) => a[0] < b[0] ? -1 : 1), `${l.length} ta do'kon`];
 const stL = l => [l || [], `${(l || []).slice(0, 4).map(cName).join(' → ')}${(l || []).length > 4 ? ' → …' : ''}`];
 writes({
-  // sent again they do no harm: a route is made again from what is saved, a shop's time for today is the same time
+  // sent again they do no harm: a route is made again from what is saved, a shop's time for today is the same time (written only over the one that was seen)
   route: { step: 1, free: 1, t: 'Marshrut', lists: ['routes'], ops: ['upsert routes'], send: (k, w) => k.from('routes').upsert(w.p, { onConflict: 'date,driver_id' }) },
-  pin: { step: 1, free: 1, t: "Do'konga borish vaqti", lists: ['pins', 'routes'], ops: ['upsert stop_times', 'delete stop_times'],
-    send: (k, w) => w.p ? k.from('stop_times').upsert(w.p, { onConflict: 'date,client_id' }) : k.from('stop_times').delete().eq('date', today()).eq('client_id', w.id) },
+  pin: { step: 1, free: 1, t: "Do'konga borish vaqti", lists: ['pins', 'routes'], ops: ['insert stop_times', 'update stop_times', 'delete stop_times'], send: (k, w) => wCells([wCell(k, 'stop_times', w.p.key, w.p.was, w.p.now)]) },
   // a stop moved one place: what is sent is the order that is wanted, so that the same press never moves it twice
   rtmove: { step: 1, t: "Marshrut tartibi", lists: ['routes'], ops: ['update routes'], see: x => ({ Tartib: stL(x.stops) }), at: x => x.created_at, who: () => null,
     look: (id, w, e) => sb.from('routes').select('*').eq('date', tkDay(e.t)).eq('driver_id', id).maybeSingle(),
@@ -717,7 +724,7 @@ buttons({
   rtDown: (id, b) => busy(b, () => rtMove(id, 1)),
   rtPin: id => pinSheet(id),
   rtPinSave: (id, b) => busy(b, () => pinSave(id)),
-  rtFresh: (id, b) => busy(b, async () => { if (await saveRoute(id, false, true)) { await saved('routes'); render(); } }),
+  rtFresh: (id, b) => busy(b, async () => { if (await saveRoute(id, false, rtSeen(id))) { await saved('routes'); render(); } }),
   rtMap() { S.f.d.map = !S.f.d.map; render(); },
   rtSplit: () => splitSheet(),
   rtSplitSave: (id, b) => splitSave(b),
