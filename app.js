@@ -29,5 +29,5 @@ document.addEventListener('change', async e => { const t = e.target; return CHAN
 if ('serviceWorker' in navigator && !DEV && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 boot();
 // test mode only: switch user without reloading (a reload rebuilds the in-browser database)
-if (DEV) window.__app = { S, D, M, A, load, get sb() { return sb; }, get H() { return H; }, get EF() { return EF; }, hTables, efTables, debtOf,
+if (DEV) window.__app = { S, D, M, A, load, get sb() { return window.__sb; }, get H() { return H; }, get EF() { return EF; }, hTables, efTables, debtOf,
   async login(l, pw = '123456') { closeSheet(); track.stop(); $('#gps').hidden = true; const { data, error } = await sb.auth.signInWithPassword({ email: `${l}@${CFG.loginDomain}`, password: pw }); if (error) throw error; S.sel.clear(); await start(data.user); } };

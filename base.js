@@ -76,7 +76,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends, and stands at the bottom of the menu
-const VER = 'dist-v34';
+const VER = 'dist-v38';
 const NOREP = { sales: 0, n: 0, gross: null, exp: null, days: {}, prod: {}, ag: {}, ap: {}, pay: { cash: 0, transfer: 0, click: 0 }, paydays: {}, ret: 0, retn: 0, ret_ag: {} };
 const rsn = k => { const l = D.reasons.filter(r => r.kind === k && r.active).map(r => r.name); return l.length ? l : RSN0[k]; };
 D.rep = NOREP;
@@ -87,8 +87,24 @@ const VIEWS = {};
    A: its buttons (data-a on the screen); LOAD: its loaders (what load() reads); TYPED and CHANGED: its fields, by their selector, while
    something is typed in them and once they are changed; MONEY: its money fields, with «= 500 000 so'm» under them.
    Two equal names stop the program at the start, so that the tests find it: nothing is replaced silently. */
-const A = {}, LOAD = {}, TYPED = {}, CHANGED = {}, MONEY = {};
+const A = {}, LOAD = {}, TYPED = {}, CHANGED = {}, MONEY = {}, WRITE = {};   // WRITE: what a section writes, for core.js: write()
 const adder = (to, what) => { const names = new Set(); return more => { for (const k in more) { for (const n of k.split(', ')) { if (names.has(n)) throw new Error(`two ${what} have one name: ${n}`); names.add(n); } to[k] = more[k]; } }; };
-const buttons = adder(A, 'buttons'), loaders = adder(LOAD, 'loaders'), typing = adder(TYPED, 'fields (typing)'), changing = adder(CHANGED, 'fields (changing)'), addMoney = adder(MONEY, 'money fields'), moneyFields = l => addMoney({ [l]: true });
+const buttons = adder(A, 'buttons'), loaders = adder(LOAD, 'loaders'), typing = adder(TYPED, 'fields (typing)'), changing = adder(CHANGED, 'fields (changing)'), addMoney = adder(MONEY, 'money fields'), writes = adder(WRITE, 'kinds of writing'), moneyFields = l => addMoney({ [l]: true });
 
-export { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, pad, ymd, setSkew, tkNow, today, tkHm, tkDay, addDays, dFull, hm, tm, ago, fmDist, dayRange, opts, RL, NPR, npOf, RST, RK, DIST, DAYS, DAYN, isoDay, daysTxt, DEPOT, PM, EXP, monthName, shiftMonth, monthOpts, monthSel, dim, weekIx, WW, rate, DEV, S, D, HAS, VER, NOREP, rsn, M, VIEWS, A, LOAD, TYPED, CHANGED, MONEY, buttons, loaders, typing, changing, moneyFields };
+/* ---------- what may be asked of the database, and what may write to it (task № 2а of the CTO; the lock is in core.js) ----------
+   READS: the functions of the database that only read: each is «stable» or «immutable» there, so the base itself does not let it write
+   (checked by the tests). One is not: server_time is «volatile», since a clock gives another time at every asking; it writes nothing.
+   A new writing goes only through write() in core.js: its section describes its kind in writes({ … }), and that is all it does.
+   LATER: the places not moved there yet — none is left. STAY: the three that the core writes by itself, not on a person's press —
+   «file: function» → why, then exactly what it may write. The core takes the access by that name (byName) and can do nothing else with
+   it; a section has no name to take. These lists only get shorter. */
+const READS = Object.freeze(['archive_info', 'cash_on_hand', 'cashbox_balance', 'cashbox_report', 'client_act', 'client_debts', 'debt_aging', 'demo_info', 'drive_report', 'driver_shops', 'extra_report', 'has_owner', 'kpi_report',
+  'month_report', 'my_target', 'price_policy', 'promo_effect', 'promo_report', 'ret_pending', 'ret_report', 'ret_stock', 'salary_report', 'sales_report', 'server_time', 'shop_history', 'stock_levels',
+  'supplier_act', 'supplier_debts', 'task_shops', 'tekshiruv_qoidalar', 'tg_status', 'watch_info']);
+const frozen = l => Object.freeze(Object.assign(Object.create(null), Object.fromEntries(Object.entries(l).map(([k, v]) => [k, Object.freeze(v)]))));
+const LATER = frozen({});   // moved, every one of them (part 2 of the task)
+const STAY = frozen({
+  'core.js: logErr': ['the log of errors writes itself', 'log_error'], 'core.js: track': ['the GPS points write themselves', 'insert locations'], 'core.js: claimView': ['the first owner: the base takes one', 'claim_owner'],
+});
+
+export { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, pad, ymd, setSkew, tkNow, today, tkHm, tkDay, addDays, dFull, hm, tm, ago, fmDist, dayRange, opts, RL, NPR, npOf, RST, RK, DIST, DAYS, DAYN, isoDay, daysTxt, DEPOT, PM, EXP, monthName, shiftMonth, monthOpts, monthSel, dim, weekIx, WW, rate, DEV, S, D, HAS, VER, NOREP, rsn, M, VIEWS, A, LOAD, TYPED, CHANGED, MONEY, WRITE, READS, LATER, STAY, buttons, writes, loaders, typing, changing, moneyFields };

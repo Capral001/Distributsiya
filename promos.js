@@ -1,5 +1,5 @@
-import { $, $$, esc, fm, fmi, num, amt0, sum, today, addDays, dFull, tm, opts, RL, S, D, HAS, M, VIEWS, buttons, loaders, typing, changing } from './base.js';
-import { sb, sheet, sbox, isBoss, sName, cName, ptOf, priceOf, noTbl, q, all, toast, ask, openSheet, closeSheet, shHead, busy, saved, ready, render } from './core.js';
+import { $, $$, esc, fm, fmi, num, amt0, sum, today, addDays, dFull, tm, opts, RL, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing } from './base.js';
+import { sb, sheet, sbox, isBoss, sName, cName, ptOf, priceOf, noTbl, q, all, write, wWho, wDay, toast, ask, openSheet, closeSheet, shHead, busy, saved, ready, render } from './core.js';
 import { ST, pShort, itemsOf, orderSheet } from './orders.js';
 import { pc1, hiOf, cntBy, xulBox } from './reports.js';
 
@@ -271,6 +271,7 @@ function promoSheet(id, copy) {
     <label class="fld"><span>Izoh</span><textarea id="pm_note" rows="2"${dis}>${esc(p?.note || '')}</textarea></label>
     ${p && !copy ? `<p class="mut" style="font-size:13px;margin:0">Yozildi: ${tm(p.created_at)}${p.created_by ? ' · ' + esc(sName(p.created_by)) : ''}${p.updated_at ? `<br>O'zgartirildi: ${tm(p.updated_at)}${p.updated_by ? ' · ' + esc(sName(p.updated_by)) : ''}` : ''}</p>` : ''}
   </div><div class="sh-f"><span class="tot"></span>${p && !copy && S.role === 'rahbar' ? `<button class="btn danger" data-a="pmDel" data-id="${esc(p.id)}">O'chirish</button>` : ''}${p && !copy && ed ? `<button class="btn" data-a="pmCopy" data-id="${esc(p.id)}" title="Shu aksiyadan yangisini yasash">Nusxa olish</button>` : ''}<button class="btn" data-a="close">${ed ? 'Bekor' : 'Yopish'}</button>${ed ? `<button class="btn pri" data-a="pmSave" data-id="${esc(sid || '')}">Saqlash</button>` : ''}</div>`);
+  if (sid) S.was = p;
   pmKind();
 }
 function pmKind() {
@@ -303,11 +304,11 @@ async function pmSave(id, btn) {
   if (!p.name) return toast('Aksiya nomini yozing', 1);
   if (k !== 'pct') { p.pct = null; p.min_qty = null; } else { p.step = p.gift_qty = p.max_gift = null; p.gift_product = null; }
   if (k === 'sum') p.min_price = null;
-  await busy(btn, async () => { await q(sb.rpc('promo_save', { p })); closeSheet(); toast('Aksiya saqlandi'); await saved('promo'); render(); });
+  await busy(btn, () => write(id ? 'pmfix' : 'pmnew', { ...(id ? { id, old: S.was } : {}), p }, async () => { closeSheet(); toast('Aksiya saqlandi'); await saved('promo'); render(); }));
 }
 async function pmDel(id, btn) {
   const p = D.promos.find(x => x.id === id); if (!p || !(await ask(`«${p.name}» aksiyasi o'chirilsinmi? Buyurtmalarda berilgan bo'lsa, o'chirib bo'lmaydi: uni to'xtating (Faol belgisini oling).`))) return;
-  await busy(btn, async () => { await q(sb.rpc('promo_delete', { pid: id })); closeSheet(); toast("Aksiya o'chirildi"); await saved('promo'); render(); });
+  await busy(btn, () => write('pmdel', { id, ok: "Aksiya o'chirildi" }));
 }
 
 // permissions: given ahead, until a date, with a reason; once given only the owner changes or deletes one
@@ -327,7 +328,7 @@ function grantSheet(id) {
       <p class="mut" style="font-size:13px;margin:0">Bergan: ${esc(sName(g.created_by))} · ${tm(g.created_at)}${g.updated_at ? `<br>O'zgartirdi: ${esc(sName(g.updated_by))} · ${tm(g.updated_at)}` : ''}${g.parent_id ? '<br>Supervayzerga berilgan ruxsat asosida' : ''}</p>
       ${own ? '' : '<p class="note" style="margin:0">Berilgan ruxsatni faqat rahbar o\'zgartiradi yoki o\'chiradi.</p>'}
     </div><div class="sh-f"><span class="tot"></span>${own ? `<button class="btn danger" data-a="grDel" data-id="${esc(g.id)}">O'chirish</button>` : ''}<button class="btn" data-a="close">${own ? 'Bekor' : 'Yopish'}</button>${own ? `<button class="btn pri" data-a="grSave" data-id="${esc(g.id)}">Saqlash</button>` : ''}</div>`);
-    return;
+    S.was = g; return;
   }
   const sv = S.role === 'supervisor', who = D.staff.filter(s => s.active && (sv ? s.role === 'agent' && s.supervisor_id === S.me.id : s.role === 'supervisor' || s.role === 'agent'));
   if (!who.length) return toast(sv ? "Sizga hali agent biriktirilmagan" : "Supervayzer yoki agent yo'q", 1);
@@ -369,14 +370,31 @@ async function grSave(id, btn) {
   if (!p.d2) return toast('Ruxsat qaysi sanagacha ekanini yozing', 1);
   if (!id && p.kind === 'pct' && !(p.max_pct > 0 && p.max_pct < 100)) return toast('Chegirma foizini yozing (0 dan 100 gacha)', 1);
   if (!id && !S.gs.all && !S.gs.sel.size) return toast("Do'konlarni tanlang yoki «Barcha do'konlariga»ni belgilang", 1);
-  await busy(btn, async () => { await q(sb.rpc('grant_save', { p })); closeSheet(); toast(id ? 'Ruxsat saqlandi' : 'Ruxsat berildi'); await saved('promo'); render(); });
+  const g = id && D.grants.find(x => x.id === id);
+  await busy(btn, () => write(id ? 'grfix' : 'grnew', { ...(id ? { id, old: S.was } : {}), c: id ? g?.staff_id : p.staff_id, p }, async () => { closeSheet(); toast(id ? 'Ruxsat saqlandi' : 'Ruxsat berildi'); await saved('promo'); render(); }));
 }
 async function grDel(id, btn) {
   if (!(await ask("Ruxsat o'chirilsinmi? U bilan buyurtma yozilgan bo'lsa, o'chirib bo'lmaydi: uni to'xtating («Amalda» belgisini oling)."))) return;
-  await busy(btn, async () => { await q(sb.rpc('grant_delete', { gid: id })); closeSheet(); toast("Ruxsat o'chirildi"); await saved('promo'); render(); });
+  await busy(btn, () => write('grdel', { id, c: D.grants.find(x => x.id === id)?.staff_id, ok: "Ruxsat o'chirildi" }));
 }
 
-/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+/* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
+const pmL = (l, nm, all) => [[...(l || [])].sort(), (l || []).map(nm).join(', ') || all], pmN = v => v == null || v === '' ? '' : +v;
+const seePm = x => ({ Nomi: (x.name || '').trim(), Turi: [x.kind, PMK.find(k => k[0] === x.kind)?.[1]], Faol: [x.active !== false, x.active !== false ? 'ha' : "yo'q"], Mahsulotlar: pmL(x.products, pShort, 'hammasi'),
+  'N (yoki S)': pmN(x.step), 'M': pmN(x.gift_qty), 'Bonus mahsulot': x.kind === 'each' || x.kind === 'pct' ? '' : [x.gift_product || '', x.gift_product ? pShort(x.gift_product) : ''], "Ko'pi bilan": pmN(x.max_gift), 'Chegirma, %': pmN(x.pct), 'Qatorda kamida': pmN(x.min_qty), 'Narxi kamida': pmN(x.min_price),
+  'Narx turlari': pmL(x.price_types, v => D.ptypes.find(t => t.id === v)?.name || 'Asosiy narx', 'hammasi'), Toifalar: pmL(x.categories, v => D.cats.find(t => t.id === v)?.name || '—', 'hammasi'), Boshlanishi: wDay(x.d1), Tugashi: wDay(x.d2), Izoh: (x.note || '').trim() });
+const seeGr = x => ({ Kimga: wWho(x.staff_id), Nima: [x.kind, x.kind === 'pct' ? 'foiz chegirma' : 'aksiya'], 'Chegirma, %': x.kind === 'pct' ? pmN(x.max_pct) : '', Aksiya: x.kind === 'promo' ? [x.promo_id || '', x.promo_id ? D.promos.find(p => p.id === x.promo_id)?.name : 'istalgan'] : '', 'Qaysi sanagacha': wDay(x.d2), "Do'konlar": pmL(x.clients, cName, 'hammasi'), Sababi: (x.note || '').trim() });
+const grT = g => [sName(g.staff_id), grWhat(g)].filter(Boolean).join(', ');
+writes({
+  // their numbers go with them already, but the base keeps them only after the task № 2б: till then one just like it is looked for in the list
+  pmnew: { guess: 1, t: 'Aksiya', tbl: 'promos', rpc: 'promo_save', lists: ['promo'], txt: p => p.name, see: seePm, open: id => promoSheet(id) },
+  pmfix: { step: 1, t: "Aksiyani o'zgartirish", tbl: 'promos', rpc: 'promo_save', arg: w => ({ p: w.p }), lists: ['promo'], txt: p => p.name, see: seePm, open: id => promoSheet(id) },
+  pmdel: { step: 1, gone: 1, t: "Aksiyani o'chirish", tbl: 'promos', rpc: 'promo_delete', arg: w => ({ pid: w.id }), lists: ['promo'], of: [() => D.promos, p => p.name] },
+  grnew: { guess: 1, t: 'Ruxsat', tbl: 'grants', rpc: 'grant_save', lists: ['promo'], txt: grT, see: seeGr, open: id => grantSheet(id), fix: "Berilgan ruxsatni faqat rahbar o'zgartiradi." },
+  grfix: { step: 1, t: "Ruxsatni o'zgartirish", tbl: 'grants', rpc: 'grant_save', arg: w => ({ p: w.p }), lists: ['promo'], txt: grT, open: id => grantSheet(id),
+    see: x => ({ 'Chegirma, %': 'max_pct' in x ? pmN(x.max_pct) : undefined, 'Qaysi sanagacha': wDay(x.d2), Sababi: (x.note || '').trim(), Amalda: [!!x.active, x.active ? 'ha' : "yo'q"] }) },
+  grdel: { step: 1, gone: 1, t: "Ruxsatni o'chirish", tbl: 'grants', rpc: 'grant_delete', arg: w => ({ gid: w.id }), lists: ['promo'], of: [() => D.grants, grT] },
+});
 buttons({
   prTab(id) { S.f.pr.tab = id; render(); },
   pmNew: () => promoSheet(''), pmOpen: id => promoSheet(id), pmCopy: id => promoSheet(id, true), pmSave: (id, b) => pmSave(id, b), pmDel: (id, b) => pmDel(id, b),

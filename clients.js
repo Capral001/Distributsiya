@@ -1,5 +1,5 @@
-import { $, $$, esc, fm, fmi, amt, sum, today, tkDay, dFull, hm, tm, opts, RST, DAYS, DAYN, isoDay, daysTxt, PM, shiftMonth, S, D, HAS, M, VIEWS, buttons, loaders, typing, changing } from './base.js';
-import { sb, sbox, isBoss, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, hasLL, parseLoc, ymap, errText, noTbl, q, all, newId, nid, addRow, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, stamp, toBlob, fillPhotos, lmap, debtOf, staffBy, fmq, fileSheet, NET, newer, load, readIn, saved, ready, render } from './core.js';
+import { $, $$, esc, fm, fmi, amt, sum, today, tkDay, dFull, hm, tm, opts, RST, DAYS, DAYN, isoDay, daysTxt, PM, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing } from './base.js';
+import { sb, sbox, isBoss, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, hasLL, parseLoc, ymap, errText, noTbl, q, all, newId, write, noDup, wWho, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, stamp, toBlob, fillPhotos, lmap, debtOf, staffBy, fmq, fileSheet, NET, newer, load, readIn, saved, ready, render } from './core.js';
 import { ST, telA } from './orders.js';
 import { llOf, ynav } from './routes.js';
 import { eqOfShop } from './equip.js';
@@ -59,14 +59,16 @@ async function shpShot() {
   const blob = await toBlob(stamp(v, v.videoWidth, v.videoHeight, [`${name} · ${tm(Date.now())}`, `${S.me.name} · ${SHP_SIDE[s].toLowerCase()}${loc ? ' · ' + loc : ''}`], 960), 0.72);
   cam.close(); st.live = null; st.vid = null;
   if (st.isNew) { st.add[s].push({ blob, url: URL.createObjectURL(blob), path: null }); shpRender(); return; }
-  // a shop that is saved already gets the photo at once (no other photo is taken meanwhile)
-  st.saving = true; shpRender(); let ok = false;
+  // a shop that is saved already gets the photo at once (no other photo is taken meanwhile). Its answer lost, the next one of this side first asks about
+  // it: it is another picture, and is never taken for the one sent before
+  st.saving = true; shpRender(); let ok = false; if (S.wr) delete S.wr['shot' + s];
   try {
-    const path = shpPath(st.cid), up = await sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
-    if (up.error) throw new Error('Rasm yuklanmadi: ' + errText(up.error));
-    const row = { id: newId(), client_id: st.cid, side: s, path };
-    await q(sb.from('shop_photos').insert(row)); ok = true; toast('Rasm saqlandi'); if (Array.isArray(st.list)) st.list = [...st.list, row];
-  } finally { st.saving = false; await shpLoad(st.cid, ok); }
+    const p = { client_id: st.cid, side: s, path: null };
+    await write('shot' + s, { c: st.cid, p, prep: async (id, k) => {
+      const path = shpPath(st.cid), up = await k.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+      if (up.error) throw new Error('Rasm yuklanmadi: ' + errText(up.error)); p.path = path;
+    } }, (id, row) => { ok = true; toast('Rasm saqlandi'); if (S.shp === st && Array.isArray(st.list) && !st.list.some(x => x.id === id)) st.list = [...st.list, { ...p, ...row, id }]; });
+  } finally { st.saving = false; if (S.shp === st) await shpLoad(st.cid, ok); }
 }
 // an agent's new shop: the photos go to the store first, then the shop and its photos are saved together (or nothing is)
 async function shpNew(row) {
@@ -83,17 +85,19 @@ async function shpNew(row) {
   if (miss.length) return toast('Yetishmaydi: ' + miss.join(', '), 1);
   // while it is sent, the photos are not changed: what is on the screen is what is saved
   cam.close(); st.live = null; st.vid = null; st.saving = true; shpRender();
-  try {
-    const cid = nid(), shots = [...st.add.out.map(x => ['out', x]), ...st.add.in.map(x => ['in', x])];
+  const shots = [...st.add.out.map(x => ['out', x]), ...st.add.in.map(x => ['in', x])], list = () => shots.map(([side, x]) => ({ side, path: x.path }));
+  const w = { p: { ...row, photos: list() }, prep: async (cid, k) => {
     for (const [, x] of shots) {
-      if (x.path) continue;   // sent before the connection broke
-      const path = shpPath(cid), up = await sb.storage.from('photos').upload(path, x.blob, { contentType: 'image/jpeg', upsert: false });
+      if (x.path && x.cid === cid) continue;   // sent before the connection broke, for this very shop: the base takes a photo only for the shop its file is named after
+      const path = shpPath(cid), up = await k.storage.from('photos').upload(path, x.blob, { contentType: 'image/jpeg', upsert: false });
       if (up.error) throw new Error('Rasm yuklanmadi: ' + errText(up.error));
-      x.path = path;
+      x.path = path; x.cid = cid;
     }
-    await q(sb.rpc('shop_new', { p: { ...row, id: cid, photos: shots.map(([side, x]) => ({ side, path: x.path })) } }));
+    w.p.photos = list();
+  } };
+  try {
+    await write('shopnew', w, async () => { closeSheet(); toast("Saqlandi. Ofis do'konni tekshirib tasdiqlaydi; buyurtma yozaverishingiz mumkin"); await saved('clients'); render(); });
   } finally { if (S.shp === st) { st.saving = false; shpRender(); } }
-  closeSheet(); toast("Saqlandi. Ofis do'konni tekshirib tasdiqlaydi; buyurtma yozaverishingiz mumkin"); await saved('clients'); render();
 }
 
 /* clients */
@@ -300,7 +304,6 @@ function clientSheet(id) {
   const rq = c.req || {}, rf = (k, t, v = rq[k]) => `<label class="fld"><span>${t}</span><input id="c_r_${k}" value="${esc(v || '')}"></label>`;
   const dayBox = (cls, sel) => `<div class="days">${DAYS.map((d, i) => `<label class="chk"><input type="checkbox" class="${cls}" value="${i + 1}"${(sel || []).map(Number).includes(i + 1) ? ' checked' : ''}> ${d}</label>`).join('')}</div>`;
   const myDays = id && !boss ? cDays(c, S.me.id) : [];
-  S.cver = id ? c.updated_at ?? null : null; // the card's version this window shows (sent back when saved)
   const ro = !!id && !boss;   // once added, a shop is changed by the office only (the agent may put a missing location)
   const need = !id && S.role === 'agent', R = t => need ? `${t} <b class="red">*</b>` : t;   // an agent's new shop: what the office needs
   openSheet(`${shHead(id ? c.name : 'Yangi mijoz')}<div class="sh-b">
@@ -340,6 +343,7 @@ function clientSheet(id) {
     ${id && S.role === 'rahbar' && HAS.eq && !c.merged_into && c.active !== false ? `<p class="mut" style="margin:0;font-size:13px">Shu do'konning ikkinchi (takror) kartasi bormi? <button class="btn sm" data-a="cMerge" data-id="${esc(id)}">Birlashtirish</button></p>` : ''}</div>
     <div class="sh-f">${id && boss && !c.merged_into ? (c.active === false ? `<button class="btn" data-a="cBack" data-id="${esc(id)}">Arxivdan qaytarish</button>` : `<button class="btn danger" data-a="cArch" data-id="${esc(id)}">Arxivga olish</button>`) : ''}<span class="tot"></span>${id && boss ? `<button class="btn" data-a="kPay" data-id="${esc(id)}">To'lov qabul qilish</button>` : ''}${id && myShop(c) ? `${c.active !== false ? `<button class="btn" data-a="cOrder" data-id="${esc(id)}">Buyurtma yozish</button>` : ''}<button class="btn" data-a="cRet" data-id="${esc(id)}">Qaytarish</button><button class="btn" data-a="cAct" data-id="${esc(id)}">Solishtirma</button><button class="btn" data-a="cHist" data-id="${esc(id)}">Tarixi</button>` : ''}${id && boss && HAS.task ? `<button class="btn" data-a="tFor" data-id="${esc(id)}">Vazifa berish</button>` : ''}${id && HAS.shop && myShop(c) ? `<button class="btn" data-a="cTg" data-id="${esc(id)}">Telegram${D.shopTg.get(id)?.length ? ` (${D.shopTg.get(id).length})` : ''}</button>` : ''}${S.role === 'supervisor' || (ro && locked) ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cSave" data-id="${esc(id || '')}">Saqlash</button>`}</div>`);
   if (ro) $$('input, select', sbox).forEach(x => { if (x.id !== 'c_loc' || locked) x.disabled = true; });
+  S.was = id ? c : null;   // its version goes with what is saved: changed since on another phone, it is not written over
   S.cwas = id && boss ? { c, row: cForm(c) } : null;   // the card as it was opened: only what is changed in it is sent
   // the photos: the office adds to a shop (not to a merged card), the agent to his own shop, the supervisor only looks
   if (id || need) shpOpen(id || null, need, boss ? !!id && !c.merged_into : S.role === 'agent' && (need || myShop(c)));
@@ -418,7 +422,7 @@ async function impGo(btn) {
     try {
       for (let i = 0; i < rows.length; i += 250) {
         btn.textContent = `${fm(Math.min(i + 250, rows.length))} / ${fm(rows.length)}`;
-        const r = await q(sb.rpc('import_clients', { rows: rows.slice(i, i + 250) }));
+        let r = {}; if (!(await write('sdimp', { id: 'xlsx', p: { rows: rows.slice(i, i + 250) }, part: i ? `${fm(i)} ta do'kon yuklandi, qolgani noma'lum. ` : '' }, (id, x) => { r = x || {}; }))) return;
         for (const k in res) res[k] += +r[k] || 0;
       }
       ok = true;
@@ -448,9 +452,9 @@ async function bulkGo(btn) {
   if ($('#b_dx').checked) p.visit_days = $$('.b_d', sbox).filter(x => x.checked).map(x => +x.value);
   if (!Object.keys(p).length) return toast("Hech narsa tanlanmadi", 1);
   if (!(await ask(`${fm(S.bulk.length)} ta do'kon o'zgartirilsinmi?`))) return;
-  await busy(btn, async () => { const n = await q(sb.rpc('clients_bulk', { ids: S.bulk, patch: p })); closeSheet(); toast(`${fm(n)} ta do'kon o'zgartirildi`); await saved('clients', 'ref');
+  await busy(btn, () => write('bulk', { id: 'all', p: { ids: S.bulk, patch: p } }, async (id, n) => { closeSheet(); toast(`${fm(n)} ta do'kon o'zgartirildi`); await saved('clients', 'ref');
     if (S.f.c.ag.startsWith('sd')) S.f.c.ag = ''; // those shops now have an agent: back to all shops
-    render(); });
+    render(); }));
 }
 // the shops on screen as an Excel list
 async function clientsXls(btn) {
@@ -483,8 +487,8 @@ async function coSave(btn) {
   if (!up.length && !del.length) return toast("O'zgarish yo'q");
   const cells = $$('.coi', sbox).map(i => [i, i.value]), done = f => { for (const [i, v] of cells) if (f(i.dataset.p)) i.defaultValue = v; };   // as in ppSave
   await busy(btn, async written => {
-    if (up.length) { await q(sb.from('client_opt').upsert(up, { onConflict: 'client_id,product_id' })); for (const x of up) D.copt.set(cid + '|' + x.product_id, x.min_qty); done(p => up.some(x => x.product_id === p)); }
-    if (del.length) { await q(sb.from('client_opt').delete().eq('client_id', cid).in('product_id', del)); for (const x of del) D.copt.delete(cid + '|' + x); }
+    if (up.length) { if (!(await write('shopopt', { id: cid, c: cid, p: { up } }, () => { }))) return; for (const x of up) D.copt.set(cid + '|' + x.product_id, x.min_qty); done(p => up.some(x => x.product_id === p)); }
+    if (del.length) { if (!(await write('shopopt', { id: cid, c: cid, p: { del } }, () => { }))) return; for (const x of del) D.copt.delete(cid + '|' + x); }
     done(() => true);
     toast(`Optom chegaralari saqlandi (${up.length + del.length} ta o'zgarish)`); written(); await saved('opt');   // written: the window may be closed while the list is read
   });
@@ -561,7 +565,39 @@ async function actXls(btn) {
 // the database has no driver's list yet (before stage 17, or after its way back): q() turns that into «bazani yangilash»
 const DSHOP_OLD = /driver_shops|PGRST202|does not exist|schema cache|bazani yangilash/i;
 
-/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+/* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
+// everything typed in the card, the same from what was sent and from the shop (what is not on this screen is not compared)
+const SEEC = { name: 'Nomi', firm: 'Firma', contact: "Mas'ul", phone: 'Telefon', phone2: '2-telefon', district: 'Hudud', address: 'Manzil', landmark: 'Oriyentir', ctype: 'Turi', trade_kind: 'Savdo turi', inn: 'INN', note: 'Izoh', category_id: 'Toifa', price_type_id: 'Narx turi', chain_id: 'Tarmoq', debt_limit: 'Qarz limiti' };
+const seeC = x => { const o = {}, set = k => k in x, pt = v => v == null ? '' : (+v).toFixed(6);
+  for (const k in SEEC) if (set(k)) o[SEEC[k]] = /_id$/.test(k) ? [x[k] || '', x[k] ? 'tanlangan' : "yo'q"] : k === 'debt_limit' ? [x[k] == null ? '' : +x[k], x[k] == null ? '' : fm(x[k])] : String(x[k] ?? '').trim();
+  if (set('lat')) o.Joylashuv = x.lat == null ? '' : `${pt(x.lat)}, ${pt(x.lng)}`; if (set('req')) o.Rekvizitlar = [JSON.stringify(Object.entries(x.req || {}).sort()), Object.values(x.req || {}).join(', ')];
+  for (const [k, n] of [['agent_id', 'Agent'], ['agent2_id', '2-agent'], ['driver_id', 'Dostavshik']]) if (set(k)) o[n] = wWho(x[k]);
+  for (const [k, n] of [['visit_days', 'Kunlari'], ['visit_days2', '2-agent kunlari']]) if (set(k)) o[n] = [(x[k] || []).map(Number).sort().join(), daysTxt((x[k] || []).map(Number))];
+  const ph = x.photos || x.shop_photos; if (ph) o.Rasmlar = `${ph.filter(p => p.side === 'out').length} + ${ph.filter(p => p.side === 'in').length}`; return o; };
+const shotW = { tbl: 'shop_photos', lists: [], one: 1, see: x => ({ Tomon: x.side }), fix: "Noto'g'ri rasmni o'chirib, qaytadan oling." };
+const shopW = { t: "Yangi do'kon", tbl: 'clients', lists: ['clients'], txt: c => c.name, see: seeC };
+writes({
+  shop: { ...shopW, open: id => clientSheet(id) },
+  shopnew: { ...shopW, rpc: 'shop_new', sel: '*, shop_photos(*)', arg: (w, id) => ({ p: { ...w.p, id } }),
+    // a shop the office has given to another agent is not shown to the one who wrote it, and nothing else tells of it: both are said.
+    // Pressed again the server itself knows the number
+    far: async () => ({ hid: 'new' }), again: true, fix: "Kartani ofis tuzatadi: ofisga ayting." },
+  // the card changed: only what was changed in it, with the version of the card this person saw (the base refuses an older one)
+  card: { step: 1, t: "Do'kon kartasi", tbl: 'clients', lists: ['clients'], txt: c => c.name, see: seeC, row: (w, old) => ({ ...w.p, updated_at: old?.updated_at ?? null }), cond: [], open: id => clientSheet(id) },
+  approve: { step: 1, t: "Do'konni tasdiqlash", tbl: 'clients', rpc: 'client_approve', arg: w => ({ cid: w.id }), lists: ['clients'], act: c => c.approved !== false, at: c => c.approved_at, who: c => c.approved_by },
+  merge: { step: 1, t: "Do'konlarni birlashtirish", tbl: 'clients', rpc: 'client_merge', arg: w => ({ keep: w.p.keep, dup: w.id }), lists: ['clients', 'debts', 'orders', 'rets', 'pays', 'visits', 'routes'], act: c => !!c.merged_into, see: x => ({ "Qo'shilgan karta": [x.keep || x.merged_into || '', cName(x.keep || x.merged_into)] }) },
+  // sent again they do no harm: the same patch over the same shops, a list where a shop is known by its number of Sales Doctor, a shop's own thresholds
+  bulk: { step: 1, free: 1, t: "Do'konlarni o'zgartirish", rpc: 'clients_bulk', arg: w => w.p, lists: ['clients', 'ref'] },
+  sdimp: { step: 1, free: 1, t: "Do'konlarni yuklash", rpc: 'import_clients', arg: w => w.p, lists: ['clients', 'ref', 'debts'] },
+  shopopt: { step: 1, free: 1, t: 'Optom chegaralari', ops: ['upsert client_opt', 'delete client_opt'], lists: ['opt'],
+    send: (k, w) => w.p.up ? k.from('client_opt').upsert(w.p.up, { onConflict: 'client_id,product_id' }) : k.from('client_opt').delete().eq('client_id', w.id).in('product_id', w.p.del) },
+  chain: { t: 'Tarmoq', tbl: 'chains', lists: ['chains'], txt: x => x.name, see: x => ({ Nomi: x.name }), about: (x, w) => chNorm(x.name).toLowerCase() === chNorm(w.p.name).toLowerCase(), says: e => noDup(e), fix: "Nomini «Ma'lumotnomalar → Tarmoqlar»da tuzatasiz." },
+  // a photo of a shop that is there: the two sides are two kinds, so that one never stands for the other
+  shotout: { ...shotW, t: 'Tashqaridan rasm' }, shotin: { ...shotW, t: 'Ichkaridan rasm' },
+  shotdel: { step: 1, gone: 1, t: "Rasmni o'chirish", tbl: 'shop_photos', lists: [], ops: ['delete shop_photos', 'remove photos'],
+    send: async (k, w) => { const r = await k.from('shop_photos').delete().eq('id', w.id).select('id'); if (r.error) return r; if (!r.data.length) return { none: true };
+      k.storage.from('photos').remove([w.p.path]).catch(() => { }); return r; } },   // if the file stays, only its space is lost
+});
 buttons({
   // a shop's photos
   shpLive(s) { const st = S.shp; if (st && !st.live && !st.saving) { st.live = s; st.vid = null; shpRender(); } },
@@ -572,9 +608,8 @@ buttons({
   shpDel: (pid, b) => busy(b, async () => {
     const st = S.shp, x = st?.list?.find(r => r.id === pid); if (!x) return;
     if (!(await ask("Bu rasm o'chirilsinmi? Uni qaytarib bo'lmaydi."))) return;
-    await q(sb.from('shop_photos').delete().eq('id', pid));
-    await sb.storage.from('photos').remove([x.path]);   // if the file stays, only its space is lost
-    toast("Rasm o'chirildi"); st.list = st.list.filter(y => y.id !== pid); await shpLoad(st.cid, true); }),
+    if (!(await write('shotdel', { id: pid, c: st.cid, p: { path: x.path }, ok: "Rasm o'chirildi" }, () => { }))) return;
+    st.list = st.list.filter(y => y.id !== pid); await shpLoad(st.cid, true); }),
   cHist: id => { closeSheet(); histSheet(id); },
   hsTab: id => { if (S.hs) { S.hs.tab = id; hsDraw(); } },
   // a shop's reconciliation act
@@ -609,19 +644,20 @@ buttons({
     // the office sends only what it changed: a list that did not load, or a change made elsewhere, is never written over the rest
     const ch = !id ? row : !isBoss() ? { lat: row.lat, lng: row.lng } : S.cwas ? cDiff(S.cwas.row, row) : row;
     if (!Object.keys(ch).length) { closeSheet(); return toast("O'zgarish yo'q"); }
-    if (id) await q(sb.from('clients').update({ ...ch, updated_at: S.cver }).eq('id', id)); else await addRow('clients', row);
-    closeSheet(); toast(!id && !isBoss() && HAS.eq ? "Saqlandi. Ofis do'konni tekshirib tasdiqlaydi; buyurtma yozaverishingiz mumkin" : 'Saqlandi'); await saved('clients'); render();
+    const end = async () => { closeSheet(); toast(!id && !isBoss() && HAS.eq ? "Saqlandi. Ofis do'konni tekshirib tasdiqlaydi; buyurtma yozaverishingiz mumkin" : 'Saqlandi'); await saved('clients'); render(); };
+    if (!id) return write('shop', { p: row }, end);
+    await write('card', { id, c: id, p: ch, old: S.was }, end);
   }),
-  cApprove: (id, b) => busy(b, async () => { await q(sb.rpc('client_approve', { cid: id })); closeSheet(); toast("Do'kon tasdiqlandi"); await saved('clients'); render(); }),
+  cApprove: (id, b) => busy(b, () => write('approve', { id, c: id, ok: "Do'kon tasdiqlandi" })),
   cNewOnes: () => { S.f.c.st = 'new'; if (S.view !== 'mijoz') location.hash = 'mijoz'; else render(); },
   cMerge: id => mergeSheet(id),
   mgSave: (id, b) => busy(b, async () => {
     const dup = $('#mg_c').value, k = M.clients.get(id), d = M.clients.get(dup); if (!dup || !d) return toast("Qo'shiladigan kartani tanlang", 1);
     if (!(await ask(`«${d.name}» kartasi «${k.name}» bilan birlashtirilsinmi?\n\n«${d.name}»ning barcha buyurtmalari, to'lovlari, qaytarishlari va qarzi${debtOf(dup) ? ` (${fm(debtOf(dup))} so'm)` : ''} «${k.name}»ga o'tadi, «${d.name}» kartasi faol emas bo'ladi. Buni ortga qaytarib bo'lmaydi.`))) return;
-    const r = await q(sb.rpc('client_merge', { keep: id, dup }));
-    closeSheet(); toast(`Birlashtirildi: ${r.orders} ta buyurtma, ${r.payments} ta to'lov, ${r.returns} ta qaytarish, ${r.visits} ta tashrif o'tdi`);
+    await write('merge', { id: dup, c: dup, p: { keep: id } }, async (x, r, was) => {
+    closeSheet(); if (!was) toast(`Birlashtirildi: ${r.orders} ta buyurtma, ${r.payments} ta to'lov, ${r.returns} ta qaytarish, ${r.visits} ta tashrif o'tdi`);
     await saved('clients', 'debts', 'orders', 'rets', 'pays', 'visits', 'routes', 'eq', ...(HAS.task ? ['tasks'] : []), ...(HAS.aging ? ['aging'] : []), ...(HAS.iss ? ['iss'] : []), ...(HAS.shop ? ['shoptg', 'reqs'] : []));
-    render();
+    render(); });
   }),
   supAct: id => actSheet(id, true),
   hAct: id => actSheet(id, false, S.f.h.from, S.f.h.to),
@@ -632,7 +668,7 @@ buttons({
     const name = chNorm($('#c_chn').value); if (!name) { $('#c_chn').focus(); return toast('Tarmoq nomini yozing', 1); }
     const same = x => chNorm(x.name).toLowerCase() === name.toLowerCase(), was = D.chains.find(same);
     if (was && !was.active) return toast(`«${was.name}» tarmog'i o'chirilgan: «Ma'lumotnomalar → Tarmoqlar»da «Faol»ni yoqing`, 1);
-    if (!was) { await q(sb.from('chains').insert({ name, sort: D.chains.length + 1 })); await readIn(['chains']); }   // did not come: said in the next line
+    if (!was) { if (!(await write('chain', { p: { name, sort: D.chains.length + 1 } }, () => { }))) return; await readIn(['chains']); }   // did not come: said in the next line
     const ch = was || D.chains.find(same); if (!ch) return toast("Tarmoq qo'shildi, lekin ro'yxat yangilanmadi: oynani yopib, qayta oching", 1);
     $('#c_chain').innerHTML = chOpts(ch.id); $('#c_chain').value = ch.id; $('#c_chn').value = '';
     toast(was ? `«${ch.name}» ro'yxatda bor edi: tanlandi` : `Tarmoq qo'shildi: ${ch.name}`); }),

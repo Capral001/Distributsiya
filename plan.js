@@ -1,5 +1,5 @@
-import { $, $$, esc, fm, fmi, num, sum, ymd, today, addDays, dFull, tm, dayRange, opts, monthName, shiftMonth, monthSel, dim, weekIx, WW, rate, S, D, NOREP, M, VIEWS, buttons, loaders } from './base.js';
-import { sb, sbox, isBoss, sName, q, toast, openSheet, closeSheet, shHead, busy, debtOf, staffBy, isClosed, closedNote, NET, newer, MO, saved, ready, render } from './core.js';
+import { $, $$, esc, fm, fmi, num, sum, ymd, today, addDays, dFull, tm, dayRange, opts, monthName, shiftMonth, monthSel, dim, weekIx, WW, rate, S, D, NOREP, M, VIEWS, buttons, writes, loaders } from './base.js';
+import { sb, sbox, isBoss, sName, q, write, toast, openSheet, closeSheet, shHead, busy, debtOf, staffBy, isClosed, closedNote, NET, newer, MO, saved, ready, render } from './core.js';
 import { newAlert } from './clients.js';
 import { ACTIVE } from './orders.js';
 import { onHand, issAlert } from './cash.js';
@@ -140,6 +140,7 @@ function planSheet() {
     ${staffBy('agent').length ? `<div class="fld"><span>Agentlar rejasi, so'm <button class="btn sm" type="button" data-a="plSplit" style="margin-left:8px">Jami rejani teng bo'lish</button></span><div class="items">${staffBy('agent').map(a => `<div class="it np" data-ag="${esc(a.id)}"><div class="it-n"><b>${esc(a.name)}</b></div><input class="aq" inputmode="numeric" aria-label="${esc(a.name)} rejasi" value="${p.agents?.[a.id] ? fmi(p.agents[a.id]) : ''}" placeholder="0" style="text-align:right"></div>`).join('')}</div></div>` : ''}
     <label class="fld"><span>Izoh</span><input id="pl_note" value="${esc(p.note || '')}"></label></div>
     <div class="sh-f"><span class="tot">Jami reja: <b id="pl_tot">0</b> so'm</span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="plSave">Saqlash</button></div>`);
+  S.was = D.plan || null;   // with its version: changed meanwhile by another person, it is not written over
   planTot();
 }
 function planTot() {
@@ -172,12 +173,18 @@ async function planSave(btn) {
   for (const r of $$('.it[data-p]', sbox)) { const v = num($('.q', r).value); if (v < 0) return toast("Reja manfiy bo'lishi mumkin emas", 1); if (v) items[r.dataset.p] = v; }
   for (const r of $$('.it[data-ag]', sbox)) { const v = num($('.aq', r).value); if (v < 0) return toast("Reja manfiy bo'lishi mumkin emas", 1); if (v) agents[r.dataset.ag] = v; }
   if (!Object.keys(items).length) return toast('Kamida bitta mahsulot rejasini kiriting', 1);
-  const row = { month: S.month, items, agents, note: $('#pl_note').value.trim() || null };
+  const row = { items, agents, note: $('#pl_note').value.trim() || null };
   if ($('#pl_bep')) row.bep = num($('#pl_bep').value); // only the owner sets the break-even target
-  await busy(btn, async () => { await q(sb.from('plans').upsert(row, { onConflict: 'month' })); closeSheet(); toast(`${monthName(S.month)} rejasi saqlandi`); await saved('plan'); render(); });
+  await busy(btn, () => write('plan', { id: S.month, p: row, old: S.was }, async () => { closeSheet(); toast(`${monthName(S.month)} rejasi saqlandi`); await saved('plan'); render(); }));
 }
 
-/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+/* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
+const plL = (o, nm) => { const l = Object.entries(o || {}).filter(x => +x[1]).map(([k, v]) => [k, +v]).sort((a, b) => a[0] < b[0] ? -1 : 1); return [l, `${l.length} ta ${nm}, jami ${fm(sum(l, x => x[1]))}`]; };
+writes({
+  // a plan of a month is one, and is saved whole: over the one this person saw, never over another's
+  plan: { step: 1, make: 1, on: 1, t: 'Oylik reja', tbl: 'plans', key: 'month', lists: ['plan'], cond: ['updated_at'], row: w => ({ month: w.id, ...w.p }), txt: x => monthName(x.month), of: id => monthName(id),
+    see: x => ({ Mahsulotlar: plL(x.items, 'mahsulot'), Agentlar: plL(x.agents, 'agent'), BEP: 'bep' in x ? [+x.bep || 0, fm(+x.bep || 0)] : undefined, Izoh: x.note || '' }), open: () => planSheet() },
+});
 buttons({
   // plan
   plEdit: () => planSheet(),

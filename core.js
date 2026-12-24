@@ -1,5 +1,5 @@
 import CFG from './config.js';
-import { $, $$, esc, fm, setSkew, today, dayRange, opts, RL, DIST, DEPOT, monthName, DEV, S, D, HAS, VER, M, VIEWS, A, LOAD, buttons, changing } from './base.js';
+import { $, $$, esc, fm, setSkew, today, dayRange, opts, RL, DIST, DEPOT, monthName, DEV, S, D, HAS, VER, M, VIEWS, A, LOAD, WRITE, READS, LATER, STAY, buttons, changing, tkNow, tkHm, tkDay, dFull } from './base.js';
 import { setRange } from './orders.js';
 import { wkHold, yqGps } from './routes.js';
 import { issWait } from './cash.js';
@@ -17,21 +17,80 @@ const NAV = {
 // screens that need a database update: shown once its tables have loaded
 const NEED = { vazifa: 'task', kpi: 'kpi', ishhaqi: 'sal', hisobot: 'rep6', farq: 'iss', jihoz: 'eq', aksiya: 'promo', nazorat: 'watch', hafta: 'wk', narx: 'opt' };
 const navOf = r => (NAV[r] || []).filter(([k]) => !NEED[k] || HAS[NEED[k]]);
-let sb = null;
+/* ---------- the lock: only the common protection writes to the database (task № 2а of the CTO) ----------
+   REAL, the client of the database, lives in this file alone and is given to nobody. What the sections import as sb only reads: tables
+   (select), the functions of READS, live updates, sign-in and sign-out, photos to look at. Everything else it refuses before anything
+   is sent. An access that writes, for what is named and nothing more, is lent by write() below to what it calls itself: to prep — for the
+   files that go before the record, to send — for what its kind says it sends, to told — for the message to the shop once the record is
+   confirmed. It is over when they are. The core itself writes past it in the three places of STAY (base.js), each by its name.
+   The helpers that write (fn, uploadPhoto, notifyShop) have none of their own: it is the last thing given to them.
+   A refusal: the person is told, «Nazorat» gets it with the file and the function, a test is red. */
+let REAL = null;
+const KEYS = new WeakSet();   // the accesses given out here: nothing else is taken for one
+const WORKS = [];   // the buttons whose work is going on (busy)
+const LOCKT = "Bu amal bazaga yozilmadi: dasturda xato bor. Qayta bosish yordam bermaydi. Ofisga ayting: xato ofisga yozildi.";
+// the files and the functions of a stack, the last one called first: { f, n (the line), who }. Chrome, Firefox and Safari write it each in their own way
+const calls = stack => String(stack || '').split('\n').map(s => /^\s*(?:at (?:async )?(?:(\S.*?) \()?|(.*?)@|(?=\w+:\/\/))\S*?\/([\w-]+\.js)[^\s:]*:(\d+)/.exec(s)).filter(Boolean)
+  .map(m => ({ f: m[3], n: m[4], who: (m[1] || m[2] || '').replace(/ \[as .*$/, '').split(/[.*/]/).pop().replace(/^<.*>?$/, '') }));
+// which file and function of the program asked: the first one in the stack that is not the core (or the helper that sends the shop's messages)
+function whence(stack) {
+  const l = calls(stack).filter(s => s.who !== 'notifyShop' && !(s.f === 'core.js' && /^(refuse|trueKey|place|wTold|may|insert|update|upsert|delete|rpc|invoke|upload|remove|move|copy)$/.test(s.who)));
+  const x = l.find(s => s.f !== 'core.js') || l[0]; if (!x) return '?';
+  // after a question («sure?») the stack does not know the button any more: the one whose work is going on, if it is the only one
+  const b = [...new Set(WORKS.filter(Boolean))];
+  return `${x.f}: ${l.find(s => s.f === x.f && s.who)?.who || (b.length === 1 ? b[0] : '?')} (${x.n})`;
+}
+const devNote = (k, t) => { if (DEV) try { (window.top[k] = window.top[k] || []).push(t); } catch (e) { } };   // for the tests: what was refused, which places wrote
+function refuse(what) {
+  const e = Object.assign(new Error(LOCKT), { lock: what }), at = whence(e.stack);
+  devNote('__locks', `${at}: ${what}`); toast(LOCKT, 1, 12e3); logErr({ message: `Qulf: ${at}: ${what}`, stack: e.stack }, S.view);
+  throw e;
+}
+// what a question may be narrowed with; the answer comes by await, as from the client itself. The client's own object stays here: it could be sent as something else
+// The library repeats a reading that failed by itself, after 1, 2 and 4 seconds. The lists need that; but who asks whether a writing has
+// arrived would stand there for 7 seconds and hear nothing: what is asked inside once() is asked one time (task № 2а, part 2; found over the real library)
+let ONCE = false; const once = f => { ONCE = true; try { return f(); } finally { ONCE = false; } }, alone = q => ONCE && q.retry ? q.retry(false) : q;
+const ASKS = ['select', 'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'like', 'ilike', 'is', 'in', 'or', 'not', 'filter', 'match', 'contains', 'containedBy', 'overlaps', 'order', 'limit', 'range', 'single', 'maybeSingle'];
+function view(b) {
+  const v = { then: (y, n) => b.then(y, n) }; for (const k of ASKS) v[k] = (...a) => { const r = b[k](...a); return r === b ? v : view(r); };
+  return Object.freeze(v);
+}
+function door(can) {
+  const may = what => can(what) || refuse(what), fix = Object.freeze;
+  return fix({
+    from(t) { t = String(t); const b = REAL.from(t), o = { select: (...a) => view(alone(b.select(...a))) }; for (const k of ['insert', 'update', 'upsert', 'delete']) o[k] = (...a) => { may(`${k} ${t}`); return view(b[k](...a)); }; return fix(o); },
+    rpc(n, ...a) { n = String(n); if (!READS.includes(n)) may(n); return view(REAL.rpc(n, ...a)); },
+    functions: fix({ invoke(n, ...a) { n = String(n); may('invoke ' + n); return REAL.functions.invoke(n, ...a); } }),
+    storage: fix({ from(t) { t = String(t); const b = REAL.storage.from(t), o = {}; for (const k of ['createSignedUrl', 'createSignedUrls', 'getPublicUrl', 'list', 'download']) o[k] = (...a) => b[k](...a);
+      for (const k of ['upload', 'update', 'remove', 'move', 'copy', 'createSignedUploadUrl', 'uploadToSignedUrl']) o[k] = (...a) => { may(`${k} ${t}`); return b[k](...a); }; return fix(o); } }),
+    // the sign-in without its keys: who it is, and no more
+    auth: fix({ async getSession() { const { data, error } = await REAL.auth.getSession(), user = data?.session?.user; return { data: { session: user ? { user } : null }, error }; },
+      async signInWithPassword(p) { const { data, error } = await REAL.auth.signInWithPassword(p); return { data: { user: data?.user || null }, error }; }, signOut: () => REAL.auth.signOut() }),
+    channel(name) { const c = REAL.channel(name), o = fix({ on: (...a) => { c.on(...a); return o; }, subscribe: f => { c.subscribe(f); return o; }, unsubscribe: () => c.unsubscribe() }); return o; },
+  });
+}
+const sb = door(() => false);
+// an access that writes: who it was given to, and what it may do; over() ends it
+function newKey(who, ops) { let on = true; const k = door(what => on && ops.includes(what) && (devNote('__places', `${who}: ${what}`), true)); KEYS.add(k); return { k, over: () => { on = false; } }; }
+const byName = name => { const l = LATER[name] || STAY[name]; if (!l) refuse(`«${name}»`); return newKey(name, l.slice(1)).k; };
+// a section has no way of its own to write: what asks for one gets a refusal, whatever it calls itself
+const place = name => refuse(`«${name}»: a section writes only through write()`);
+const lend = async (ops, f) => { const { k, over } = newKey('write()', ops); try { return await f(k); } finally { over(); } };
+const trueKey = (k, what) => KEYS.has(k) ? k : refuse(what);
 /* ---------- errors on a phone are written down for the owner (Nazorat): the same one once a minute, 100 at most ---------- */
 const ERRS = new Map(); let errOff = false;
 function logErr(e, where) {
   try {
-    if (errOff || DEV || !sb || !S.me) return;
+    if (errOff || DEV || !REAL || !S.me) return;
     const msg = String(e?.message || e || '?').slice(0, 500), now = Date.now();
     if (/ResizeObserver loop|^Script error\.?$/.test(msg) || now - (ERRS.get(msg) || 0) < 6e4 || ERRS.size > 100) return;
     ERRS.set(msg, now);
-    sb.rpc('log_error', { p: { msg, stack: String(e?.stack || '').slice(0, 2000), ver: VER, view: where || S.view || '', ua: navigator.userAgent.slice(0, 300) } })
+    byName('core.js: logErr').rpc('log_error', { p: { msg, stack: String(e?.stack || '').slice(0, 2000), ver: VER, view: where || S.view || '', ua: navigator.userAgent.slice(0, 300) } })
       .then(({ error }) => { if (error && /Could not find|does not exist|schema cache/i.test(error.message)) errOff = true; }, () => { });
   } catch (x) { }
 }
 window.addEventListener('error', ev => logErr(ev.error || ev.message));
-window.addEventListener('unhandledrejection', ev => logErr(ev.reason));
+window.addEventListener('unhandledrejection', ev => { if (!ev.reason?.lock) logErr(ev.reason); });   // what the lock refused is written down already
 // a page from before the left menu (an old copy kept by a phone) gets the menu's places here
 if (!$('#rail')) {
   const tb = $('.tb'), hr = $('.hdr-r'), n = $('#nav');
@@ -79,12 +138,20 @@ function errText(e) {
   if (/Invalid login/i.test(m)) return "Login yoki parol noto'g'ri";
   if (/banned/i.test(m)) return "Akkauntingiz o'chirilgan. Rahbarga murojaat qiling.";
   if (/row-level security|permission denied/i.test(m)) return "Bu amalga ruxsatingiz yo'q";
-  if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return "Internet aloqasi yo'q. Qayta urinib ko'ring.";
+  if (/Failed to fetch|NetworkError|Load failed|network|Failed to send a request/i.test(m)) return "Internet aloqasi yo'q. Qayta urinib ko'ring.";
   if (/statement timeout|canceling statement/i.test(m)) return "Server javob berishga ulgurmadi (juda uzoq kutildi). Birozdan keyin qayta urinib ko'ring.";
   if (/JWT expired|invalid JWT/i.test(m)) return "Kirish muddati tugagan: «Chiqish»ni bosib, qayta kiring.";
   if (/^PGRST00\d$/.test(e?.code || '') || /Could not query the database/i.test(m)) return "Server vaqtincha band. Birozdan keyin qayta urinib ko'ring.";   // its words name the «schema cache» too: not the same as «no such table»
   if (/chains_name_uq/.test(m)) return "Bunday nomli tarmoq bor: ro'yxatdan tanlang";
   if (/Could not find the (function|table)|schema cache|does not exist/i.test(m)) return "Bu imkoniyat uchun bazani yangilash kerak: Supabase'da yangi SQL fayllarni tartib bilan ishga tushiring (README, 2.4-qadam).";
+  // the words of the database, the gateway and the file store are English: said in the person's own language
+  if (/<html|<!doctype|bad gateway|gateway time|service unavailable|upstream/i.test(m)) return "Server vaqtincha javob bermayapti. Birozdan keyin qayta urinib ko'ring.";
+  if (/non-2xx|relay error|edge function/i.test(m)) return 'Server xatosi. Takrorlansa, rahbarga ayting.';
+  if (/duplicate key|already exists/i.test(m)) return 'Bunday yozuv bazada bor.';
+  if (/violates foreign key/i.test(m)) return "Bu yozuvga bog'langan boshqa yozuvlar bor: o'chirib yoki o'zgartirib bo'lmaydi.";
+  if (/violates not-null/i.test(m)) return "Majburiy maydon to'ldirilmagan.";
+  if (/violates|invalid input|out of range|value too long|overflow/i.test(m)) return "Kiritilgan qiymat noto'g'ri: raqam va maydonlarni tekshiring.";
+  if (e?.code && e.code !== 'P0001' && /^[\x20-\x7e]*$/.test(m) && /\b(the|is|not|of|or|to|for|in|must|cannot|failed|error)\b/i.test(m)) { logErr(e, 'server'); return `Server xatosi (${e.code}). Takrorlansa, rahbarga ayting.`; }
   return m;
 }
 // «no such table» (a database before its update): the list is empty, as before. Any other error — no internet, a busy
@@ -93,37 +160,386 @@ const noTbl = e => /42P01|42883|PGRST20\d|does not exist|schema cache|bazani yan
 async function q(p) { const { data, error } = await p; if (error) throw new Error(errText(error)); return data; }
 /* the server returns at most 1000 rows a request: read page by page */
 async function all(mk) { const out = []; for (let i = 0; ; i += 1000) { const d = await q(mk().range(i, i + 999)); out.push(...d); if (d.length < 1000) return out; } }
-async function fn(name, body) {
-  const { data, error } = await sb.functions.invoke(name, { body });
+async function fn(name, body, k) {   // k: whose access it is (the lock)
+  const { data, error } = await trueKey(k, 'invoke ' + name).functions.invoke(name, { body });
   if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m; } catch (e) { } throw new Error(errText({ message: m })); }
   return data;
 }
 /* a new record gets its id here, on the phone, when its window opens: if the answer is lost and «Saqlash» is pressed
    again, the server sees the same id and keeps one copy. Once it is saved, the next record gets a new id. */
 const newId = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
-const nid = () => S.nid || (S.nid = newId());
-// a new row of a table: if it is refused but a row with its id is there, the first sending was saved (its answer was lost)
-async function addRow(tbl, row) {
-  const id = nid(), { error } = await sb.from(tbl).insert({ ...row, id });
-  if (error) {
-    const was = (await sb.from(tbl).select('*').eq('id', id).maybeSingle()).data;
-    if (!was) throw new Error(errText(error));
-    // the first sending went through: it stands; if the amount, shop or method was changed since, saying «saved» would be untrue
-    if ((row.amount != null && Math.abs(+was.amount - +row.amount) > 0.001) || ['client_id', 'method'].some(k => k in row && (was[k] ?? null) !== (row[k] ?? null)))
-      throw new Error(`Bu yozuv avval saqlangan${was.amount != null ? ` (${fm(was.amount)} so'm)` : ''}. Boshqasi kerak bo'lsa, oynani yopib, yangisini kiriting`);
-  }
-  S.nid = null; return id;
+
+
+
+/* ---------- writing: one protection for every new record (task № 2а of the CTO) ----------
+   The answer to a writing is one of three: written; refused (the server said why); not known (the line broke, the gateway
+   answered instead of the server, the wait was too long). A window only says what it writes: write(kind, w, done). A kind is
+   described once by its section — writes({ pay: { … } }) in base.js:
+     t — its name; tbl — the table a row is put into, or rpc — the function of the database that writes; arg(w, id) — what the
+     function is given, if not { p: { …w.p, rid: id } }; sel or look(id, w) — how it is found by its number
+     see(x, p) — what a person typed, by names, the same from what was sent (x = w.p) and from the row of the base (p: what was sent): { Summa: [raw, shown] }
+     txt(row) — the record in a few words; lists — the lists to read again
+     act(row) — for an action on a record that is there: is it done, by anybody; ver(row) — the version of the record (w.seen: the
+     one this window showed); about(row, w) — is the found record about the same thing (for what cannot be written twice: once)
+     twin(w) — the same one written today by anybody, in the lists of this phone (rule 8); told(id, w, k) — the shop's Telegram (w: none when its window is closed; k: the access lent for it)
+     blind: [name, p => …] — what was typed but is not kept in the base as such: only compared with what was sent before
+     redo(w, row) — how a record that holds exactly what this window sent is brought to what is typed now; open(id) — its window, to correct it; fix — else, in words
+     far(e) — the office may have handed the record to somebody else: is it there? { row }, { hid } — nobody shows it to me; by(row) — where it came from, when nobody's name is on it
+     again — the function of the base knows the number even of a record it does not show
+   w: { c — the shop (the driver, the supplier) it is about, s — the sum, p — what is written, id — the record and seen — its version, for an action,
+        prep(id, k) — what has to be sent before it (photos, by the access k); false stops }
+   done(id, row): what the window does once it is in the database.
+   The number of a new record is made here before it is sent and is kept on the phone until its fate is known: only who and in what role, what
+   kind, which shop, the sum, the time, the number, the version seen and a print of what was sent (a checksum: nothing can be read from it).
+   Mine is what has my number and holds exactly what this window sent, never «written by the same employee»: two phones of
+   one person are two people. The check of the fate only reads and tells: only a person's press sends.
+   A new record takes the number of an earlier one only when that one surely did not arrive; «I am not shown it» is not «it did not arrive».
+   One that was found to have arrived after its answer was lost is remembered till the end of the day (OKEY): the very same thing typed
+   again is asked about, once; anything else is written without a question. */
+const WKEY = 'dist.yozuv', OKEY = 'dist.yozuv.ok', WR = { next: 3e3, t: null, busy: false, mem: new Map(), gone: new Set(), ok: [], asked: new Set(), run: new Set() }, DAY = 864e5;
+const wMs = () => S.dev.wait || 3e4;                       // longer without an answer: not known
+const wNow = () => tkNow().getTime() - 5 * 36e5;           // by the server's clock
+const wWhen = v => { if (!v) return ''; const d = tkDay(v); return `${d === today() ? 'soat' : dFull(d)} ${tkHm(v)}`; };
+// the phone's memory: closed or full, the numbers live as long as the page does, and writing goes on as before
+function wAll() {
+  let l = []; try { l = JSON.parse(localStorage.getItem(WKEY) || '[]'); } catch (e) { }
+  const old = wNow() - DAY;
+  return [...(Array.isArray(l) ? l : []).filter(e => e && e.id && WRITE[e.k] && !WR.mem.has(e.id)), ...WR.mem.values()].filter(e => !WR.gone.has(e.id) && !(e.in || e.no < old));
 }
-// a new document through its server function, with its id (the server returns the one already written)
-async function rpcOnce(name, p) { const r = await q(sb.rpc(name, { p: { ...p, rid: nid() } })); S.nid = null; return r; }
+// full: those known not to have arrived go first, the oldest of them; what is not known yet stays (forgotten, it could be written twice)
+const wFit = l => { let n = l.length - 60; return n > 0 ? l.filter(e => !(e.no && n-- > 0)).slice(-600) : l; };
+function wStore(l) { l = wFit(l); WR.mem.clear(); try { localStorage.setItem(WKEY, JSON.stringify(l)); } catch (e) { for (const x of l) WR.mem.set(x.id, x); } }
+const wKeep = e => { WR.gone.delete(e.id); wStore([...wAll().filter(x => x.id !== e.id), e]); };
+const wDrop = id => { wStore(wAll().filter(x => x.id !== id)); WR.gone.add(id); };
+const wGet = id => wAll().find(e => e.id === id);
+// this person's own only: on a shared phone nobody sees another's
+const wMine = f => S.me ? wAll().filter(e => e.u === S.me.id && f(e)) : [];
+// those that arrived after a lost answer, of today (Tashkent) only; e: { u, k, c, s, id, h } as above, t — when it was sent, at — when it was written
+function okAll() { let l = []; try { l = JSON.parse(localStorage.getItem(OKEY) || '[]'); } catch (e) { } return [...(Array.isArray(l) ? l : []).filter(e => e && e.id && !WR.ok.some(x => x.id === e.id)), ...WR.ok].filter(e => WRITE[e.k] && !WR.asked.has(e.id) && tkDay(e.at) === today()); }
+function okStore(l) { l = l.slice(-60); WR.ok = []; try { localStorage.setItem(OKEY, JSON.stringify(l)); } catch (e) { WR.ok = l; } }
+const okDrop = id => { WR.asked.add(id); okStore(okAll()); };
+// (not for what cannot be written twice: an action on a record that is there, or one the base takes once)
+function okKeep(K, k, e, row, h) { if (!K.step && !K.act && !K.about && h && !e.asked) okStore([...okAll().filter(x => x.id !== e.id), { u: S.me.id, k, c: e.c || '', s: e.s ?? null, id: e.id, h, t: e.t, at: wAt(K, row, e) }]); }
+// a new record in two steps: it is there, and its next step is not yet. Typed again today in a new window, it is asked about; done — nothing to ask (okDrop)
+// (one that is remembered already — its own answer was lost — stays remembered: false)
+const wHalf = (kind, id, p) => !okAll().some(x => x.id === id) && (okStore([...okAll(), { u: S.me.id, k: kind, c: '', s: null, id, h: wSig(WRITE[kind], p), t: wNow(), at: wNow() }]), true);
+// no answer of the database itself: whether it was written is not known
+// (its own answer has a code of its own: five signs of Postgres or PGRST…; a gateway or the browser may put any other there)
+const wNone = r => !!r.error && (/^(PGRST\w+|[0-9A-Z]{5})$/.test(r.error.code || '') ? /^(PGRST00[01]|08...|57P0[12])$/.test(r.error.code) : !(r.status >= 400 && r.status < 500 && r.status !== 408));
+const wAnswer = p => { let t; return Promise.race([Promise.resolve(p).then(r => wNone(r) ? { lost: true } : r, () => ({ lost: true })), new Promise(r => { t = setTimeout(() => r({ lost: true }), wMs()); })]).finally(() => clearTimeout(t)); };
+// what the base has under this number: { row } — null when it is surely not there; { hid } — it may be there, but this person
+// is not shown it: 'me' — dismissed or with another role, 'row' — the record may be somebody else's now; { lost } — it could not be asked
+const wTbl = (K, c) => typeof K.tbl === 'function' ? K.tbl(c) : K.tbl;
+const wId = (K, e) => K.step ? e.id.slice(e.id.indexOf(':') + 1) : e.id;   // an action keeps its kind before the number: one record may have several of them
+// the base does not keep the number of such a record yet (guess; task № 2б): one just like what was sent (by its print), written by me since then
+const wAlike = (K, e) => sb.from(K.tbl).select('*').eq('created_by', S.me.id).gte('created_at', new Date(e.t - 6e4).toISOString()).order('created_at').limit(50).then(r => r.error ? r : { data: r.data.find(x => wSame(K, e.h, x)) || null });
+async function wLook(K, e, w) {
+  const r = await wAnswer(once(() => K.guess ? wAlike(K, e) : K.look ? K.look(wId(K, e), w, e) : sb.from(wTbl(K, e.c)).select(K.sel || '*').eq(K.key || 'id', wId(K, e)).maybeSingle()));
+  if (r.lost || r.error) return { lost: true }; if (r.data) return { row: r.data };
+  // nothing is shown: would it be shown to me? A dismissed employee is not shown even the own row
+  const m = await wAnswer(once(() => sb.from('staff').select('role, active').eq('id', S.me.id).maybeSingle()));
+  if (m.lost || m.error) return { lost: true }; if (!m.data?.active || m.data.role !== S.role || e.r && e.r !== S.role) return { hid: 'me', role: !!m.data?.active };   // e.r: what he was when he sent it
+  if (K.step) return { row: null };   // an action: what it means that there is none, its kind says (sFate)
+  return K.act && (w || !K.look) ? { hid: 'row' } : K.far && !isBoss() ? K.far(e) : { row: null };   // an action: the record was there, and now it is not shown
+}
+// an action (step): what its section sends by the access lent to it for that; a function of the base, or an edge function; a row deleted
+// or changed — changed only while it still holds what this person saw (old): of a change that comes late, or of another's, nothing is written over
+const wSome = p => p.then(r => r.error || r.data?.length ? r : { none: true });   // not one row was there to change
+function sSend(K, w, old) {
+  if (K.send) return lend(K.ops, k => K.send(k, w, old));
+  if (K.fn) return REAL.functions.invoke(K.fn, { body: K.arg(w) }).then(async ({ data, error }) => { if (!error) return { data }; let j = null; try { j = await error.context.json(); } catch (e) { } return j?.error && !(error.context.status >= 500) ? { error: { message: j.error, code: 'P0001' } } : { lost: true }; });
+  if (K.doc) return REAL.rpc('delete_doc', { p: { tbl: K.tbl, id: w.id, reason: w.p.why } });   // money and stock: the document and its lines stay for the owner (Nazorat)
+  if (K.rpc) return REAL.rpc(K.rpc, K.arg(w, old));
+  const p = K.row ? K.row(w, old) : w.p; if (K.on && !old) return REAL.from(wTbl(K, w.c)).insert(p);   // there was none: if there is one now, it is somebody else's, and it is not written over
+  const key = K.key || 'id', b = K.gone ? REAL.from(wTbl(K, w.c)).delete().eq(key, w.id) : REAL.from(wTbl(K, w.c)).update(p).eq(key, w.id);
+  if (old && !K.gone) for (const c of K.cond || Object.keys(w.p)) if (old[c] == null) b.is(c, null); else b.eq(c, old[c]);
+  return wSome(b.select(key));
+}
+const wSend = (K, w, id, ed) => wAnswer(K.step ? sSend(K, w, ed) : ed ? REAL.rpc(ed.rpc, ed.arg) : K.tbl && !K.rpc ? REAL.from(wTbl(K, w.c)).insert({ ...w.p, id }) : REAL.rpc(w.rpc || K.rpc, K.arg ? K.arg(w, id) : { p: { ...w.p, rid: id } }));
+// what was typed and what is in the base, compared by everything the person typed
+const wRaw = v => JSON.stringify(Array.isArray(v) ? v[0] ?? '' : v ?? ''), wShow = v => String((Array.isArray(v) ? v[1] : v) ?? '') || '—';
+const wDiff = (K, p, row) => { if (!K.see) return []; const a = K.see(p, p), b = K.see(row, p); return Object.keys(a).filter(k => a[k] !== undefined && wRaw(a[k]) !== wRaw(b[k])).map(k => [k, wShow(b[k]), wShow(a[k])]); };
+const wBlind = (K, p) => JSON.stringify(K.blind[1](p));
+// a print of what was typed, by the names of the fields: from what was sent, and from the row by the same fields
+const wSum53 = t => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909); b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909); return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
+const wSig = (K, x, keys) => { const a = K.see ? K.see(x, keys ? null : x) : {}, l = keys || Object.keys(a).filter(k => a[k] !== undefined && !K.loose?.includes(k)); return wSum53(l.map(k => k + wRaw(a[k])).join('\n') + (K.blind && !keys ? wBlind(K, x) : '')) + '|' + l.map(k => k.replace(/,/g, ';')).join(); };   // a name may have a comma of its own («Chegirma, %»)
+const wSame = (K, h, row) => !!h && wSig(K, row, h.slice(h.indexOf('|') + 1).split(',').filter(Boolean).map(k => k.replace(/;/g, ','))) === h;
+const wIn = (...l) => { const t = l.filter(Boolean).join(', '); return t && ` (${t})`; };
+const wSum = v => v == null || v === '' ? '' : `${+v % 1 ? fmq(v) : fm(v)} so'm`;
+const wWho = v => [v || '', v ? sName(v) : ''], wDay = v => [v || '', v ? dFull(v) : ''];
+const wItems = l => { const x = (l || []).filter(i => +i.qty || +i.bonus).map(i => [i.product_id, +i.qty]).sort((a, b) => a[0] < b[0] ? -1 : 1); return [x, x.map(([p, n]) => `${M.products.get(p)?.short || M.products.get(p)?.name || '—'} × ${fmq(n)}`).join(', ')]; };
+// a list where two of one name there cannot be: the refusal of the base in words; one found under its number is that very one
+const noDup = e => /duplicate key|_key\b|_uq\b/i.test(e?.message || '') ? "Bunday nomli yozuv bazada bor: ro'yxatdan tanlang yoki boshqa nom yozing." : '';
+const sameN = (x, w) => (x.name || '').trim().toLowerCase() === (w.p.name || '').trim().toLowerCase();
+// in the window, above its buttons: stays until the next step (a message on top of the screen goes away)
+function wNote(t) { let n = $('#wr_note'); if (!t) return n?.remove(); if (!n) { const f = $('.sh-f', sbox); if (!f) return; f.insertAdjacentHTML('beforebegin', '<p class="note" id="wr_note" role="status" style="margin:0 16px 10px"></p>'); n = $('#wr_note'); } n.textContent = t; }
+// has anything in the window been changed since it was sent
+const wPrint = () => JSON.stringify([$$('input, select, textarea', sbox).map(i => /^(checkbox|radio)$/.test(i.type) ? i.checked : i.value), $$('[data-kind], [data-mode]', sbox).map(i => i.dataset.kind || i.dataset.mode), $$('img', sbox).length, S.od?.client_id]);
+const wOf = (K, id) => { if (typeof K.of === 'function') return K.of(id); const x = K.of[0]().find(y => y.id === id); return x ? K.of[1](x) : ''; };
+const wName = (K, e, row) => { const s = row && K.txt ? K.txt(row) : K.of ? wOf(K, wId(K, e)) : [M.clients.get(e.c)?.name || M.staff.get(e.c)?.name, wSum(e.s)].filter(Boolean).join(', '); return K.t + (s ? ` (${s})` : ''); };
+const wVer = (K, row) => K.step ? wAt(K, row) : K.ver?.(row) || row.updated_at || row.done_at || row.created_at;   // when it was last changed
+const wAt = (K, row, e) => K.step ? row && (K.at ? K.at(row) : row.updated_at) || null : row && (K.at?.(row) || row.created_at) || e?.at || e?.t;   // when it was written
+const wBy = (row, K) => K?.step ? row && (K.who ? K.who(row) : row.updated_by) || null : row.updated_by || row.edited_by || row.done_by || row.delivered_by || row.created_by;
+// its fate is known: the mark goes at once and touches no other record; the shop is told, once
+// (the number is gone from the phone's memory already: another window of the program has settled it, and told)
+function wEnd(K, e, w) { const mine = !!wGet(e.id); wDrop(e.id); if (!e.told) { e.told = true; if (K.told && mine) lend(['invoke telegram'], k => K.told(e.id, w, k)).catch(x => console.warn('told', x)); } }
+// the shop's message goes only from here, once a writing is confirmed: a section that asks for one gets a refusal
+const wTold = () => refuse('told');
+// what the base does not keep as it was typed (K.blind): was it the same in everything sent under this number
+const wBlindOff = (K, a, p) => !!K.blind && ((a.ps || []).some(x => wBlind(K, x) !== wBlind(K, p)) || !a.ps?.length && !!a.h0 && a.h0 !== wSig(K, p));
+/* what the base holds, by the number and by what is in it (never by whose name is on it):
+   'no' — not arrived: the record is as this window saw it; 'is' — what is typed now is there;
+   'mine' — exactly what this window sent before is there; 'other' — something else: changed from another phone, or by another person */
+function wFate(K, a, row, p) {
+  if (K.step) return sFate(K, a, row, p);
+  if (!row || K.act && (!K.act(row) || a.seen && Date.parse(wVer(K, row)) === Date.parse(a.seen))) return 'no';
+  if (!p) return !K.act || K.look || wSame(K, a.h, row) ? 'is' : 'other';  // its window is closed: its own number, or the print of what was sent
+  const js = JSON.stringify(p), sent = (a.ps || []).filter(x => JSON.stringify(x) !== js).some(x => !wDiff(K, x, row).length);   // what this window sent before what is typed now
+  // no difference to be seen, but the earlier one looks the same (what was changed is a field the base does not show back): it may be the earlier one
+  if (!wDiff(K, p, row).length && !wBlindOff(K, a, p) && !(K.redo && sent)) return 'is';
+  return sent ? 'mine' : 'other';
+}
+// the same of an action. K.gone: a deletion — no row is what was wanted; K.make: it makes a row; K.act(row): is it done, by anybody. Else it is a change:
+// what is there is compared with what was typed, with what the person saw, and with what this window sent before. 'lack': there is no such record any more
+function sFate(K, a, row, p) {
+  if (K.gone) return row ? 'no' : 'is'; if (!row) return K.make ? 'no' : 'lack'; if (K.act && !K.act(row, p)) return 'no';
+  if (p ? !wDiff(K, p, row).length : !a.h && !a.h0 || wSame(K, a.h || a.h0, row)) return 'is';
+  if (a.seen && wSame(K, a.seen, row)) return 'no';
+  return (a.ps || []).some(x => !wDiff(K, x, row).length) || wSame(K, a.h0, row) ? 'mine' : 'other';
+}
+function wUnk(K, e, before, part) {
+  for (const k of K.lists || []) NET.due.set(k, NET.n);
+  const t = before ? `Avvalgi yozuv — ${wName(K, e)}, ${wWhen(e.t)} — bazaga yetgan-yetmagani hali noma'lum, aloqa yo'qligi uchun tekshirib bo'lmadi. Yangisi yozilmadi: aloqa qaytgach yana bosing.`
+    : K.step ? `Bajarilgan-bajarilmagani noma'lum: serverdan javob kelmadi. ${part || ''}${K.free ? "Aloqa qaytgach yana bosing: qayta bosishning zarari yo'q." : `${K.here ? 'Oynani yopmang: aloqa' : 'Aloqa'} qaytgach ilova o'zi tekshirib, shu yerda aytadi. Yana bossangiz ham ikki marta bajarilmaydi.`}`
+    : `Yozilgan-yozilmagani noma'lum: serverdan javob kelmadi. ${K.part || ''}Aloqa qaytgach ilova o'zi tekshirib, shu yerda aytadi. ${K.guess ? "Yana bossangiz, avval ro'yxatni tekshiradi: xuddi shunday yozuv bo'lsa, so'raydi." : "Yana bossangiz ham ikkinchi yozuv bo'lmaydi."}`;
+  wNote(t); toast(t, 1, $('#wr_note') ? 7e3 : 12e3); WR.next = 3e3; if (!K.free) wPlan(); return false;   // in a window the words stay: the red one only covers its buttons
+}
+// the program would not see it even if it were there: it does not say «not arrived». The number stays until the fate is known
+function wHid(K, e, hid, quiet) {
+  const g = wGet(e.id); if (g) wKeep({ ...g, x: 1, hid: wNow() });
+  const t = `${wName(K, e)}, ${wWhen(e.t)}: ` + (hid === 'new' ? `do'konlaringiz orasida ko'rinmayapti. Yo bazaga yetib bormagan, yo ofis uni boshqa agentga bergan: ofisdan so'rang.`
+    : `bazaga yetgan-yetmaganini tekshirib bo'lmadi, ${hid === 'me' ? 'yozuvlar sizga hozir ko\'rsatilmayapti (hisobingiz yopilgan yoki lavozimingiz o\'zgargan)' : 'bu yozuv endi sizga ko\'rinmaydi (boshqa xodimga berilgan bo\'lishi mumkin)'}. Yozilgan-yozilmaganini ofisdan so'rang.`);
+  if (!quiet) toast(t, 1, 15e3); return t;
+}
+// what the base says of an action that is done: when, and by whom, where it keeps that
+// (a deleted document: the owner's list of deleted ones; else the time when this phone sent it)
+const wTrace = (K, id) => (K.doc || K.kept) && isRahbar() ? wAnswer(sb.from('deleted_docs').select('at, actor').eq('tbl', K.tbl).eq('row_id', id).order('id', { ascending: false }).limit(1)).then(r => r.data?.[0] ? { updated_at: r.data[0].at, updated_by: r.data[0].actor } : null) : null;
+const sDid = async (K, e, row) => { const x = row || await wTrace(K, wId(K, e)), by = wBy(x, K); return `${wName(K, e, row)}: ${['bajarilgan ekan', wWhen(wAt(K, x) || e.again !== false && e.t), by && by !== S.me.id && sName(by)].filter(Boolean).join(', ')}.`; };
+async function wDone(K, kind, a, w, done, row, was) {
+  if (a.over) return true; a.over = true;
+  wEnd(K, a, w); if (was) okKeep(K, kind, a, row, wSig(K, w.p)); if (S.wr?.[kind] === a) delete S.wr[kind]; wNote('');
+  if (K.step) {
+    if (was) toast(await sDid(K, a, row), 0, 7e3); else if (w.ok) toast(typeof w.ok === 'function' ? w.ok(row) : w.ok);
+    if (done) await done(w.id, row, !!was); else { if (a.win) closeSheet(); if ((K.doc || K.kept) && HAS.watch) load('watch').catch(() => { }); await saved(...K.lists); render(); }
+    return true;
+  }
+  if (was && !K.quiet) toast(`${wName(K, a, row)}: bazaga yozilgan ekan, ${wWhen(wAt(K, row, a))}. Ikkinchi marta yozilmadi.`, 0, 7e3);
+  await done(a.id, row); return true;
+}
+// what is in the base is not what was typed: shown — what, who, when — and never «written». Nothing is sent and what was typed stays in the window
+async function wOther(K, a, p, row, quiet) {
+  const by = wBy(row, K), own = wFate(K, a, row, p) === 'mine', who = own ? 'shu oynadan avval yuborganingiz' : !by ? '' : by === S.me.id ? 'sizning nomingizdan, boshqa telefon yoki oynadan' : sName(by), d = wDiff(K, p, row);
+  if (wBlindOff(K, a, p)) d.push([K.blind[0], 'avvalgi tanlov', 'yangi tanlov']);
+  if (K.step || K.act && !own) wDrop(a.id); else { wEnd(K, a); const x = (a.ps || []).find(x => !wDiff(K, x, row).length); okKeep(K, a.k, a, row, x ? wSig(K, x) : a.h || a.h0); }   // done by somebody else: the shop was told by them
+  const said = d.length ? `Bazada — ${d.map(x => `${x[0]}: ${x[1]}`).join('; ')}. Siz yozganingiz — ${d.map(x => `${x[0]}: ${x[2]}`).join('; ')} — saqlanmadi.` : 'Siz hozir yozganingiz saqlanmadi.';
+  const t = `Bazada boshqacha yozilgan${wIn(wWhen(wVer(K, row) || !K.step && a.t), who)}. ${said}`;
+  if (!K.open) { const x = [t, K.fix].filter(Boolean).join(' '); wNote(x); if (!quiet) toast(x, 1, 12e3); if (K.step) readIn(K.lists || []).then(netDraw); return false; }
+  wNote(t); if (quiet || !(await ask(`${t} Bazadagi yozuvni ochib tuzatasizmi?`, 0, ['Ochib tuzatish', 'Shu oynada qolish']))) return false;
+  a.over = true; closeSheet(); await readIn(K.lists || []); render(); await K.open(wId(K, a), row); if (K.fix) toast(K.fix, 0, 9e3); return false;
+}
+// «is it a second one?»: the buttons say what will happen — true: another one, it is written; false: the same one, it is not
+// (row: none — it is known to be there, but cannot be read now)
+const wTwo = async (K, row, c, e) => ask(`${tkDay(wAt(K, row, e)) === today() ? 'Bugun' : 'Avvalroq'} yozilgan, ${wWhen(wAt(K, row, e))}: ${wName(K, e || { c }, row)}. Yozgan: ${e ? 'siz, shu telefondan' : row.created_by === S.me.id ? 'siz' : row.created_by ? sName(row.created_by) : await K.by?.(row) || "noma'lum"}. Bu ikkinchisimi?`, 0, ['Bu boshqa — yozilsin', "Bu o'sha — yozilmasin"]);
+async function write(kind, w, done) {
+  const K = WRITE[kind]; if (!K) refuse(`«${kind}»`); if (K.step) return wStep(K, kind, w, done);
+  if (K.guess && !w.id) { const g = await wGuess(K, kind, w, done); if (g !== undefined) return g; }
+  const c = w.c || '', wr = S.wr = S.wr || {}, seen = K.act ? w.seen || w.p.seen : null, stop = r => r.hid && (r.hid === 'me' ? !(r.role && !w.id) : !K.again), sig = wSig(K, w.p), now = JSON.stringify(w.p); let a = wr[kind], r = null, other = false, ed = null;
+  if (a && w.id && a.id !== w.id) a = null;
+  // one of the same kind and shop whose fate this phone does not know yet: first that one
+  if (!a) for (const e of wMine(x => x.k === kind && (w.id ? x.id === w.id : x.c === c))) {
+    const was = { id: e.id, t: e.t, c: e.c, s: e.s, r: e.r, sent: true, x: 1, k: kind };
+    if (w.id) { a = { ...was, seen }; break; }                       // an action: the record itself says
+    const l = await wLook(K, e); if (l.lost) return wUnk(K, e, true);
+    // not shown to me: the earlier one stays unknown, which is said once, and this one has a number of its own. Taken for «did not arrive», its
+    // number would make the base refuse this one, or change the earlier one. (K.again: asked by its number, the base itself says whether it has it)
+    if (l.hid && !(K.again && l.hid === 'new')) { wHid(K, e, l.hid, e.hid); continue; }
+    if (!l.row) { if (!a) { a = { ...was, h0: e.h, lent: e }; r = l; } continue; }   // did not arrive: this one goes under its number, so that the first can never become a second record
+    if (K.about?.(l.row, w)) { a = { ...was, h0: e.h }; r = l; break; }
+    wEnd(K, e); if (K.about || l.row.status === 'cancelled') continue;
+    if (await wTwo(K, l.row, c, e)) { other = true; continue; }
+    a = { ...was, h0: e.h, told: true }; r = l; break;                        // the same one: what is typed is compared with it
+  }
+  // exactly this was sent today, its answer was lost, and it was found later that it had arrived: is it a second one? (a person may not have read that it was written)
+  if (!w.id && !other && (!a || !a.sent || a.lent) && S.wyes?.[kind] !== now) for (const e of okAll().filter(x => x.u === S.me.id && x.k === kind && x.c === c && x.h === sig)) {
+    const l = await wLook(K, e); if (!l.lost && !l.hid && (!l.row || l.row.status === 'cancelled')) { okDrop(e.id); continue; }   // taken away since: nothing to ask about
+    const two = await wTwo(K, l.row, c, e); okDrop(e.id); if (two) { other = true; continue; }
+    if (!l.row) { toast('Yozilmadi: avvalgisi bazada turibdi.', 0, 6e3); return false; }
+    a = { id: e.id, t: e.t, c: e.c, s: e.s, h0: e.h, sent: true, told: true, asked: true }; r = l; break;
+  }
+  // what is there is not what is typed now. If the number was an earlier record's, and it is that one that has arrived after all, this one is another: asked (rule 4)
+  const fresh = () => { wDrop(a.id); delete wr[kind]; S.wyes = { ...S.wyes, [kind]: JSON.stringify(w.p) }; return write(kind, w, done); };
+  const differs = async row => { const l = a.lent; if (!l || l.h === sig || !K.blind && !wSame(K, l.h, row)) return wOther(K, a, w.p, row); wEnd(K, l); a.told = true; return await wTwo(K, row, c, l) ? fresh() : wOther(K, a, w.p, row); };
+  // the earlier one, whose number this one has taken, is not there: said once this one is written
+  const missed = () => { const l = a.lent; if (l && l.h !== sig && !l.no) toast(`Avvalgisi — ${wName(K, l)}, ${wWhen(l.t)} — bazaga yetib bormagan. Kerak bo'lsa, uni qaytadan kiriting.`, 1, 12e3); };
+  wr[kind] = a || (a = { id: w.id || newId(), t: wNow(), seen });
+  if (a.sent) {
+    if (!r) r = await wLook(K, a, w);
+    if (a.over) return true; if (r.lost) return wUnk(K, a);
+    if (stop(r)) { wNote(wHid(K, a, r.hid)); return false; }
+    const f = wFate(K, a, r.row, w.p); if (f === 'is') return wDone(K, kind, a, w, done, r.row, true);
+    // sent on top only over exactly what this very window wrote, and only now, when the person has pressed
+    if (f === 'mine') ed = K.redo?.(w, r.row); if (f !== 'no' && !ed) return differs(r.row);
+  }
+  // the same one is written today already (rule 8): asked once for what is typed now
+  const x2 = !other && !ed && !w.id && S.wyes?.[kind] !== now && K.twin?.(w);
+  if (x2 && !(await wTwo(K, x2, c))) { toast('Yozilmadi: avvalgisi bazada turibdi.', 0, 6e3); return false; }
+  if (x2 || other) S.wyes = { ...S.wyes, [kind]: now };
+  if (w.prep && (await lend(['upload photos'], k => w.prep(a.id, k))) === false) return false;
+  const again = a.sent, lent = a.lent, e = { u: S.me.id, r: S.role, k: kind, c, s: w.s ?? null, t: again ? a.t : a.t = wNow(), id: a.id, h: sig, ...(seen ? { v: seen } : {}) };
+  wNote(''); wKeep(e); Object.assign(a, { k: kind, sent: true, w, done, c, s: e.s, h: sig, fp: wPrint(), x: 0, no: 0, hid: 0 });   // c — the shop of what was sent: another may be chosen in the window later
+  (a.ps = a.ps || []).push(JSON.parse(JSON.stringify(w.p)));
+  const x = await wSend(K, w, a.id, ed); if (a.over) return true;
+  if (x.lost) { wKeep({ ...e, x: 1 }); a.x = 1; return wUnk(K, a); }
+  // sent before under this number, or refused: the base says whether it is there, and with what in it
+  const dup = x.error?.code === '23505';
+  if ((again || dup) && (x.error || K.rpc && !w.id && !ed)) {
+    r = await wLook(K, a, w); if (r.lost) { wKeep({ ...e, x: 1 }); a.x = 1; return wUnk(K, a); }
+    if (r.row) {
+      const f = wFate(K, a, r.row, w.p); if (f === 'is') { missed(); return wDone(K, kind, a, w, done, r.row, !!x.error); }
+      if (f !== 'no' && !(ed && f === 'mine')) return differs(r.row);   // it arrived at that very moment
+    } else if (!x.error || dup && /_pkey/.test(x.error.message) && again) {   // it is there, but not shown to me: the earlier one, somebody else's now
+      if (lent && lent.h !== sig) { wEnd(K, lent); return fresh(); }
+      if (a.ps.some(p => JSON.stringify(p) !== now)) { wNote(wHid(K, a, r.hid || 'row')); return false; }   // corrected in the window meanwhile: which of them it holds cannot be seen
+      return wDone(K, kind, a, w, done, {}, true);
+    } else if (r.hid && !(K.again && r.hid === 'new')) { wNote(`${wHid(K, a, r.hid)} Server javobi: «${errText(x.error)}»`); return false; }   // refused, and what was sent before cannot be seen: not «did not arrive»
+  }
+  if (!x.error) { missed(); return wDone(K, kind, a, w, done, x.data); }
+  a.no = 1; const no = r?.hid ? {} : { no: lent?.no || wNow() };   // «did not arrive» — only when it would have been seen
+  if (ed) wEnd(K, a); else if (lent) wKeep({ ...lent, ...no }); else if (again) wKeep({ ...e, x: 1, ...no }); else { wDrop(a.id); a.sent = false; a.ps = null; }   // nothing is on its way: the number stays this window's
+  throw Object.assign(new Error(K.says?.(x.error) || errText(x.error)), { keep: again });   // keep: the window stays, whatever the server said: what was typed is not lost
+}
+// a new record whose number the base does not keep yet (guess): what was sent before and not answered is looked for in the list, and one just like it
+// is asked about; none — it is sent under the same number, which the base will know after the task № 2б. undefined: nothing in the way
+async function wGuess(K, kind, w, done) {
+  const wr = S.wr = S.wr || {}, a0 = wr[kind], l = wMine(e => e.k === kind); let free = null;
+  if (a0?.sent && !l.some(e => e.id === a0.id)) l.push({ k: kind, id: a0.id, t: a0.t, c: a0.c, s: a0.s, h: a0.h, r: S.role });
+  for (const e of l) {
+    const r = await wLook(K, e); if (r.lost) return wUnk(K, e, e.id !== a0?.id); if (r.hid) { wNote(wHid(K, e, r.hid)); return false; }
+    if (!r.row) { if (free) wDrop(e.id); else free = e; continue; }
+    const two = await wTwo(K, r.row, e.c); wDrop(e.id); if (two) continue;
+    const a = wr[kind] = { ...e, sent: true }; return wDiff(K, w.p, r.row).length ? wOther(K, a, w.p, r.row) : wDone(K, kind, a, w, done, r.row, true);
+  }
+  if (free) wr[kind] = { id: free.id, t: wNow(), seen: null }; else if (a0?.sent) delete wr[kind];
+}
+const NOANS = "serverdan javob kelmadi";
+/* an action on what is there: a change, a cancellation, a deletion, a list written over. Its kind says step: 1, and
+     how it is sent — see sSend; ops: the only things its send may do; what it means — see sFate; of: [the list of this phone, a row in a few words] or of(id): its name while it is there no more, or cannot be read
+     tbl or look(id, w, e) — where to see whether it is done; at(row), who(row) — when and by whom; doc — a document of money or stock deleted with its reason, kept — another one the owner's list of deleted ones has; says(error, row, w) — the refusal in other words
+     one — nothing in the window can be typed for it: found done, it is finished whatever else was typed there
+     on — by its key there can be only one (a plan of a month): one that is there already is shown, never written over
+     free — sent again it does no harm, and there is nothing to look at: nothing is kept on the phone, nothing is promised
+     here — only the window knows what to look at: it is not kept on the phone when that is closed
+   w: { id — of what, p — what is typed, old — the row as this person saw it, part — which steps are done already, ok — what is said once it is done,
+        hush — asked for by the program inside another action: that one says what came of it }; no done — its window is closed and its lists are read.
+   Done already, by this person before the answer was lost or by another, is not an error: said calmly, with the time (rule 6) */
+async function wStep(K, kind, w, done) {
+  const id = `${kind}:${w.id}`; if (WR.run.has(id)) return false; WR.run.add(id);   // the list is drawn again and its button lives: the same thing is on its way
+  try {
+    const p = w.p || {}, sig = wSig(K, p), was = w.old && K.see ? wSig(K, w.old) : null, wr = S.wr = S.wr || {}, c = w.c || '', s = w.s ?? null; let a = wr[kind], old = w.old || null, r = null;
+    if (a?.id !== id) { const e = !K.free && !K.here && wMine(x => x.id === id)[0]; a = e ? { id, t: e.t, c: e.c, s: e.s, r: e.r, h0: e.h, seen: was || e.v, sent: true, x: 1, k: kind } : { id, t: wNow(), c, s, seen: was }; }
+    wr[kind] = a; a.win = !sheet.hidden; const again = a.again = !!a.sent && !K.free, lack = () => { wDrop(id); delete wr[kind]; const t = `${wName(K, a)}: bu yozuv bazada topilmadi — o'chirilgan yoki endi sizga ko'rinmaydi. Hech narsa yozilmadi.`; wNote(t); toast(t, 1, 12e3); return false; };
+    if (again) {
+      r = await wLook(K, a, w); if (a.over) return true; if (r.lost) return wUnk(K, a, false, w.part); if (r.hid) { wNote(wHid(K, a, r.hid)); return false; }
+      const f = sFate(K, a, r.row, p); if (f === 'is') return await wDone(K, kind, a, w, done, r.row, true); if (f === 'lack') return lack();
+      if (f === 'other' || f === 'mine' && K.make) return await wOther(K, a, p, r.row); if (f === 'mine') old = r.row;   // over exactly what this very window wrote
+    } else a.t = wNow();
+    const e = { u: S.me.id, r: S.role, k: kind, c, s, t: a.t, id, h: sig, ...(a.seen ? { v: a.seen } : {}) }, keep = !K.free && !K.here;
+    wNote(''); if (keep) wKeep(e); Object.assign(a, { k: kind, sent: true, w, done, c, s, h: sig, fp: wPrint(), x: 0, no: 0, hid: 0 }); if (!K.free) (a.ps = a.ps || []).push(JSON.parse(JSON.stringify(p)));
+    const x = await wSend(K, w, id, old); if (a.over) return true;
+    if (x.lost) { if (w.hush) throw new Error(NOANS); if (keep) wKeep({ ...e, x: 1 }); a.x = 1; return wUnk(K, a, false, x.part || w.part); }
+    // not one row was there to change, and nothing is looked at (free): that is «no» only to a person who may not write any more
+    if (x.none && K.free) { const m = await wAnswer(sb.from('staff').select('active').eq('id', S.me.id).maybeSingle()); if (m.data?.active) x.none = false; }
+    if (!x.error && !x.none) return await wDone(K, kind, a, w, done, x.data);
+    // refused, or not one row has changed: the base says what is there
+    if (!K.free) {
+      r = await wLook(K, a, w); if (a.over) return true;
+      if (r.lost && (again || x.none)) { if (keep) wKeep({ ...e, x: 1 }); a.x = 1; return wUnk(K, a, false, w.part); }
+      if (!r.lost && !r.hid) {
+        const f = sFate(K, a, r.row, p); if (f === 'is' && (again || !K.make || K.on)) return await wDone(K, kind, a, w, done, r.row, true);
+        if (f === 'lack') return lack(); if ((f === 'other' || f === 'mine') && (again || x.none || K.act || K.on && x.error?.code === '23505' || staleWin(x.error))) return await wOther(K, a, p, r.row);
+      } else if (r.hid && again) { wNote(wHid(K, a, r.hid)); return false; }
+    }
+    if (again) { a.no = 1; if (keep) wKeep({ ...e, x: 1, no: wNow() }); } else { if (keep) wDrop(id); a.sent = false; a.ps = null; }
+    // the record has another version now, but what is changed in this window was not touched: it may go over that version, when the person presses again
+    if (r?.row && w.old && K.row && staleWin(x.error)) { S.was = r.row; const by = wBy(r.row, K); throw Object.assign(new Error(`${wName(K, a, r.row)}: shu orada boshqa maydonlari o'zgargan${wIn(wWhen(wAt(K, r.row)), by && by !== S.me.id && sName(by))}. Siz o'zgartirganlar joyida turibdi: saqlash uchun yana bosing.`), { keep: true }); }
+    throw Object.assign(new Error(x.none ? "Hech narsa o'zgarmadi: bu amalga ruxsatingiz yo'q yoki hisobingiz yopilgan. Ofisdan so'rang." : K.says?.(x.error, r?.row, w) || errText(x.error)), { keep: true });
+  } finally { WR.run.delete(id); }
+}
+/* before a window opens again: what was sent from it on this phone and never answered (rule 4). want(e): which of this person's own.
+   Gives them one by one: { lost } — could not be asked, { hid } — not shown to this person (both are said here), { row, fate, by } — what
+   the base holds, as wFate says it. One whose fate is known now is settled here: its number goes, the shop is told */
+async function* wAgo(want) {
+  for (const e of wMine(want)) {
+    const K = WRITE[e.k], r = await wLook(K, e), x = { k: e.k, id: e.id, t: e.t };
+    if (r.lost) { wUnk(K, e, true); yield { ...x, lost: true }; return; }
+    if (r.hid) { wHid(K, e, r.hid, e.hid); yield { ...x, hid: r.hid }; continue; }
+    const fate = wFate(K, { ...e, seen: e.v }, r.row); if (fate === 'is') wEnd(K, e); else if (fate !== 'no') wDrop(e.id);
+    if (fate !== 'no' && S.wr?.[e.k]?.id === e.id) delete S.wr[e.k];
+    yield { ...x, row: r.row, fate, by: r.row && wBy(r.row, K) };
+  }
+}
+function wPlan() { clearTimeout(WR.t); WR.t = setTimeout(wCheck, WR.next); WR.next = Math.min(WR.next * 2, 3e5); }
+// the internet is back, the app was opened or came to the front, or some time went by: did it arrive? Only reads and tells: there is no way from here to a writing
+// (two windows of the program have one memory: a fate is settled by one of them at a time, so that the shop is told once — and each window says itself
+// what it has promised, though the other one has settled it already. a.x — this window does not know yet, a.no — it has said «not there»)
+const wLock = f => navigator.locks?.request ? navigator.locks.request(WKEY, f) : f();
+async function wCheck(now) {
+  clearTimeout(WR.t); WR.t = null; if (now) WR.next = 3e3;
+  if (WR.busy || !S.me || !REAL || !NET.on) return;
+  const ep = NET.ep, own = Object.values(S.wr || {}).filter(a => a.sent && a.x && !a.over && !a.no && !WRITE[a.k].free), l = [...wMine(e => now || !(e.no || e.hid) || own.some(a => a.id === e.id)), ...own.filter(a => !wGet(a.id)).map(a => ({ u: S.me.id, k: a.k, c: a.c, s: a.s, t: a.t, id: a.id, h: a.h, x: 1, own: 1 }))], keys = new Set(); let left = false; if (!l.length) return;
+  WR.busy = true;
+  try {
+    for (const e of l) {
+      const K = WRITE[e.k], win = () => { const a = S.wr?.[e.k]; return a && a.id === e.id && !a.over && (a.win === false || !sheet.hidden) ? a : null; };
+      if (S.win?.size || WR.run.has(e.id) || !e.x && !e.no && wNow() - e.t < wMs() + 5e3) { left = true; continue; }   // it is being sent right now
+      let r, a, f;
+      const go = await wLock(async () => {
+        r = await wLook(K, e, win()?.w); if (ep !== NET.ep) return 'end'; if (r.lost) return 'lost'; if (S.win?.size || WR.run.has(e.id)) return 'later';
+        a = win(); if (!wGet(e.id) && !a) return 'next';   // the person was quicker, or the other window
+        f = r.hid || wFate(K, a || { ...e, seen: e.v }, r.row, a?.w.p); if ((f === 'is' || f === 'mine') && !(K.guess && a)) wEnd(K, a || e, a?.w);
+      });
+      if (go === 'end') return; if (go === 'lost') { left = true; break; } if (go === 'later') { left = true; continue; } if (go) continue;
+      const still = a && (K.one || wPrint() === a.fp);
+      if (r.hid) { if (a) { if (a.hid === r.hid) continue; a.hid = r.hid; } const t = wHid(K, e, r.hid, e.hid); if (a) wNote(t); continue; }
+      if (f === 'no') {
+        if (a ? a.no : e.no) continue; if (a) a.no = 1; if (!e.own && !e.no) wKeep({ ...e, no: wNow(), hid: undefined });
+        const t = `${wName(K, e)}, ${wWhen(e.t)}: ${K.step ? 'bazada bajarilmagan' : 'bazaga yetib bormagan, yozilmagan'}.`;
+        if (a) { wNote(`${t} Kerak bo'lsa, yana bosing.`); toast(t, 1, 9e3); } else toast(`${t} ${K.step ? "Kerak bo'lsa, qaytadan bajaring" : "Kerak bo'lsa, qaytadan kiriting"}.`, 1, 15e3);
+        continue;
+      }
+      if (K.guess && a) { wNote(`Bazada xuddi shunday yozuv bor: ${wName(K, e, r.row)}, ${wWhen(wAt(K, r.row, e))}. Shu yozuv bo'lsa, oynani yoping: u saqlangan. Yana bossangiz, ilova so'raydi.`); continue; }
+      (K.lists || []).forEach(k => keys.add(k));
+      if (a && still && f !== 'lack') { await busy($('.sh-f .btn.pri', sbox), () => f === 'is' ? wDone(K, e.k, a, a.w, a.done, r.row, true) : wOther(K, a, a.w.p, r.row)); if (K.part && !sheet.hidden) wNote(K.next); continue; }
+      if (a && f === 'other') { await wOther(K, a, a.w.p, r.row, true); continue; }   // he is typing: told in the window, no question over it
+      if (f === 'other' || f === 'lack') wDrop(e.id); else wEnd(K, a || e, a?.w);
+      okKeep(K, e.k, e, r.row, e.h);
+      if (f === 'lack') { const t = `${wName(K, e)}, ${wWhen(e.t)}: bu yozuv bazada topilmadi — o'chirilgan yoki endi sizga ko'rinmaydi.`; if (a) wNote(t); toast(t, 1, 12e3); }
+      else if (f === 'other') toast(`${wName(K, e, r.row)}: bazada siz yozgandek emas${wIn(wWhen(wVer(K, r.row)), wBy(r.row, K) && (wBy(r.row, K) === S.me.id ? 'sizning nomingizdan, boshqa telefon yoki oynadan' : sName(wBy(r.row, K))))}. Ochib tekshiring.`, 1, 15e3);
+      else { const t = K.step ? await sDid(K, e, r.row) : `${wName(K, e, r.row)} bazaga yozilgan, ${wWhen(wAt(K, r.row, e))}.`; if (a) wNote(`Avvalgi bosganingiz: ${t} Shundan keyin oynada o'zgartirdingiz: saqlashni bossangiz, ilova farqini ko'rsatadi.`); else toast(t, 0, 12e3); }
+    }
+  } finally { WR.busy = false; }
+  if (keys.size) { await readIn([...keys]); netDraw(); }
+  if (left) wPlan();
+}
 
 /* ---------- toasts, confirm, sheets ---------- */
 function toastEl(t, err, ms) { const d = document.createElement('div'); if (err) d.className = 'e'; d.innerHTML = `<span>${esc(t)}</span><button aria-label="Yopish">×</button>`; d.querySelector('button').onclick = () => d.remove(); $('#toast').append(d); setTimeout(() => d.remove(), ms || (err ? 7000 : 3500)); return d; }
-function toast(t, err, ms) { toastEl(t, err, ms); }
-// a yes/no question; with why it also asks the reason (the deleted document keeps it for the owner) and gives the reason back
-function ask(t, why) {
+function toast(t, err, ms) { if (t === LOCKT && [...$('#toast').children].some(d => d.textContent.includes(t))) return; toastEl(t, err, ms); }   // what the lock refused is said once, whoever else hears of it
+// a yes/no question; with why it also asks the reason (the deleted document keeps it for the owner) and gives the reason back;
+// words: what the two buttons say, when a plain «yes» and «no» would not tell what will happen
+function ask(t, why, words) {
   return new Promise(res => {
-    $('#askT').textContent = t;
+    $('#askT').textContent = t; $('#askY').textContent = words?.[0] || 'Ha'; $('#askN').textContent = words?.[1] || "Yo'q";
     if (!$('#askW')) $('#askT').insertAdjacentHTML('afterend', `<label class="fld" id="askW"><span>Sababi (rahbar ko'radi)</span><input id="askR" maxlength="300" autocomplete="off"><small class="red" id="askE"></small></label>`);
     $('#askW').style.display = why ? '' : 'none'; $('#askR').value = ''; $('#askE').textContent = '';
     $('#ask').hidden = false; if (why) setTimeout(() => $('#askR').focus(), 50);
@@ -133,10 +549,10 @@ function ask(t, why) {
     $('#askN').onclick = () => done(false);
   });
 }
-// money and stock documents are deleted on the server with their reason; the document and its lines stay for the owner (Nazorat)
-const delDoc = async (tbl, id, reason) => { await q(sb.rpc('delete_doc', { p: { tbl, id, reason } })); if (HAS.watch) load('watch').catch(() => { }); };
-function openSheet(html) { S.nid = null; sbox.innerHTML = html; sheet.hidden = false; document.body.classList.add('lock'); }
-function closeSheet() { const f = S.onClose; S.onClose = null; f?.(); S.win = null; sheet.hidden = true; sbox.innerHTML = ''; document.body.classList.remove('lock'); }
+
+// S.was: the row as the window that is open shows it (what was changed since is not written over); S.made: which steps of a writing in several steps it has done
+function openSheet(html) { S.wr = S.wyes = S.was = S.made = null; sbox.innerHTML = html; sheet.hidden = false; document.body.classList.add('lock'); }
+function closeSheet() { const f = S.onClose; S.onClose = null; f?.(); S.win = S.wr = S.wyes = S.was = S.made = null; sheet.hidden = true; sbox.innerHTML = ''; document.body.classList.remove('lock'); }
 // closed by hand: not while it is saving (closed then, it could be written again in a new window)
 const tryClose = () => S.win?.size ? toast("Saqlanmoqda, kuting…", 1) : closeSheet();
 sheet.addEventListener('click', e => { if (e.target === sheet) tryClose(); });
@@ -149,8 +565,8 @@ async function busy(btn, f) {
   const box = btn?.closest('.sh-f'), bs = (box ? [...box.querySelectorAll('button')] : btn ? [btn] : []).filter(b => !b.disabled);
   // S.win: the writings of the window that is open; over when the window is closed by one of them or when they end
   const job = {}, win = !sheet.hidden && (!btn || sbox.contains(btn)) ? S.win || (S.win = new Set()) : null; win?.add(job);
-  bs.forEach(b => { b.disabled = true; }); S.saving = true; S.jobs = (S.jobs || 0) + 1;
-  try { return await f(() => win?.delete(job)); } catch (e) { toast(errText(e), 1); if (e?.constructor !== Error || /bazani yangilash kerak/.test(e.message)) logErr(e, S.view); if (staleWin(e)) { closeSheet(); await load('orders', 'clients').catch(() => { }); render(); } } finally { S.saving = --S.jobs > 0; win?.delete(job); bs.forEach(b => { b.disabled = false; }); }
+  bs.forEach(b => { b.disabled = true; }); S.saving = true; S.jobs = (S.jobs || 0) + 1; const a = btn?.dataset?.a || ''; WORKS.push(a);
+  try { return await f(() => win?.delete(job)); } catch (e) { toast(errText(e), 1); if (e?.constructor !== Error || /bazani yangilash kerak/.test(e.message)) logErr(e, S.view); if (staleWin(e) && !e.keep) { closeSheet(); await load('orders', 'clients').catch(() => { }); render(); } } finally { S.saving = --S.jobs > 0; WORKS.splice(WORKS.indexOf(a), 1); win?.delete(job); bs.forEach(b => { b.disabled = false; }); }
 }
 
 /* ---------- GPS: real, or simulated in test mode ---------- */
@@ -181,7 +597,7 @@ const track = {
     const now = Date.now(), moved = this.last ? km([this.last.lat, this.last.lng], [p.lat, p.lng]) * 1000 : Infinity;
     if (this.last && !(moved >= 30 && now - this.sentAt >= 60e3) && now - this.sentAt < 300e3) return;
     const prev = [this.last, this.sentAt]; this.last = p; this.sentAt = now;
-    try { await q(sb.from('locations').insert({ lat: p.lat, lng: p.lng, accuracy: Math.round(p.acc) })); } catch (e) { [this.last, this.sentAt] = prev; }
+    try { await q(byName('core.js: track').from('locations').insert({ lat: p.lat, lng: p.lng, accuracy: Math.round(p.acc) })); } catch (e) { [this.last, this.sentAt] = prev; }
   },
   show(cls, t) { const el = $('#gps'); el.hidden = false; el.className = 'gpsdot ' + cls; el.lastChild.textContent = t; },
 };
@@ -366,8 +782,8 @@ function netDraw() {
   if (netHold()) { S.netLate = true; NET.lt = setTimeout(netDraw, 1500); netBar(); return; }
   render();
 }
-window.addEventListener('online', () => netRetry(true));
-document.addEventListener('visibilitychange', () => { if (!document.hidden) netRetry(true); });
+window.addEventListener('online', () => { netRetry(true); wCheck(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { netRetry(true); wCheck(true); } });
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'opt', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
   'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols'];
 const pending = new Set(); let pTimer = null;
@@ -440,14 +856,14 @@ function subscribe() {
 
 /* ---------- start ---------- */
 async function makeClient() {
-  if (DEV) { const m = await import('./dev/fake.js'); return m.createFake(); }
+  if (DEV) { const m = await import('./dev/fake.js'), f = await m.createFake(); window.__sb = f; return f; }   // the test mode has a make-believe base inside the browser: only there the tests see it
   if (!CFG.supabaseUrl) throw new Error("Ilova hali bazaga ulanmagan. Sinov rejimida ochish uchun manzil oxiriga ?dev=1 qo'shing.");
   const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
   return createClient(CFG.supabaseUrl, CFG.supabaseKey);
 }
 async function boot() {
   if (DEV) devBar();
-  try { sb = await makeClient(); } catch (e) { main.innerHTML = `<div class="login"><h1>Ulanib bo'lmadi</h1><p>${esc(e.message)}</p></div>`; return; }
+  try { REAL = await makeClient(); } catch (e) { main.innerHTML = `<div class="login"><h1>Ulanib bo'lmadi</h1><p>${esc(e.message)}</p></div>`; return; }
   const { data } = await sb.auth.getSession();
   if (!data.session) return loginView();
   try { await start(data.session.user); } catch (e) { bootFail(e); }
@@ -477,7 +893,7 @@ function loginView(msg = '') {
 }
 async function start(user) {
   S.uid = user.id;
-  Object.assign(NET, { on: false, ep: NET.ep + 1, busy: false, lo: NET.n }); clearTimeout(NET.t); NET.t = null; for (const x of [NET.ok, NET.bad, NET.run, NET.at, NET.err, NET.due, TMP]) x.clear(); for (const k in MO) delete MO[k]; S.gate = null; S.netLate = false; netBar();
+  Object.assign(NET, { on: false, ep: NET.ep + 1, busy: false, lo: NET.n }); clearTimeout(NET.t); NET.t = null; clearTimeout(WR.t); S.wr = S.wyes = null; for (const x of [NET.ok, NET.bad, NET.run, NET.at, NET.err, NET.due, TMP]) x.clear(); for (const k in MO) delete MO[k]; S.gate = null; S.netLate = false; netBar();
   const me = await q(sb.from('staff').select('*').eq('user_id', user.id).maybeSingle());
   $('#out').hidden = false; $('#out').onclick = () => A.logout();
   if (!me) return (await q(sb.rpc('has_owner'))) ? gate("Akkauntingiz hali xodimga biriktirilmagan. Rahbarga murojaat qiling.") : claimView();
@@ -496,7 +912,7 @@ async function start(user) {
   if (S.role === 'rahbar' && !S.wt) { S.wt = setInterval(watchTick, 6e5); document.addEventListener('visibilitychange', () => { if (!document.hidden) watchTick(); }); }
   const want = location.hash.slice(1);
   S.view = navOf(S.role).some(([k]) => k === want) ? want : navOf(S.role)[0][0];
-  NET.on = true; render();
+  NET.on = true; render(); wCheck(true);   // what was sent before the app was closed: did it arrive
 }
 // the server's clock: «today» follows it; the month and the date filters set when the app opened move with it
 async function clockSync() {
@@ -527,7 +943,7 @@ function claimView() {
   menuClear();
   main.innerHTML = `<form class="login" id="cf"><h1>Birinchi sozlash</h1><p>Bu tizimga birinchi kirish. Siz <b>rahbar</b> bo'lasiz: barcha ma'lumotni ko'rasiz va xodimlarni qo'shasiz.</p>
     <label class="fld"><span>Ismingiz</span><input id="c_n" required></label><button class="btn pri big" type="submit">Rahbar sifatida boshlash</button></form>`;
-  $('#cf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await q(sb.rpc('claim_owner', { p_name: $('#c_n').value })); await start({ id: S.uid }); }); };
+  $('#cf').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { await q(byName('core.js: claimView').rpc('claim_owner', { p_name: $('#c_n').value })); await start({ id: S.uid }); }); };
 }
 
 /* ---------- render ---------- */
@@ -612,9 +1028,9 @@ async function phShot() {
   const w = v.videoWidth, h = v.videoHeight, bits = dbits(v, w, h), blob = await toBlob(stamp(v, w, h, st.lines()));
   cam.close(); st.live = false; st.photo = { blob, bits, url: URL.createObjectURL(blob) }; phRender(); st.onChange?.();
 }
-async function uploadPhoto(photo) {
+async function uploadPhoto(photo, k) {
   const path = `${S.me.id}/${today()}/${crypto.randomUUID()}.jpg`;
-  const up = await sb.storage.from('photos').upload(path, photo.blob, { contentType: 'image/jpeg', upsert: false });
+  const up = await trueKey(k, 'upload photos').storage.from('photos').upload(path, photo.blob, { contentType: 'image/jpeg', upsert: false });
   if (up.error) throw new Error('Rasm yuklanmadi: ' + errText(up.error));
   return path;
 }
@@ -632,7 +1048,7 @@ function devBar() {
 /* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
 buttons({
   close: () => tryClose(),
-  async logout() { track.stop(); await sb?.auth.signOut(); location.hash = ''; location.reload(); },
+  async logout() { track.stop(); if (REAL) await sb.auth.signOut(); location.hash = ''; location.reload(); },
   phLive() { S.ph.live = true; phRender(); },
   phShot: () => phShot().catch(e => toast(errText(e), 1)),
   phRetake() { S.ph.photo = null; S.ph.live = true; if (S.ck) S.ck.path = null; if (S.dl) S.dl.path = null; phRender(); S.ph.onChange?.(); },
@@ -646,4 +1062,4 @@ changing({
   '#k_m': async t => { S.month = t.value; await load('pays', 'exps', 'hands', 'rep', 'plan', 'boxrep', 'moves', 'pnl', 'kpi', 'sal'); render(); },   // the month on screen: one for the money, the results and the salary
 });
 
-export { sb, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, nid, addRow, rpcOnce, toast, ask, delDoc, openSheet, closeSheet, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, fileSheet, NET, newer, MO, TMP, load, readIn, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, drawerClose, gpsLine, phRender, uploadPhoto };
+export { wHalf, okDrop, sb, place, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, write, wAnswer, wMine, wAgo, wTold, wWhen, wSum, wItems, wWho, wDay, wSome, wSame, noDup, sameN, NOANS, toast, ask, openSheet, closeSheet, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, fileSheet, NET, newer, MO, TMP, load, readIn, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, drawerClose, gpsLine, phRender, uploadPhoto };

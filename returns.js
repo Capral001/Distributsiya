@@ -1,5 +1,5 @@
-import { $, esc, fm, sum, ymd, today, addDays, dFull, tm, opts, RST, RK, monthName, shiftMonth, monthOpts, S, D, HAS, rsn, M, VIEWS, buttons, loaders, changing } from './base.js';
-import { sb, isBoss, sName, cName, cAddr, noTbl, q, all, rpcOnce, toast, ask, openSheet, closeSheet, shHead, busy, staffBy, MO, load, saved, ready, render } from './core.js';
+import { $, esc, fm, sum, ymd, today, addDays, dFull, tm, opts, RST, RK, monthName, shiftMonth, monthOpts, S, D, HAS, rsn, M, VIEWS, tkDay, buttons, writes, loaders, changing } from './base.js';
+import { sb, isBoss, sName, cName, cAddr, noTbl, q, all, write, wSum, wItems, wWho, wDay, toast, ask, openSheet, closeSheet, shHead, busy, staffBy, MO, load, saved, ready, render } from './core.js';
 import { pShort, itemsOf, telA, navLinks, pickHtml, itemsHtml, readItems, recalc } from './orders.js';
 import { pinLine } from './routes.js';
 const drvRetCard = (x, n) => { const c = M.clients.get(x.client_id); return `<div class="card" style="cursor:default"><div class="t"><span class="nm">${n != null ? `<span class="num${n ? '' : ' x'}" title="${n ? 'Marshrutdagi tartib raqami' : 'Marshrutga kirmagan'}">${n || '+'}</span>` : ''}<b>${esc(c?.name || '—')}</b></span><span class="bdg warn">${x.kind === 'exchange' ? 'Almashtirish' : 'Qaytarish'}</span></div>
@@ -33,7 +33,7 @@ function retSheet(id, preset = {}) {
   const edit = r ? r.status === 'new' && (boss || (ag && r.created_by === me)) : boss || ag;
   if (edit && !ready(() => retSheet(id, preset), [...(boss ? ['ref', 'clients'] : []), ...(id ? ['rets'] : [])], ['ref', 'reasons'])) return;   // its prices and reasons come from them
   const fin = !!r && r.status === 'new' && !edit && drv && r.driver_id === me;
-  S.od = { id: r?.id || '', client_id: r?.client_id || od?.client_id || preset.client_id || '', pick: '', ro: !edit || !!oid, order_id: oid, ret: true };
+  S.od = { id: r?.id || '', seen: r ? r.updated_at || r.created_at : '', client_id: r?.client_id || od?.client_id || preset.client_id || '', pick: '', ro: !edit || !!oid, order_id: oid, ret: true };
   S.od.pcid = S.od.client_id;
   const kind = r?.kind || 'return', oNo = (od || D.orders.find(o => o.id === oid) || S.rtOd?.get(oid))?.no;
   // an order return lists that order's products at its prices; otherwise the catalogue at the shop's prices
@@ -81,7 +81,8 @@ async function rtSave(btn, done) {
   const p = { id: d.id || null, client_id: d.client_id, order_id: d.order_id || null, kind: $('#r_kind').value, reason: $('#r_reason').value, note: $('#r_note').value.trim(), items };
   if (isBoss()) Object.assign(p, { driver_id: $('#o_dr').value, restock: $('#r_restock').checked, date: $('#r_date').value || today(), done: !!done });
   if (done && !(await ask(`Mollar qaytib keldimi?${p.kind === 'return' ? ` Do'kon qarzi ${fm(recalc())} so'mga kamayadi.` : ''}`))) return;
-  await busy(btn, async () => { await rpcOnce('save_return', p); closeSheet(); toast(done ? 'Olindi' : d.id ? 'Saqlandi' : 'Qaytarish yozildi'); await saved('rets', 'debts', 'stock', 'rep', ...(HAS.qb ? ['rpend', 'rstock'] : [])); render(); });
+  await busy(btn, () => write(d.id ? 'retfix' : 'ret', { c: d.client_id, s: recalc(), p, ...(d.id ? { id: d.id, seen: d.seen } : {}) },
+    async () => { closeSheet(); toast(done ? 'Olindi' : d.id ? 'Saqlandi' : 'Qaytarish yozildi'); await saved('rets', 'debts', 'stock', 'rep', ...(HAS.qb ? ['rpend', 'rstock'] : [])); render(); }));
 }
 async function rtFinish(id, btn) {
   const items = readItems(true), r = D.rets.find(x => x.id === id), was = new Map((r?.return_items || []).map(i => [i.product_id, +i.qty]));
@@ -90,8 +91,8 @@ async function rtFinish(id, btn) {
   if (items.some(i => i.qty < 0)) return toast("Miqdor manfiy bo'lishi mumkin emas", 1);
   const over = items.find(i => i.qty > (was.get(i.product_id) || 0) + 1e-9);
   if (over) return toast(`«${pShort(over.product_id)}»: so'ralgani ${fm(was.get(over.product_id) || 0)}, undan ko'p qabul qilib bo'lmaydi. Ko'proq bo'lsa, ofisga ayting.`, 1);
-  await busy(btn, async () => { await q(sb.rpc('finish_return', { p: { id, items: items.map(i => ({ product_id: i.product_id, qty: i.qty })), note: $('#r_note').value.trim() } }));
-    closeSheet(); toast('Mollar qabul qilindi'); await saved('rets', 'debts', 'stock', ...(HAS.qb ? ['rpend'] : [])); render(); });
+  await busy(btn, () => write('retfin', { id, seen: S.od?.seen, c: r?.client_id, s: recalc(), p: { id, items: items.map(i => ({ product_id: i.product_id, qty: i.qty })), note: $('#r_note').value.trim() } },
+    async () => { closeSheet(); toast('Mollar qabul qilindi'); await saved('rets', 'debts', 'stock', ...(HAS.qb ? ['rpend'] : [])); render(); }));
 }
 // a return taken back (0021): its goods are in the van until the office takes them in
 const qbAccOf = r => isBoss() ? D.racc.find(a => !a.cancelled_at && (a.ret_accept_items || []).some(i => i.active && i.return_id === r.id)) : null;
@@ -109,7 +110,23 @@ function rtCancelSheet(id) {
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Ortga</button><button class="btn pri" data-a="rtCancelSave" data-id="${esc(r.id)}">Bekor qilish</button></div>`);
 }
 
-/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+/* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
+// what is typed in a return's window, the same from what was sent and from the return; the price only where the office writes it
+const seeR = x => { const row = 'created_at' in x, l = x.items || x.return_items || [];
+  return { Mijoz: [x.client_id, cName(x.client_id)], Turi: [x.kind, RK[x.kind]], Mahsulotlar: wItems(l), Narxlar: row || isBoss() && !x.order_id ? [JSON.stringify(l.filter(i => +i.qty).map(i => [i.product_id, +i.price]).sort()), l.filter(i => +i.qty).map(i => fm(i.price)).join(', ')] : undefined,
+    Sabab: x.reason || '', Izoh: x.note || '', Buyurtma: [x.order_id || '', x.order_id ? "buyurtma bo'yicha" : 'buyurtmasiz'], Dostavshik: 'driver_id' in x ? wWho(x.driver_id) : undefined, Sana: 'date' in x ? wDay(x.date) : undefined,
+    Yaroqli: 'restock' in x ? [!!x.restock, x.restock ? 'ha' : "yo'q"] : undefined, Holat: row || 'done' in x ? (row ? x.status === 'done' : x.done) ? 'olindi' : 'kutilmoqda' : undefined }; };
+const retTxt = r => [cName(r.client_id), r.no, +r.total ? wSum(r.total) : ''].filter(Boolean).join(', '), bagR = x => JSON.stringify(wItems(x)[0]);
+const retW = { rpc: 'save_return', tbl: 'returns', sel: '*, return_items(*)', lists: ['rets', 'debts', 'stock', 'rep', 'rpend', 'rstock'], see: seeR, txt: retTxt, open: id => retSheet(id) };
+writes({
+  ret: { ...retW, t: 'Qaytarish', twin: w => D.rets.find(r => r.client_id === w.p.client_id && r.kind === w.p.kind && r.status !== 'cancelled' && tkDay(r.created_at) === today() && bagR(r.return_items) === bagR(w.p.items)) },
+  // a waiting return changed or taken back: the server does not compare its version (task № 2б), so the window does it itself
+  // before it sends again; mine is what holds what this window sent, whoever's name is on it
+  retfix: { ...retW, t: 'Qaytarish', arg: w => ({ p: w.p }), at: r => r.done_at || r.updated_at || r.created_at, act: () => true },
+  retfin: { ...retW, t: 'Qaytgan mollarni olish', rpc: 'finish_return', arg: w => ({ p: w.p }), at: r => r.done_at, act: r => r.status === 'done', open: null, fix: "Xato bo'lsa, ofisga ayting.",
+    see: x => ({ Mahsulotlar: wItems(x.items || x.return_items), Izoh: x.note || undefined }) },
+  rcancel: { step: 1, t: 'Qaytarishni bekor qilish', tbl: 'returns', rpc: 'cancel_return', arg: w => ({ rid: w.id, reason: w.p.reason }), lists: ['rets', 'debts', 'stock', 'rep'], act: r => r.status === 'cancelled', txt: retTxt, see: x => ({ Sababi: (x.status ? x.cancel_reason : x.reason) || '' }) },
+});
 buttons({
   // returns
   rtNew: () => retSheet(''),
@@ -119,7 +136,8 @@ buttons({
   rtFinish: (id, b) => rtFinish(id, b),
   rtCancel: id => rtCancelSheet(id),
   rtCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': ');
-    await q(sb.rpc('cancel_return', { rid: id, reason: r })); closeSheet(); toast('Qaytarish bekor qilindi'); await saved('rets', 'debts', 'stock', 'rep', ...(HAS.qb ? ['rpend', 'rstock'] : [])); render(); }),
+    const x = D.rets.find(y => y.id === id);
+    await write('rcancel', { id, c: x?.client_id, s: x?.total, p: { reason: r }, ok: 'Qaytarish bekor qilindi' }, async () => { closeSheet(); await saved('rets', 'debts', 'stock', 'rep', ...(HAS.qb ? ['rpend', 'rstock'] : [])); render(); }); }),
   cRet: id => retSheet('', { client_id: id }),
   oRet: id => retSheet('', { order_id: id }),
 });

@@ -1,5 +1,5 @@
-import { $, $$, esc, fm, sum, today, tkDay, dFull, hm, tm, ago, dayRange, opts, RL, DAYS, DAYN, isoDay, daysTxt, S, D, HAS, M, VIEWS, buttons, loaders, typing, changing } from './base.js';
-import { sb, logErr, sheet, sbox, isBoss, sName, isMine, cAddr, cDays, hasLL, depot, km, distM, ymap, errText, noTbl, q, all, toast, ask, openSheet, closeSheet, shHead, busy, lmap, pin, debtOf, staffBy, load, saved, ready, render } from './core.js';
+import { $, $$, esc, fm, sum, today, tkDay, dFull, hm, tm, ago, dayRange, opts, RL, DAYS, DAYN, isoDay, daysTxt, S, D, HAS, M, VIEWS, WRITE, buttons, writes, loaders, typing, changing } from './base.js';
+import { sb, logErr, sheet, sbox, isBoss, sName, cName, isMine, cAddr, cDays, hasLL, depot, km, distM, ymap, errText, noTbl, q, all, write, wAgo, wSame, wSome, wWhen, NOANS, toast, ask, openSheet, closeSheet, shHead, busy, lmap, pin, debtOf, staffBy, load, saved, ready, netDraw, render } from './core.js';
 import { shpOpen, clientSheet } from './clients.js';
 import { ckOpen, telA, orderSheet } from './orders.js';
 import { tgBadge } from './settings.js';
@@ -79,7 +79,8 @@ async function saveRoute(did, quiet = false, fresh = false, hold = false) {
     const r0 = routeOf(did), man = !fresh && !!r0?.manual, keep = man || (hold && r0) ? r0.stops : null, r = makeRoute(did, keep);
     if (!r.stops.length) { if (!quiet) toast(`${sName(did)}: faol buyurtma yoki qaytarish yo'q`); return false; }
     try {
-      await q(sb.from('routes').upsert({ date: r.date, driver_id: did, stops: r.stops, km: r.km, ...(HAS.pin !== false ? { rev: (r0?.rev ?? 0) + 1, ...(isBoss() ? { manual: man } : {}) } : {}) }, { onConflict: 'date,driver_id' }));
+      // made again from what is saved, it is the same route: pressed again after a lost answer it does no harm (quiet: what called it says what came of it)
+      if (!(await write('route', { id: did, c: did, hush: quiet, p: { date: r.date, driver_id: did, stops: r.stops, km: r.km, ...(HAS.pin !== false ? { rev: (r0?.rev ?? 0) + 1, ...(isBoss() ? { manual: man } : {}) } : {}) } }, () => { }))) return false;
     } catch (e) { if (n < 2 && routeRace(e)) continue; throw e; }
     if (!quiet) toast(`${S.role === 'driver' ? 'Marshrut' : sName(did) + ': marshrut'} tuzildi · ${r.stops.length} ta do'kon · taxminan ${kmTxt(r.km)} km${r.noLoc ? ` · ${r.noLoc} ta do'kon joylashuvsiz` : ''}`);
     return true;
@@ -131,14 +132,19 @@ const routeList = did => {
 // the office moves a stop one place up or down among the numbered stops of its kind (and hour); the route keeps that
 // order. A route changed meanwhile on another phone is shown again, not overwritten
 async function rtMove(key, dir) {
-  const [did, cid] = key.split('|'); await load('routes', 'pins'); const r = routeOf(did); if (!r) return render();
+  const [did, cid] = key.split('|');
+  // moved before and never answered: if that has arrived, moving again would move it one place more
+  for await (const x of wAgo(e => e.id === 'rtmove:' + did)) {
+    if (x.lost || x.hid) return;
+    if (x.fate === 'is') { await saved('routes'); render(); return toast(`Avvalgi surishingiz bajarilgan ekan, ${wWhen(x.t)}. Yana surish kerak bo'lsa, yana bosing.`, 0, 9e3); }
+  }
+  await load('routes', 'pins'); const r = routeOf(did); if (!r) return render();
   const num = routeStops(did).filter(s => s.n), i = num.findIndex(s => s.id === cid), j = i + dir;
   if (i < 0 || j < 0 || j >= num.length) return render();
   if (!pinSame(num[j].id, cid)) { render(); return toast("Vaqti belgilangan do'kon vaqti bo'yicha turadi: uni «Vaqt» bilan o'zgartiring"); }
   const st = r.stops.slice(), a = st.indexOf(cid), b = st.indexOf(num[j].id); [st[a], st[b]] = [st[b], st[a]];
-  try { await q(sb.from('routes').update({ stops: st, km: stopsKm(st), manual: true, rev: (r.rev ?? 0) + 1 }).eq('date', r.date).eq('driver_id', did)); }
+  try { await write('rtmove', { id: did, c: did, p: { stops: st }, km: stopsKm(st), old: r }); }
   catch (e) { if (routeRace(e)) { await load('routes'); render(); } throw e; }
-  await saved('routes'); render();
 }
 function pinSheet(key) {
   if (!ready(() => pinSheet(key), ['pins'])) return;
@@ -153,8 +159,7 @@ function pinSheet(key) {
 async function pinSave(key) {
   const [did, cid] = key.split('|'), m = $('#pn_m').value, t = $('#pn_t').value, n = $('#pn_n').value.trim();
   if (m && !/^\d\d:\d\d/.test(t)) { $('#pn_t').focus(); return toast('Soatni yozing', 1); }
-  if (m) await q(sb.from('stop_times').upsert({ date: today(), client_id: cid, mode: m, at: t, note: n || null }, { onConflict: 'date,client_id' }));
-  else await q(sb.from('stop_times').delete().eq('date', today()).eq('client_id', cid));
+  if (!(await write('pin', { id: cid, c: cid, p: m ? { date: today(), client_id: cid, mode: m, at: t, note: n || null } : null }, () => { }))) return;
   closeSheet();
   // the time is written: if the routes cannot be made again now, that is said by itself, not as «try again»
   let ok = await saved('pins', 'routes');
@@ -202,7 +207,12 @@ async function splitSave(btn) {
   const un = D.orders.filter(o => o.status === 'new' && !o.driver_id), pts = un.filter(o => hasLL(M.clients.get(o.client_id))).map(o => ({ id: o.id, ll: llOf(M.clients.get(o.client_id)) }));
   const g = sweep(pts, dids.length); un.filter(o => !hasLL(M.clients.get(o.client_id))).forEach((o, i) => g[i % dids.length].push(o.id));
   await busy(btn, async () => {
-    let n = 0; for (let i = 0; i < dids.length; i++) if (g[i].length) n += await q(sb.rpc('assign_driver', { ids: g[i], drv: dids[i] }));
+    // given driver by driver: broken off in the middle, it says how many are given already; pressed again, it gives the rest
+    let n = 0; const all = sum(g, l => l.length), said = () => n ? `${all} ta buyurtmadan ${n} tasi biriktirildi (${dids.filter((d, i) => g[i].done).map(sName).join(', ')}). ` : '';
+    for (let i = 0; i < dids.length; i++) if (g[i].length) {
+      try { if (!(await write('oassign', { id: dids[i], c: dids[i], p: { ids: g[i], drv: dids[i] }, part: said() }, (x, k) => { n += k; g[i].done = 1; }))) { if (n) load('orders').then(netDraw, () => { }); return; } }
+      catch (e) { if (!n) throw e; load('orders').then(netDraw, () => { }); throw new Error(`${said()}Qolgani biriktirilmadi: ${errText(e)}`); }
+    }
     // the orders are given to the drivers: if the routes cannot be made now, that is said by itself, not as «try again»
     closeSheet(); let ok = await saved('orders');
     if (ok) try { for (const d of dids) await saveRoute(d, true); await saved('routes'); } catch (e) { ok = false; console.warn('marshrut', e); if (e?.constructor !== Error) logErr(e, 'marshrut'); }
@@ -458,8 +468,18 @@ async function wkAuto() {
   for (const s of sh) { const d = r.get(s.id); if (d && !wkSame(d, s.cur)) { w.edit.set(s.id, { d, base: s.cur }); n++; } }
   w.res = { n, k: sh.length - n }; w.day = 0; render();
 }
+// what is known to be saved is no change any more; typed over meanwhile, it is a change of what is saved now
+function wkGot(w, l) { for (const [id, d] of l) { const e = w.edit.get(id); if (!e) continue; if (wkSame(e.d, d)) w.edit.delete(id); else e.base = d; } }
 async function wkSave() {
   const w = wkS(); if (w.saving) return;
+  // saved before and never answered: if it has arrived, those days are mine, not «somebody else's»; what was changed after that is saved now
+  w.saving = true;
+  try {
+    for await (const x of wAgo(e => e.id === 'week:' + w.aid)) {
+      if (x.lost || x.hid) return;
+      if (x.fate === 'is') { wkGot(w, x.row.items.map(i => [i.c, i.a])); w.res = null; await saved('clients', 'wk'); toast(`Avvalgi saqlaganingiz bazaga yozilgan ekan, ${wWhen(x.row.at)}: ${x.row.n} ta do'kon.`, 0, 9e3); if (!w.edit.size) { if (S.view === 'hafta' && sheet.hidden) render(); return; } }
+    }
+  } finally { w.saving = false; }
   const sh = new Map(wkShops(w.aid).map(s => [s.id, s]));
   for (const id of [...w.edit.keys()]) if (!sh.has(id)) w.edit.delete(id);   // a shop given to another agent or archived meanwhile
   // someone saved some of these shops meanwhile: not sent over theirs; the rest waits for another «Saqlash»
@@ -472,9 +492,11 @@ async function wkSave() {
   if (!await ask(`${sName(w.aid)}: ${items.length} ta do'konning tashrif kunlari o'zgaradi. Agentning bugungi rejasi ham darhol yangilanadi. Saqlansinmi?`)) { w.saving = false; if (S.wkLate) render(); return; }
   render();
   let ok = false;
-  try { const r = await q(sb.rpc('week_save', { aid: w.aid, items })); ok = true; w.edit = new Map(); w.res = null; toast(`Saqlandi: ${r?.n ?? items.length} ta do'kon. Agentning rejasi yangilandi`); }
-  // refused (someone saved meanwhile, a shop left him): the changes stay on screen, the shops are read again
-  catch (e) { toast(errText(e), 1); if (e?.constructor !== Error || /bazani yangilash kerak/.test(e.message)) logErr(e, 'hafta'); }
+  try { await write('week', { id: w.aid, c: w.aid, p: { items } }, async (x, r, was) => { ok = true; wkGot(w, items.map(i => [i.id, i.days])); w.res = null; if (!was) toast(`Saqlandi: ${r?.n ?? items.length} ta do'kon. Agentning rejasi yangilandi`); else { await saved('clients', 'wk'); if (S.view === 'hafta' && sheet.hidden) render(); } }); }
+  // refused (someone saved meanwhile, a shop left him): the changes stay on screen, the shops are read again. The same days were put by another — that is no error
+  catch (e) { await load('clients', 'wk').catch(() => { }); const now = new Map(wkShops(w.aid).map(s => [s.id, s])), x = (D.wk || []).find(p => p.agent_id === w.aid && !p.undone_at);
+    if (items.every(i => now.has(i.id) && wkSame(i.days, now.get(i.id).cur))) { ok = true; wkGot(w, items.map(i => [i.id, i.days])); w.res = null; toast(`Haftalik reja (${sName(w.aid)}): bajarilgan ekan${x ? `, ${wWhen(x.at)}, ${sName(x.by_id)}` : ''}.`, 0, 7e3); return; }
+    toast(errText(e), 1); if (e?.constructor !== Error || /bazani yangilash kerak/.test(e.message)) logErr(e, 'hafta'); }
   finally { w.saving = false; await (ok ? saved('clients', 'wk') : load('clients', 'wk').catch(() => { })); if (S.view === 'hafta' && sheet.hidden) render(); }
 }
 async function wkUndo(id) {
@@ -483,7 +505,7 @@ async function wkUndo(id) {
   if (!await ask(`${tm(p.at)} dagi taqsimot qaytarilsinmi? ${p.n} ta do'konning kunlari avvalgidek bo'ladi (keyin qo'lda o'zgartirilganlari o'zgarmaydi).${w.edit.size ? ` Saqlanmagan ${w.edit.size} ta o'zgarish ham bekor qilinadi.` : ''}`)) { w.saving = false; if (S.wkLate) render(); return; }
   render();
   let ok = false;
-  try { const r = await q(sb.rpc('week_undo', { pid: id })); ok = true; w.edit = new Map(); w.res = null; toast(`Qaytarildi: ${r?.n ?? 0} ta do'kon${r?.kept ? `; ${r.kept} tasi keyin o'zgartirilgani uchun o'zgarmadi` : ''}`); }
+  try { await write('weekundo', { id, c: p.agent_id }, async (x, r, was) => { ok = true; w.edit = new Map(); w.res = null; if (!was) toast(`Qaytarildi: ${r?.n ?? 0} ta do'kon${r?.kept ? `; ${r.kept} tasi keyin o'zgartirilgani uchun o'zgarmadi` : ''}`); else { await saved('clients', 'wk'); if (S.view === 'hafta' && sheet.hidden) render(); } }); }
   catch (e) { toast(errText(e), 1); if (e?.constructor !== Error || /bazani yangilash kerak/.test(e.message)) logErr(e, 'hafta'); }
   finally { w.saving = false; await (ok ? saved('clients', 'wk') : load('clients', 'wk').catch(() => { })); if (S.view === 'hafta' && sheet.hidden) render(); }
 }
@@ -645,7 +667,23 @@ function yolHtml(r, k) {
     <p class="mut" style="font-size:13px">Yo'l faqat shu telefonda, bugun uchun saqlanadi. ↑ ↓ bilan tartibni o'zingiz o'zgartirasiz; «Eng qisqa tartib» uni dasturga qaytaradi.</p></div>`;
 }
 
-/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+/* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
+const wkL = l => [l.map(x => [x.id || x.c, [...(x.days || x.a)].sort()]).sort((a, b) => a[0] < b[0] ? -1 : 1), `${l.length} ta do'kon`];
+const stL = l => [l || [], `${(l || []).slice(0, 4).map(cName).join(' → ')}${(l || []).length > 4 ? ' → …' : ''}`];
+writes({
+  // sent again they do no harm: a route is made again from what is saved, a shop's time for today is the same time
+  route: { step: 1, free: 1, t: 'Marshrut', lists: ['routes'], ops: ['upsert routes'], send: (k, w) => k.from('routes').upsert(w.p, { onConflict: 'date,driver_id' }) },
+  pin: { step: 1, free: 1, t: "Do'konga borish vaqti", lists: ['pins', 'routes'], ops: ['upsert stop_times', 'delete stop_times'],
+    send: (k, w) => w.p ? k.from('stop_times').upsert(w.p, { onConflict: 'date,client_id' }) : k.from('stop_times').delete().eq('date', today()).eq('client_id', w.id) },
+  // a stop moved one place: what is sent is the order that is wanted, so that the same press never moves it twice
+  rtmove: { step: 1, t: "Marshrut tartibi", lists: ['routes'], ops: ['update routes'], see: x => ({ Tartib: stL(x.stops) }), at: x => x.created_at, who: () => null,
+    look: (id, w, e) => sb.from('routes').select('*').eq('date', tkDay(e.t)).eq('driver_id', id).maybeSingle(),
+    send: (k, w, old) => wSome(k.from('routes').update({ ...w.p, km: w.km, manual: true, rev: (old.rev ?? 0) + 1 }).eq('date', old.date).eq('driver_id', w.id).select('driver_id')) },
+  // the days of the week: the base notes every saving with what it changed; mine is the one with exactly these days
+  week: { step: 1, make: 1, t: 'Haftalik reja', lists: ['clients', 'wk'], rpc: 'week_save', arg: w => ({ aid: w.id, items: w.p.items }), see: x => ({ Kunlar: wkL(x.items) }), at: x => x.at, who: x => x.by_id,
+    look: (id, w, e) => sb.from('week_plans').select('*').eq('agent_id', id).eq('by_id', S.me.id).gte('at', new Date(e.t - 6e4).toISOString()).order('at', { ascending: false }).limit(20).then(r => r.error ? r : { data: r.data.find(x => wSame(WRITE.week, e.h || e.h0, x)) || null }) },
+  weekundo: { step: 1, t: 'Haftalik rejani qaytarish', tbl: 'week_plans', lists: ['clients', 'wk'], rpc: 'week_undo', arg: w => ({ pid: w.id }), act: x => !!x.undone_at, at: x => x.undone_at, who: x => x.undone_by, txt: x => `${sName(x.agent_id)}, ${tm(x.at)}, ${x.n} ta do'kon` },
+});
 buttons({
   // the weekly plan (0030)
   wkDay: id => { const w = wkS(); w.day = w.day === +id ? 0 : +id; render(); },
@@ -670,7 +708,10 @@ buttons({
   // routes
   rtMake: (id, b) => busy(b, async () => { if (await saveRoute(id)) { await saved('routes'); if (S.role === 'driver') S.f.d.map = true; render(); } }),
   rtAll: (id, b) => busy(b, async () => { const drs = staffBy('driver').filter(d => jobCids(d.id).length); if (!drs.length) return toast("Dostavshiklarda faol buyurtma yoki qaytarish yo'q");
-    for (const d of drs) await saveRoute(d.id, true); toast(`${drs.length} ta dostavshik uchun marshrut tuzildi`); await saved('routes'); render(); }),
+    let n = 0;
+    try { for (const d of drs) { await saveRoute(d.id, true); n++; } }
+    catch (e) { if (e.message !== NOANS && !n) throw e; load('routes').then(netDraw, () => { }); throw new Error(`${drs.length} ta marshrutdan ${n} tasi tuzildi. ${sName(drs[n].id)}: ${e.message === NOANS ? "tuzilgan-tuzilmagani noma'lum, serverdan javob kelmadi. Aloqa qaytgach yana bosing: qayta bosishning zarari yo'q." : errText(e)}`); }
+    toast(`${drs.length} ta dostavshik uchun marshrut tuzildi`); await saved('routes'); render(); }),
   rtShow(id) { S.f.r.dr = id; render(); $('#rt_map')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); },
   rtUp: (id, b) => busy(b, () => rtMove(id, -1)),
   rtDown: (id, b) => busy(b, () => rtMove(id, 1)),

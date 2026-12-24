@@ -1,5 +1,5 @@
-import { $, $$, esc, fm, fmi, num, amt0, sum, tkNow, today, addDays, dFull, hm, tm, fmDist, dayRange, opts, NPR, npOf, isoDay, S, D, HAS, rsn, M, VIEWS, buttons, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, optMin, optOf, optPick, hasLL, km, distM, radius, q, all, nid, addRow, rpcOnce, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, render, gpsLine, phRender, uploadPhoto } from './core.js';
+import { WRITE, $, $$, esc, fm, fmi, num, amt0, sum, tkNow, today, addDays, dFull, hm, tm, fmDist, dayRange, opts, NPR, npOf, isoDay, S, D, HAS, rsn, M, VIEWS, tkDay, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
+import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, optMin, optOf, optPick, hasLL, km, distM, radius, all, write, wAnswer, wMine, wAgo, wSum, wItems, wWho, wDay, wWhen, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, render, gpsLine, phRender, uploadPhoto } from './core.js';
 import { drvRetCard, rtOrders } from './returns.js';
 import { pendingOf, retsOf, colsOf, pinLine, routeOf, stopNo, routeHtml, routeMap } from './routes.js';
 import { drvColCard } from './cash.js';
@@ -78,9 +78,9 @@ async function ckSave(btn) {
   const k = S.ck, c = M.clients.get(k.cid), g = gpsEval(c, k), ph = S.ph?.photo;
   if (!g.ok) return toast(g.t, 1); if (!ph) return toast('Rasm oling', 1);
   await busy(btn, async () => {
-    if (!k.path) k.path = await uploadPhoto(ph); // kept, so a retry after a network error does not upload twice
-    await q(sb.from('visits').insert({ client_id: c.id, kind: 'visit', result: $('#ck_res').value, note: $('#ck_note').value.trim() || null, lat: k.pos.lat, lng: k.pos.lng, accuracy: Math.round(k.pos.acc), photo: k.path, phash: ph.bits }));
-    closeSheet(); toast(`Tashrif saqlandi: ${c.name}`); await saved('visits'); render();
+    const p = { client_id: c.id, kind: 'visit', result: $('#ck_res').value, note: $('#ck_note').value.trim() || null, lat: k.pos.lat, lng: k.pos.lng, accuracy: Math.round(k.pos.acc), photo: k.path, phash: ph.bits };
+    await write('visit', { c: c.id, p, prep: async (id, key) => { if (!k.path) k.path = await uploadPhoto(ph, key); p.photo = k.path; } },   // kept, so a retry after a network error does not upload twice
+      async () => { closeSheet(); toast(`Tashrif saqlandi: ${c.name}`); await saved('visits'); render(); });
   });
 }
 
@@ -291,13 +291,16 @@ function orderSheet(id, preset = {}) {
     el.innerHTML = v?.photo ? `<img data-ph="${esc(v.photo)}" alt="Topshirish rasmi"><small>${tm(v.at)} · ${esc(sName(v.staff_id))}<br>${vBadge(v)}</small>`
       : v ? `<small class="mut">${v.phash ? "Rasm joy bo'shatish uchun o'chirilgan." : 'Rasmsiz'}<br>${tm(v.at)} · ${esc(sName(v.staff_id))}</small> ${vBadge(v)}` : '<small class="mut">Rasm topilmadi</small>'; fillPhotos(); });
 }
+// a new order has no version to be compared with: if its first sending comes late, after the second one, it is refused
+// (the server would take it for a change of the order that is there)
+const NOT_SEEN = '2000-01-01T00:00:00Z';
 async function oSave(btn) {
   const d = S.od, items = readItems();
   if (!d.client_id) return toast('Mijozni tanlang', 1);
   if (items.some(i => Number.isNaN(i.price))) return toast("Narxni to'g'ri yozing: masalan 12000 yoki 12 000", 1);
   if (!items.length) return toast('Kamida bitta mahsulot sonini kiriting', 1);
   // seen: the version this window showed; if someone changed the order since, the server refuses (no silent overwrite)
-  const dt = $('#o_date').value || today(), p = { id: d.id || null, client_id: d.client_id, date: S.role === 'agent' && !d.id && dt < today() ? today() : dt, items, note: $('#o_note').value.trim(), ...(d.id && d.o ? { seen: d.o.updated_at || d.o.created_at } : {}) };
+  const dt = $('#o_date').value || today(), p = { id: d.id || null, client_id: d.client_id, date: S.role === 'agent' && !d.id && dt < today() ? today() : dt, items, note: $('#o_note').value.trim(), ...(d.id ? d.o ? { seen: d.o.updated_at || d.o.created_at } : {} : { seen: NOT_SEEN }) };
   if ($('#o_fix')) { p.reason = $('#o_fix').value.trim(); if (!p.reason) { $('#o_fix').focus(); return toast('Tuzatish sababini yozing', 1); } }
   if (isBoss()) Object.assign(p, { agent_id: $('#o_ag').value, driver_id: $('#o_dr').value, status: $('#o_st').value });
   const pf = promoForm();
@@ -308,21 +311,38 @@ async function oSave(btn) {
   }
   await busy(btn, async () => {
     // for a shop's Telegram message the order is written and the message closed in one step (never two orders for it)
-    const oid = await (d.req ? q(sb.rpc('order_from_request', { rid: d.req, p: { ...p, rid: nid() } })) : rpcOnce('save_order', p));
+    const w = { c: d.client_id, s: recalc(), p, req: d.req, ...(d.id ? { id: d.id } : {}), ...(d.req ? { rpc: 'order_from_request' } : {}) };
+    await write(d.id ? 'oedit' : 'order', w, async oid => {
     // it is in the database: the list shows it at once, even if it cannot be read again now
-    if (typeof oid === 'string') tmpOrder({ ...(d.o || { status: 'new', created_at: new Date().toISOString(), created_by: S.me.id, driver_id: null }), id: oid, client_id: p.client_id, date: p.date, note: p.note, total: recalc(), order_items: items.map(i => ({ ...i })),
+    tmpOrder({ ...(d.o || { status: 'new', created_at: new Date().toISOString(), created_by: S.me.id, driver_id: null }), id: oid, client_id: p.client_id, date: p.date, note: p.note, total: recalc(), order_items: items.map(i => ({ ...i })),
       ...(isBoss() ? { agent_id: p.agent_id || M.clients.get(p.client_id)?.agent_id || null, driver_id: p.driver_id || null, status: p.driver_id && (p.status || 'new') === 'new' ? 'confirmed' : p.status || d.o?.status || 'new' } : { agent_id: d.o?.agent_id || S.me.id }) });
-    if (d.req) notifyShop('request', d.req, d.client_id);
     if (S.role === 'agent' && !d.id && p.date !== S.f.a.date) S.f.a.date = p.date;
     closeSheet(); toast(d.id ? 'Buyurtma saqlandi' : 'Buyurtma yozildi'); render(); await saved('orders', 'debts', 'stock', ...(d.req ? ['reqs'] : [])); render();
+    });
   });
 }
 
 /* delivery: what was handed over, the money taken, and a live photo as proof */
-function deliverSheet(id) {
+// sent before, the answer lost and the window closed: first what the base says (rule 4). Done already — told; its photo is
+// there — it is used, no second one is taken; could not be asked, or the order is not shown to this person any more — the window does not open
+async function dlvLook(id) {
+  const o = D.orders.find(x => x.id === id); let visit = null;
+  for await (const x of wAgo(e => e.k === 'dlv' && e.id === id || e.k === 'dphoto' && e.c === o?.client_id)) {
+    if (x.k === 'dphoto' && !x.lost) { if (x.row?.order_id === id) visit = x.row.id; continue; }   // a photo that cannot be seen (the role was changed) does not stop the delivery: another one is taken
+    if (x.lost || x.hid) return false; if (x.fate === 'no') continue;
+    const mine = x.fate === 'is';
+    toast(`Yetkazilgan: ${x.row.no}, ${wWhen(x.row.delivered_at)}.${mine ? '' : ` Bazada siz yozgandek emas (${x.by === S.me.id ? 'sizning nomingizdan, boshqa telefon yoki oynadan' : sName(x.by)}): buyurtmani ochib tekshiring, xato bo'lsa ofisga ayting.`}`, !mine, mine ? 7e3 : 12e3); await saved(...WRITE.dlv.lists); render(); return false;
+  }
+  // the photo went through, the delivery did not: the photo of this very order is taken as it is
+  if (!visit) { const { data, error } = await sb.from('visits').select('id').eq('order_id', id).eq('staff_id', S.me.id).eq('kind', 'delivery').order('at', { ascending: false }).limit(1); if (!error) visit = data?.[0]?.id || null; }
+  return { visit };
+}
+function deliverSheet(id, was = null) {
   const o = D.orders.find(x => x.id === id); if (!tmpWait(o, () => deliverSheet(id))) return;
+  if (!was && wMine(e => e.k === 'dlv' && e.id === id || e.k === 'dphoto' && e.c === o.client_id).length) return dlvLook(id).then(x => { if (x) deliverSheet(id, x); });
   const c = M.clients.get(o.client_id), dv = debtOf(o.client_id), need = S.role === 'driver' && D.settings.photo_deliver !== false;
-  S.dl = { id, visit: null, path: null, pos: null, need, o };
+  S.dl = { id, visit: was?.visit || D.visits.find(v => v.order_id === id && v.kind === 'delivery' && v.staff_id === S.me.id && v.photo)?.id || null,   // this order's photo is in the base already: no second one
+     path: null, pos: null, need, o };
   S.dl.h = geo.watch(p => { if (S.dl) S.dl.pos = p; }, () => { });
   S.ph = { live: false, photo: null, lines: () => [`${c?.name || ''} · ${tm(Date.now())}`, `${S.me.name} · ${o.no}${gpsLine(S.dl?.pos)}`] };
   S.onClose = () => { geo.clear(S.dl?.h); cam.close(); S.dl = null; S.ph = null; };
@@ -342,6 +362,7 @@ function deliverSheet(id) {
     <label class="fld"><span>Izoh</span><textarea id="o_note" rows="2">${esc(o.note || '')}</textarea></label></div>
     <div class="sh-f"><span class="tot">Jami: <b id="o_tot">0</b> so'm</span><button class="btn danger" data-a="oCancel" data-id="${esc(o.id)}">Bekor qilish</button><button class="btn pri" data-a="dSave">Yetkazildi</button></div>`);
   phRender(); recalc();
+  if (S.dl.visit) $('#ph_cam').innerHTML = '<p class="mut" style="margin:0">Topshirish rasmi bazada bor: qayta olish shart emas.</p>';
 }
 async function dSave(btn) {
   const d = S.dl, o = D.orders.find(x => x.id === d.id), items = readItems(true), ph = S.ph?.photo;
@@ -361,21 +382,19 @@ async function dSave(btn) {
   if (over) return toast(`«${pShort(over.product_id)}»: buyurtmada ${fm(+itemsOf(d.o).find(x => x.product_id === over.product_id)?.qty || 0)} ta. Ko'prog'iga yangi buyurtma yozing`, 1);
   if (Object.values(pays).some(v => v < 0)) return toast("To'lov manfiy bo'lishi mumkin emas", 1);
   await busy(btn, async () => {
-    if (ph && !d.visit) {
-      if (!d.path) d.path = await uploadPhoto(ph);
-      const p = d.pos;
-      d.visit = await addRow('visits', { client_id: o.client_id, kind: 'delivery', order_id: o.id, lat: p?.lat ?? null, lng: p?.lng ?? null, accuracy: p ? Math.round(p.acc) : null, photo: d.path, phash: ph.bits });
-      // kept: if the next step fails, a retry reuses this photo instead of tripping the "photo already used" check
-    }
-    const sent = d.sent; d.sent = true;
-    try { await q(sb.rpc('deliver_order', { p: { id: o.id, seen: d.o.updated_at || d.o.created_at, items: items.map(i => ({ product_id: i.product_id, qty: i.qty })), pays, note: $('#o_note').value.trim(), visit_id: d.visit, ...(np ? { nophoto_reason: np } : {}) } })); }
-    catch (e) { // pressed again after a lost answer: the first sending delivered it
-      const x = sent && (await sb.from('orders').select('status, delivered_by').eq('id', o.id).maybeSingle()).data;
-      if (!(x && x.status === 'delivered' && x.delivered_by === S.me?.id)) throw e;
-    }
-    notifyShop('order', o.id, o.client_id);
+    const p = { id: o.id, seen: d.o.updated_at || d.o.created_at, items: items.map(i => ({ product_id: i.product_id, qty: i.qty })), pays, note: $('#o_note').value.trim(), visit_id: d.visit, ...(np ? { nophoto_reason: np } : {}) };
+    await write('dlv', { id: o.id, c: o.client_id, s: pays.cash + pays.transfer + pays.click, p, prep: async (id, k) => {
+      // the photo is a writing of its own: kept, so that a retry uses it instead of tripping the «photo already used» check
+      if (ph && !d.visit) {
+        if (!d.path) d.path = await uploadPhoto(ph, k);
+        const g = d.pos;
+        if (!(await write('dphoto', { c: o.client_id, p: { client_id: o.client_id, kind: 'delivery', order_id: o.id, lat: g?.lat ?? null, lng: g?.lng ?? null, accuracy: g ? Math.round(g.acc) : null, photo: d.path, phash: ph.bits } }, vid => { d.visit = vid; }))) return false;
+      }
+      p.visit_id = d.visit;
+    } }, async () => {
     tmpOrder({ ...o, status: 'delivered', delivered_at: new Date().toISOString(), delivered_by: S.me.id, total: recalc(), order_items: itemsOf(o).map(i => ({ ...i, qty: items.find(x => x.product_id === i.product_id)?.qty ?? i.qty })), nophoto_reason: np || null });
     closeSheet(); toast(`Yetkazildi: ${o.no}`); render(); await saved('orders', 'debts', 'visits', 'pays', 'cash', 'stock'); render();
+    });
   });
 }
 function cancelSheet(id) {
@@ -387,7 +406,59 @@ function cancelSheet(id) {
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Ortga</button><button class="btn pri" data-a="oCancelSave" data-id="${esc(o.id)}">Bekor qilish</button></div>`);
 }
 
-/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+/* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
+const ver = o => o.updated_at || o.created_at;
+// what is typed in an order's window: the same from what was sent (p) and from the order. What the server works out itself is
+// not compared: gifts and discounts of the promotions, a price that this person does not write
+const RANK = { new: 0, confirmed: 1, onway: 2, delivered: 3 }, prs = l => [JSON.stringify([...l].sort()), l.map(id => D.promos.find(p => p.id === id)?.name || '?').join(', ')];
+function seeO(x, p) {
+  const row = 'created_at' in x, l = x.items || x.order_items || [], o = { Mijoz: [x.client_id, cName(x.client_id)], Mahsulotlar: wItems(l), Sana: wDay(x.date), Izoh: x.note || '' };
+  if (x.far) return { ...(p ? seeO(p, p) : {}), ...o };   // read from the shop's history: it has only these
+  o.Agent = !row && !('agent_id' in x) || !row && !x.agent_id && x.status === 'delivered' ? undefined : wWho(x.agent_id || (row ? '' : M.clients.get(x.client_id)?.agent_id));   // left out: the server puts the shop's agent
+   o.Dostavshik = 'driver_id' in x ? wWho(x.driver_id) : undefined;
+  if (isBoss() || D.settings.agent_price) { const v = l.filter(i => +i.qty).map(i => [i.product_id, Math.round((row ? i.base_price ?? i.price : i.price) * 100) / 100]).sort((a, b) => a[0] < b[0] ? -1 : 1); o.Narxlar = [v, v.map(i => fm(i[1])).join(', ')]; }
+  else { const s = (p?.items || []).filter(i => 'opt' in i).map(i => i.product_id), v = l.filter(i => s.includes(i.product_id) && (row ? i.price_kind === 'optom' : i.opt)).map(i => i.product_id).sort(); o.Optom = s.length ? [v, v.length ? wItems(l.filter(i => v.includes(i.product_id)))[1] : "yo'q"] : undefined; }
+  if ('disc_pct' in x) o.Chegirma = [+x.disc_pct || 0, `${+x.disc_pct || 0}%`];
+  if (x.promos || x.promos_forced) o.Aksiyalar = prs(x.promos || x.promos_forced);
+  if ('bonus_manual' in x) { const v = x.bonus_manual ? l.filter(i => +i.bonus).map(i => [i.product_id, +i.bonus]).sort((a, b) => a[0] < b[0] ? -1 : 1) : []; o.Bonus = [[!!x.bonus_manual, v], x.bonus_manual ? wItems(v.map(([product_id, qty]) => ({ product_id, qty })))[1] || "qo'lda" : 'aksiya bo\'yicha']; }
+  if (row || isBoss() && (x.disc_pct > 0 || x.promos?.length || x.bonus_manual)) o['Chegirma sababi'] = x.manual_note || '';
+  if (row || x.reason) o['Tuzatish sababi'] = (row ? x.status === 'cancelled' ? x.cancel_reason : x.fix_note : x.reason) || '';
+  // the status: an order goes on its way by itself (a driver takes it); that is not somebody's change of what was typed
+  if (row || x.status) { const to = y => y.status === 'new' && y.driver_id ? 'confirmed' : y.status, s = row && p?.status && x.updated_by && x.updated_by !== S.me.id && RANK[x.status] > RANK[to(p)] ? to(p) : to(x); o.Holat = [s, ST[s] || s]; }
+  return o;
+}
+const orderTxt = o => [cName(o.client_id), o.no, wSum(o.total)].filter(Boolean).join(', ');
+// brought to what is typed now, as a change of the order that is there. write() asks for it only when a person has pressed, and only
+// when the order holds exactly what this window itself sent: this is the version he saw. Changed since — not even then
+const orderRedo = (w, o) => ['new', 'confirmed', 'delivered'].includes(o.status) && (o.updated_by || o.created_by) === S.me.id ? { rpc: 'save_order', arg: { p: { ...w.p, id: o.id, seen: ver(o) } } } : null;
+const orderW = { rpc: 'save_order', tbl: 'orders', sel: '*, order_items(*)', lists: ['orders', 'debts', 'stock'], see: seeO, loose: ['Optom'], ver, txt: orderTxt, redo: orderRedo, open: id => orderSheet(id) };
+const bag = l => JSON.stringify(wItems(l)[0]);
+const ordW = { step: 1, tbl: 'orders', rpc: 'set_order_status', at: ver, txt: orderTxt };
+writes({
+  order: { ...orderW, t: 'Buyurtma', arg: (w, id) => w.req ? { rid: w.req, p: { ...w.p, rid: id } } : { p: { ...w.p, rid: id } }, lists: ['orders', 'debts', 'stock', 'reqs'],
+    // an agent is shown the orders that are his; one the office gave to another agent is in the history of the shop, while the shop is his
+    far: async e => { const r = await wAnswer(sb.rpc('shop_history', { cid: e.c, d1: addDays(tkDay(e.t), -62), d2: today() })); if (r.lost) return { lost: true }; if (r.error) return { hid: 'row' };
+      const o = r.data.orders.find(x => x.id === e.id); return { row: o ? { far: true, id: o.id, no: o.no, client_id: e.c, date: o.d, status: o.st, total: o.t, note: o.n, created_at: null, order_items: (o.i || []).map(i => ({ product_id: i.p, qty: i.q, bonus: i.b })) } : null }; },
+    by: async o => { const { data } = await wAnswer(sb.from('shop_requests').select('id').eq('order_id', o.id).limit(1)); return data?.length ? "do'konning Telegram xabari orqali" : ''; },   // asked only when the question is put about an order that has no author
+    twin: w => D.orders.find(o => o.client_id === w.p.client_id && o.status !== 'cancelled' && tkDay(o.created_at) === today() && bag(itemsOf(o)) === bag(w.p.items)),
+    // written from a shop's Telegram message: the shop is told (which message it was, the message itself knows)
+    told: async (id, w, k) => { if (w) return w.req && notifyShop('request', w.req, k); const { data } = await sb.from('shop_requests').select('id').eq('order_id', id).maybeSingle(); if (data) notifyShop('request', data.id, k); } },
+  // the base keeps no number of a change: it is mine if the order holds what this window sent, whoever's name is on it
+  oedit: { ...orderW, t: "Buyurtma o'zgarishi", arg: w => ({ p: w.p }), at: ver, act: () => true },
+  dlv: { t: 'Yetkazish', rpc: 'deliver_order', tbl: 'orders', sel: '*, order_items(*), payments(*)', arg: w => ({ p: w.p }), lists: ['orders', 'debts', 'visits', 'pays', 'cash', 'stock'], txt: orderTxt, at: o => o.delivered_at,
+    act: o => o.status === 'delivered', ver: o => o.delivered_at || ver(o), told: (id, w, k) => notifyShop('order', id, k),
+    see: x => { const m = k => { const v = x.pays ? +x.pays[k] : sum((x.payments || []).filter(y => y.method === k), y => +y.amount); return [v || 0, wSum(v || 0)]; };
+      return { Mahsulotlar: wItems((x.items || x.order_items || []).map(i => ({ product_id: i.product_id, qty: i.qty }))), Naqd: m('cash'), "O'tkazma": m('transfer'), Click: m('click'), Izoh: x.note || undefined, 'Rasmsiz sababi': x.nophoto_reason || undefined }; },
+    fix: "Xato bo'lsa, ofisga ayting: rahbar tuzatadi." },
+  dphoto: { t: 'Topshirish rasmi', tbl: 'visits', lists: ['visits'], quiet: true, part: 'Bu — topshirish rasmi; yetkazish hali yozilmagan. ', next: 'Topshirish rasmi yozilgan. Endi «Yetkazildi»ni yana bosing.', about: (v, w) => v.order_id === w.p.order_id, see: x => ({ Buyurtma: x.order_id }), at: v => v.at, fix: "Rasm boshqa buyurtmaga tegishli: oynani yopib, qaytadan oching." },
+  visit: { t: 'Tashrif', tbl: 'visits', lists: ['visits'], txt: v => [cName(v.client_id), v.result].filter(Boolean).join(', '), see: x => ({ Natija: x.result || '', Izoh: x.note || '' }), at: v => v.at, fix: "Saqlangan tashrif o'zgartirilmaydi. Xato bo'lsa, ofisga ayting." },
+  // what is done to an order that is there
+  ocancel: { ...ordW, t: 'Buyurtmani bekor qilish', lists: ['orders', 'stock', 'debts'], arg: w => ({ oid: w.id, st: 'cancelled', reason: w.p.reason }), act: o => o.status === 'cancelled', see: x => ({ Sababi: (x.status ? x.cancel_reason : x.reason) || '' }) },
+  oonway: { ...ordW, t: "«Yo'lda» deb belgilash", lists: ['orders', 'stock'], arg: w => ({ oid: w.id, st: 'onway' }), act: o => o.status === 'onway' || o.status === 'delivered' },
+  odel: { step: 1, gone: 1, t: "Buyurtmani o'chirish", tbl: 'orders', lists: ['orders', 'debts', 'stock'], of: [() => D.orders, orderTxt] },
+  // a driver given to several orders: the same thing sent again changes nothing
+  oassign: { step: 1, free: 1, t: 'Dostavshikka biriktirish', rpc: 'assign_driver', arg: w => w.p, lists: ['orders'] },
+});
 buttons({
   ckOpen: () => ckOpen(),
   ckPick(id) { S.ck.cid = id; S.ck.path = null; S.ph.photo = null; S.ph.live = false; cam.close(); ckRender(); },
@@ -416,11 +487,13 @@ buttons({
   oSel(id) { S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); render(); },
   oSelAll() { const ids = ordersF().slice(0, 400).filter(o => ACTIVE.includes(o.status)).map(o => o.id), all = ids.every(i => S.sel.has(i)); ids.forEach(i => all ? S.sel.delete(i) : S.sel.add(i)); render(); },
   oSelClear() { S.sel.clear(); render(); },
-  oAssign: (id, b) => busy(b, async () => { const dr = $('#bk_dr').value; if (!dr) return toast('Dostavshikni tanlang', 1); const n = await q(sb.rpc('assign_driver', { ids: [...S.sel], drv: dr })); S.sel.clear(); toast(`${n} ta buyurtma ${sName(dr)}ga biriktirildi`); await saved('orders'); render(); }),
-  oDel: (id, b) => busy(b, async () => { const o = D.orders.find(x => x.id === id); if (!(await ask(`${o.no} buyurtma butunlay o'chirilsinmi? Buni qaytarib bo'lmaydi.`))) return; await q(sb.from('orders').delete().eq('id', id)); closeSheet(); toast("O'chirildi"); await saved('orders', 'debts', 'stock'); render(); }),
+  oAssign: (id, b) => busy(b, async () => { const dr = $('#bk_dr').value; if (!dr) return toast('Dostavshikni tanlang', 1); await write('oassign', { id: dr, c: dr, p: { ids: [...S.sel], drv: dr } }, async (id, n) => { S.sel.clear(); toast(`${n} ta buyurtma ${sName(dr)}ga biriktirildi`); await saved('orders'); render(); }); }),
+  oDel: (id, b) => busy(b, async () => { const o = D.orders.find(x => x.id === id); if (!(await ask(`${o.no} buyurtma butunlay o'chirilsinmi? Buni qaytarib bo'lmaydi.`))) return; await write('odel', { id, c: o.client_id, s: o.total, ok: "O'chirildi" }); }),
   oCancel: id => cancelSheet(id),
-  oCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': '); await q(sb.rpc('set_order_status', { oid: id, st: 'cancelled', reason: r })); tmpOrder({ ...D.orders.find(x => x.id === id), status: 'cancelled', cancel_reason: r }); closeSheet(); toast('Buyurtma bekor qilindi'); render(); await saved('orders', 'stock', 'debts'); render(); }),
-  oOnway: (id, b) => busy(b, async () => { await q(sb.rpc('set_order_status', { oid: id, st: 'onway' })); tmpOrder({ ...D.orders.find(x => x.id === id), status: 'onway' }); render(); await saved('orders', 'stock'); render(); }),
+  oCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': '); const o = D.orders.find(x => x.id === id);
+    await write('ocancel', { id, c: o?.client_id, s: o?.total, p: { reason: r }, ok: 'Buyurtma bekor qilindi' }, async () => { tmpOrder({ ...o, status: 'cancelled', cancel_reason: r }); closeSheet(); render(); await saved('orders', 'stock', 'debts'); render(); }); }),
+  oOnway: (id, b) => busy(b, async () => { const o = D.orders.find(x => x.id === id);
+    await write('oonway', { id, c: o?.client_id, s: o?.total }, async (x, row) => { tmpOrder({ ...o, status: row?.status || 'onway' }); render(); await saved('orders', 'stock'); render(); }); }),
   dTab(id) { S.f.d.tab = id; render(); },
   dOpen: id => deliverSheet(id),
   dAllCash() { $('#pc').value = fmi(recalc()); for (const k of ['#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },

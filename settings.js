@@ -1,5 +1,5 @@
-import { $, $$, esc, fm, fmi, amt, sum, today, tkHm, tkDay, addDays, dFull, hm, tm, dayRange, RL, PM, monthName, shiftMonth, S, D, HAS, M, VIEWS, buttons, loaders } from './base.js';
-import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, ALL, render } from './core.js';
+import { $, $$, esc, fm, fmi, amt, sum, today, tkHm, tkDay, addDays, dFull, hm, tm, dayRange, RL, PM, monthName, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders } from './base.js';
+import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, write, noDup, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, ALL, render } from './core.js';
 import { chNorm } from './clients.js';
 import { badge, orderSheet } from './orders.js';
 import { boxName, IST, issDiff, issFine } from './cash.js';
@@ -61,6 +61,7 @@ function refSheet(key) {
       : `<label class="chk"><input type="checkbox" id="rf_a"${r.active ? ' checked' : ''}> Faol (ro'yxatlarda ko'rinadi)</label>`}
     ${R.use ? `<p class="mut" style="margin:0">${fm(used)} ta do'konda ishlatilgan.${used ? " O'chirib bo'lmaydi: kerak bo'lmasa, «Faol»ni olib tashlang." : ''}</p>` : ''}</div>
     <div class="sh-f">${used || fixed ? '' : `<button class="btn danger" data-a="refDel" data-id="${esc(key)}">O'chirish</button>`}<span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="refSave" data-id="${esc(key)}">Saqlash</button></div>`);
+  S.was = r;
 }
 async function ppSave(btn) {
   const up = [], del = [], pu = [];
@@ -83,10 +84,12 @@ async function ppSave(btn) {
   const cells = $$('.ppi, .opi, .omi').filter(ch).map(i => [i, i.value]), done = f => { for (const [i, v] of cells) if (f(i)) i.defaultValue = v; };
   const ofType = l => i => i.matches('.ppi') && l.some(([t, p]) => t === i.dataset.t && p === i.dataset.p);
   await busy(btn, async () => {
+    // part by part: what is written is said, and pressed again only the rest goes
+    let n = 0; const put = async (p, k) => { try { if (!(await write('prices', { id: 'all', p, part: n ? `${n} ta narx yozildi, qolgani noma'lum. ` : '' }, () => { n += k; }))) return false; } catch (e) { throw n ? new Error(`${n} ta narx yozildi, qolgani yozilmadi: ${errText(e)}`) : e; } return true; };
     // each written price is at once the known one: put back to the old one before the lists come, it is a change again
-    if (up.length) { await q(sb.from('product_prices').upsert(up, { onConflict: 'price_type_id,product_id' })); for (const x of up) D.pp.set(x.price_type_id + '|' + x.product_id, x.price); done(ofType(up.map(x => [x.price_type_id, x.product_id]))); }
-    for (const [t, p] of del) { await q(sb.from('product_prices').delete().eq('price_type_id', t).eq('product_id', p)); D.pp.delete(t + '|' + p); done(ofType([[t, p]])); }
-    for (const [id, row] of pu) { await q(sb.from('products').update(row).eq('id', id)); Object.assign(M.products.get(id) || {}, row); done(i => !i.matches('.ppi') && i.dataset.p === id); }
+    if (up.length) { if (!(await put({ up }, up.length))) return; for (const x of up) D.pp.set(x.price_type_id + '|' + x.product_id, x.price); done(ofType(up.map(x => [x.price_type_id, x.product_id]))); }
+    for (const [t, p] of del) { if (!(await put({ del: [t, p] }, 1))) return; D.pp.delete(t + '|' + p); done(ofType([[t, p]])); }
+    for (const [id, row] of pu) { if (!(await put({ id, row }, 1))) return; Object.assign(M.products.get(id) || {}, row); done(i => !i.matches('.ppi') && i.dataset.p === id); }
     done(() => true);
     toast(`Narxlar saqlandi (${up.length + del.length + pu.length} ta o'zgarish)`);
     // drawn again with the prices as written, whether the lists came or not — but not over a price being typed meanwhile
@@ -97,7 +100,9 @@ async function ppSave(btn) {
 /* ---------- shops in Telegram ---------- */
 // a note to the shop's Telegram (delivered, money taken, its message turned into an order); only if someone of the shop is linked
 // the server knows who is linked right now (a shop may link after this page was opened), so every event is passed on
-const notifyShop = (kind, id) => { if (HAS.shop && id && D.settings.tg_bot) fn('telegram', { action: 'notify', kind, id }).catch(e => console.warn('notify', e)); };
+// k: the access of the common protection (core.js: write()), which calls it once a record is confirmed. Without it nothing is sent: a
+// button of its own would send a second message when pressed twice
+const notifyShop = (kind, id, k) => { if (k && !(HAS.shop && id && D.settings.tg_bot)) return; fn('telegram', { action: 'notify', kind, id }, k).catch(e => console.warn('notify', e)); };
 const myShop = c => !!c && (isBoss() || (S.role === 'agent' && (c.agent_id === S.me.id || c.agent2_id === S.me.id)));
 // what shops wrote to the bot and is not yet taken care of (the office: all; an agent: their shops)
 function reqsHtml() {
@@ -315,8 +320,8 @@ async function demoFill() {
 async function demoRun(btn, rpc, label) {
   await busy(btn, async () => {
     btn.textContent = label;
-    const r = await q(sb.rpc(rpc)).catch(e => { throw /statement timeout|canceling statement/i.test(e.message) ? new Error(`Bazada vaqt yetmadi. Supabase → SQL Editor'da «${rpc === 'make_demo' ? '11-sinov-yaratish' : '12-sinov-ochirish'}.sql» faylini ishga tushiring.`) : e; });
-    if (r?.photos?.length) for (let i = 0; i < r.photos.length; i += 100) await q(sb.storage.from('photos').remove(r.photos.slice(i, i + 100)));
+    let r = null; if (!(await write('demorun', { id: rpc }, (id, x) => { r = x; }))) return;
+    if (r?.photos?.length) for (let i = 0; i < r.photos.length; i += 100) if (!(await write('photodel', { id: 'sinov', p: { paths: r.photos.slice(i, i + 100) }, part: "Sinov yozuvlari o'chirildi, rasmlarining bir qismi qoldi. " }, () => { }))) return;
     toast(rpc === 'make_demo' ? `Tayyor: ${fm(r.shops ?? r.clients)} ta do'kon, ${fm(r.orders)} ta buyurtma, ${fm(r.payments)} ta to'lov yaratildi` : `Sinov ma'lumotlari o'chirildi (${fm(r.rows)} ta yozuv)`);
     await saved(...ALL); render();
   });
@@ -342,22 +347,47 @@ function archHtml() {
     <b>Rasmlarni o'chirish</b> (faqat yopilgan oy uchun) joy bo'shatadi: tashrif va yetkazish yozuvlari, vaqti va GPS ma'lumoti qoladi, faqat rasm o'chadi. Avval oyni Excel'ga yuklab oling.</p>`;
 }
 
-/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+/* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
+const REFL = ['ref', 'clients', 'chains', 'reasons', 'boxes', 'exps', 'boxrep', 'pnl'], yn = v => [!!v, v ? 'ha' : "yo'q"];
+const refN = (k, x) => (k === 'chains' ? chNorm(x.name) : (x.name || '').trim()).toLowerCase();
+writes({
+  // the lists of names: in one list there is only one of a name
+  refnew: { t: "Ro'yxatga qo'shish", tbl: k => REF[k].tbl, lists: REFL, txt: x => x.name, see: x => ({ Nomi: x.name }), about: (x, w) => refN(w.c, x) === refN(w.c, w.p), says: e => noDup(e), fix: "Nomini ro'yxatdagi «O'zgartirish»da tuzatasiz." },
+  reffix: { step: 1, t: "Ro'yxatdagi yozuvni o'zgartirish", tbl: k => REF[k].tbl, lists: REFL, txt: x => x.name, says: e => noDup(e), see: x => ({ Nomi: x.name, "O'rni": +x.sort, Faol: yn(x.active) }), fix: "Ro'yxatdan qayta oching." },
+  refdel: { step: 1, gone: 1, t: "Ro'yxatdan o'chirish", tbl: k => REF[k].tbl, lists: REFL, of: id => Object.values(REF).flatMap(R => R.rows()).find(x => x.id === id)?.name || '' },
+  setup: { step: 1, t: 'Sozlamalar', tbl: 'settings', lists: ['settings'], row: w => ({ ...w.p, updated_at: new Date().toISOString() }), of: () => '', who: () => null,
+    see: x => ({ Nomi: x.company || '', 'Masofa, m': +x.checkin_radius, Ombor: [x.depot_lat == null ? '' : `${+x.depot_lat}, ${+x.depot_lng}`][0], 'Yetkazishda rasm': yn(x.photo_deliver), 'Agent narxi': yn(x.agent_price) }) },
+  mclose: { step: 1, make: 1, t: 'Oyni yopish', lists: ['closed'], rpc: 'close_month', arg: w => ({ m: w.id }), look: m => sb.from('closed_months').select('*').eq('month', m).maybeSingle(), at: x => x.closed_at, who: x => x.closed_by, of: m => monthName(m) },
+  mopen: { step: 1, gone: 1, t: 'Oyni qayta ochish', lists: ['closed'], rpc: 'reopen_month', arg: w => ({ m: w.id }), look: m => sb.from('closed_months').select('*').eq('month', m).maybeSingle(), of: m => monthName(m) },
+  rqclose: { step: 1, t: 'Xabarni yopish', tbl: 'shop_requests', lists: ['reqs'], rpc: 'shop_request_set', arg: w => ({ rid: w.id, st: 'done' }), act: x => x.status !== 'new', at: x => x.done_at, who: x => x.done_by, txt: x => cName(x.client_id) },
+  tgsdel: { step: 1, gone: 1, t: "Do'kon botidan uzish", tbl: 'client_tg', key: 'tg_user_id', lists: ['shoptg'] },
+  // sent again they do no harm: the same prices, a new code instead of the old one, a photo that is gone already
+  prices: { step: 1, free: 1, t: 'Narxlar', lists: ['ref', 'products'], ops: ['upsert product_prices', 'delete product_prices', 'update products'],
+    send: (k, w) => w.p.up ? k.from('product_prices').upsert(w.p.up, { onConflict: 'price_type_id,product_id' }) : w.p.del ? k.from('product_prices').delete().eq('price_type_id', w.p.del[0]).eq('product_id', w.p.del[1]) : k.from('products').update(w.p.row).eq('id', w.p.id) },
+  tgsetup: { step: 1, free: 1, t: 'Botni ulash', lists: ['settings'], fn: 'telegram', arg: () => ({ action: 'setup' }) },
+  tglink: { step: 1, free: 1, t: "Telegram kodi", lists: ['tg'], rpc: 'tg_link_code', arg: () => undefined },
+  tgoff: { step: 1, free: 1, t: "Telegram'ni uzish", lists: ['tg'], rpc: 'tg_unlink', arg: w => w.p },
+  tgscode: { step: 1, free: 1, t: "Do'kon kodi", lists: [], rpc: 'shop_tg_code', arg: w => ({ cid: w.id }) },
+  demorun: { step: 1, free: 1, t: "Sinov ma'lumotlari", lists: [], ops: ['make_demo', 'drop_demo'], send: (k, w) => k.rpc(w.id),
+    says: (e, row, w) => /statement timeout|canceling statement/i.test(e.message) ? `Bazada vaqt yetmadi. Supabase → SQL Editor'da «${w.id === 'make_demo' ? '11-sinov-yaratish' : '12-sinov-ochirish'}.sql» faylini ishga tushiring.` : '' },
+  photodel: { step: 1, free: 1, t: "Rasmlarni o'chirish", lists: [], ops: ['remove photos', 'photos_forgotten'],
+    send: (k, w) => w.p.m ? k.rpc('photos_forgotten', { m: w.p.m }) : k.storage.from('photos').remove(w.p.paths).then(r => r.error?.status ? { ...r, status: +r.error.status } : r) },
+});
 buttons({
   // Telegram
-  async tgSetup(id, b) { await busy(b, async () => { const r = await fn('telegram', { action: 'setup' }); toast(`Bot ulandi: @${r.bot}`); await saved('settings'); render(); }); },
+  async tgSetup(id, b) { await busy(b, async () => { await write('tgsetup', { id: 'bot' }, async (x, r) => { toast(`Bot ulandi: @${r.bot}`); await saved('settings'); render(); }); }); },
   async tgLink(id, b) {
-    await busy(b, async () => {
-      const code = await q(sb.rpc('tg_link_code')), bot = D.settings.tg_bot, box = $('#tg_code');
+    await busy(b, () => write('tglink', { id: S.me.id }, (x, code) => {
+      const bot = D.settings.tg_bot, box = $('#tg_code'); if (!box) return;
       box.innerHTML = `<p>Kodingiz: <b class="tgcode">${esc(code)}</b> <span class="mut">(15 daqiqa amal qiladi)</span></p>
         <p class="sub">Tugmani bosing va Telegram'da «Start» (yoki «Boshlash») ni bosing. Agar ochilmasa, botga shu 6 ta raqamni yozib yuboring.</p>
         <a class="btn pri" href="https://t.me/${esc(bot)}?start=${esc(code)}" target="_blank" rel="noopener">Telegram'da ochish</a>`;
-    });
+    }));
   },
   async tgOff(id, b) {
     const other = id && id !== S.me.id;
     if (!await ask(other ? `${sName(id)} ning Telegram akkaunti ilovadan uzilsinmi? Uning jonli joylashuvi kelmay qoladi.` : "Telegram akkauntingiz ilovadan uzilsinmi? Jonli joylashuvingiz ofisga kelmay qoladi.")) return;
-    await busy(b, async () => { await q(sb.rpc('tg_unlink', other ? { sid: id } : {})); toast('Uzildi'); await saved('tg'); render(); });
+    await busy(b, () => write('tgoff', { id: id || S.me.id, c: id || S.me.id, p: other ? { sid: id } : {} }, async () => { toast('Uzildi'); await saved('tg'); render(); }));
   },
   // sample data
   async dmMake(id, b) { if (await ask("Sinov ma'lumotlari yaratilsinmi? 12 ta sinov xodimi va o'tgan hamda shu oyning savdosi (taxminan 300 + 400 mln so'm, GPS yo'llari bilan) qo'shiladi. Agenti yo'q haqiqiy do'konlar (400 tagacha) vaqtincha sinov agentlariga biriktiriladi. Keyin bitta tugma bilan o'chirasiz.")) demoRun(b, 'make_demo', 'Yaratilmoqda…'); },
@@ -371,57 +401,57 @@ buttons({
     const top = [...mi].sort((a, b) => issDiff(a) - issDiff(b)).slice(0, 8);
     const iw = mi.length ? `\n\nKassa farqlari, ${monthName(m)}: kamomad ${fm(sh)} so'm, ortiqcha ${fm(ov)} so'm${fines ? `, jarimalar ${fm(fines)} so'm` : ''}.\n${top.map(line).join('\n')}${mi.length > top.length ? `\n… yana ${mi.length - top.length} ta — «Kassa farqlari»da` : ''}${w.length ? `\nDiqqat: ${w.length} ta farq hal qilinmagan (${r} qizil, ${w.length - r} sariq). Yopilgandan keyin ham sabab, jarima va «hal qilindi» yoziladi.` : ''}` : '';
     if (!(await ask(`${monthName(m)} yopilsinmi? Shundan keyin bu oyning buyurtma, to'lov, xarajat, kirim va tashriflarini hech kim o'zgartira olmaydi, orqa sana bilan yozuv ham qo'shib bo'lmaydi. Kerak bo'lsa, oyni qayta ochishingiz mumkin.${iw}`))) return;
-    await q(sb.rpc('close_month', { m })); toast(`${monthName(m)} yopildi`); await saved('closed'); await archFill(true); }),
+    await write('mclose', { id: m }, async (x, r, was) => { if (!was) toast(`${monthName(m)} yopildi`); await saved('closed'); await archFill(true); }); }),
   arOpen: (m, b) => busy(b, async () => {
     if (!(await ask(`${monthName(m)} qayta ochilsinmi? Bu oyning yozuvlarini yana o'zgartirish mumkin bo'ladi.`))) return;
-    await q(sb.rpc('reopen_month', { m })); toast(`${monthName(m)} qayta ochildi`); await saved('closed'); await archFill(true); }),
+    await write('mopen', { id: m }, async (x, r, was) => { if (!was) toast(`${monthName(m)} qayta ochildi`); await saved('closed'); await archFill(true); }); }),
   arPhotos: (m, b) => busy(b, async () => {
     const x = D.arch?.months.find(r => r.month === m); if (!x?.photo_n) return;
     if (!(await ask(`${monthName(m)}ning ${fm(x.photo_n)} ta rasmi (${fmBytes(+x.photo_bytes)}) butunlay o'chirilsinmi? Tashrif va yetkazish yozuvlari qoladi, faqat rasmlar o'chadi. Buni qaytarib bo'lmaydi.`))) return;
     const paths = (await all(() => sb.from('visits').select('id, photo').gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('id'))).map(v => v.photo).filter(Boolean);
-    for (let i = 0; i < paths.length; i += 100) { await q(sb.storage.from('photos').remove(paths.slice(i, i + 100))); b.textContent = `${fm(Math.min(i + 100, paths.length))} / ${fm(paths.length)}`; }
-    const n = await q(sb.rpc('photos_forgotten', { m })); toast(`${fm(n)} ta rasm o'chirildi`); await archFill(true); }),
+    for (let i = 0; i < paths.length; i += 100) { if (!(await write('photodel', { id: m, p: { paths: paths.slice(i, i + 100) }, part: i ? `${fm(i)} ta rasm o'chirildi, qolgani noma'lum. ` : '' }, () => { }))) return; b.textContent = `${fm(Math.min(i + 100, paths.length))} / ${fm(paths.length)}`; }
+    await write('photodel', { id: m, p: { m }, part: "Rasmlar o'chirildi, ro'yxati hali tozalanmadi. " }, async (x, n) => { toast(`${fm(n)} ta rasm o'chirildi`); await archFill(true); }); }),
   // reference lists
   refAdd: (k, b) => busy(b, async () => {
     const R = REF[k], name = k === 'chains' ? chNorm($('#rn_' + k).value) : $('#rn_' + k).value.trim(); if (!name) return toast('Nomini yozing', 1);
     if (R.rows().some(r => (k === 'chains' ? chNorm(r.name) : r.name).toLowerCase() === name.toLowerCase())) return toast(`«${name}» ro'yxatda bor`, 1);
-    await q(sb.from(R.tbl).insert({ name, sort: R.rows().length + 1, ...(R.kind ? { kind: R.kind } : {}) })); toast(`Qo'shildi: ${name}`); await saved(...refLoad(k)); render(); }),
+    await write('refnew', { c: k, p: { name, sort: R.rows().length + 1, ...(R.kind ? { kind: R.kind } : {}) } }, async () => { toast(`Qo'shildi: ${name}`); await saved(...refLoad(k)); render(); }); }),
   refEdit: key => refSheet(key),
   refSave: (key, b) => busy(b, async () => {
     const [k, id] = key.split('|'), R = REF[k], name = k === 'chains' ? chNorm($('#rf_n').value) : $('#rf_n').value.trim(); if (!name) return toast('Nomini yozing', 1);
     if (R.rows().some(r => r.id !== id && (k === 'chains' ? chNorm(r.name) : r.name).toLowerCase() === name.toLowerCase())) return toast(`«${name}» ro'yxatda bor`, 1);
-    await q(sb.from(R.tbl).update({ name, sort: parseInt($('#rf_s').value, 10) || 99, active: $('#rf_a').checked }).eq('id', id));
-    closeSheet(); toast('Saqlandi'); await saved(...refLoad(k)); render(); }),
+    await write('reffix', { id, c: k, p: { name, sort: parseInt($('#rf_s').value, 10) || 99, active: $('#rf_a').checked }, old: S.was }, async (x, r, was) => { closeSheet(); if (!was) toast('Saqlandi'); await saved(...refLoad(k)); render(); }); }),
   refDel: (key, b) => busy(b, async () => {
     const [k, id] = key.split('|'), R = REF[k], r = R.rows().find(x => x.id === id); if (!(await ask(`«${r.name}» ro'yxatdan o'chirilsinmi?`))) return;
-    await q(sb.from(R.tbl).delete().eq('id', id)); closeSheet(); toast("O'chirildi"); await saved(...refLoad(k)); render(); }),
+    await write('refdel', { id, c: k }, async (x, y, was) => { closeSheet(); if (!was) toast("O'chirildi"); await saved(...refLoad(k)); render(); }); }),
   ppSave: (id, b) => ppSave(b),
   omAll() { const v = $('#om_all')?.value.trim(); if (!(amt(v) > 0)) { $('#om_all')?.focus(); return toast('Chegarani musbat son bilan yozing', 1); } for (const i of $$('.omi')) i.value = fmi(amt(v)); toast("Qo'yildi: «Narxlarni saqlash»ni bosing"); },
   zSave: (id, b) => busy(b, async () => {
     const dep = parseLoc($('#z_dep').value); if (dep === undefined) return toast("Ombor joylashuvini o'qib bo'lmadi", 1);
     const r = Math.round(+$('#z_r').value); if (!(r >= 10 && r <= 500)) return toast('Masofa 10 dan 500 metrgacha bo\'lsin', 1);
-    const row = { company: $('#z_co').value.trim() || null, checkin_radius: r, depot_lat: dep?.[0] ?? null, depot_lng: dep?.[1] ?? null, photo_deliver: $('#z_ph').checked, agent_price: $('#z_ap').checked, updated_at: new Date().toISOString() };
-    await q(sb.from('settings').update(row).eq('id', 1)); D.settings = { ...D.settings, ...row };   // written: true on the screen too, even if it is not read again now
-    toast('Saqlandi'); await saved('settings'); $('#cname').textContent = D.settings.company || 'Distributsiya'; render();
+    const row = { company: $('#z_co').value.trim() || null, checkin_radius: r, depot_lat: dep?.[0] ?? null, depot_lng: dep?.[1] ?? null, photo_deliver: $('#z_ph').checked, agent_price: $('#z_ap').checked };
+    await write('setup', { id: '1', p: row, old: D.settings }, async (x, y, was) => {
+    D.settings = { ...D.settings, ...row };   // written: true on the screen too, even if it is not read again now
+    if (!was) toast('Saqlandi'); await saved('settings'); $('#cname').textContent = D.settings.company || 'Distributsiya'; render(); });
   }),
   // shops in Telegram
   rqOrder: (id, b) => busy(b, async () => { const r = D.reqs.find(x => x.id === id); if (!r) return;
     const { data: now } = await sb.from('shop_requests').select('status').eq('id', id).maybeSingle();
     if (now && now.status !== 'new') { toast("Bu xabar bo'yicha buyurtma allaqachon yozilgan", 1); await load('reqs'); return render(); }
     orderSheet('', { client_id: r.client_id, req: r.id, note: r.text }); }),
-  rqClose: (id, b) => busy(b, async () => { await q(sb.rpc('shop_request_set', { rid: id, st: 'done' })); toast('Xabar yopildi'); await saved('reqs'); render(); }),
+  rqClose: (id, b) => busy(b, () => write('rqclose', { id, c: D.reqs.find(x => x.id === id)?.client_id, ok: 'Xabar yopildi' }, async () => { await saved('reqs'); render(); })),
   cTg: (id, b) => busy(b, async () => { await load('shoptg'); tgShopSheet(id); }),
-  tgsCode: (id, b) => busy(b, async () => {
-    const code = await q(sb.rpc('shop_tg_code', { cid: id })), c = M.clients.get(id), link = `https://t.me/${D.settings.tg_bot}?start=${code}`;
+  tgsCode: (id, b) => busy(b, () => write('tgscode', { id, c: id }, (x, code) => {
+    if (!$('#tg_code')) return; const c = M.clients.get(id), link = `https://t.me/${D.settings.tg_bot}?start=${code}`;
     S.tgs = { cid: id, text: `«${c?.name || ''}» do'konini Telegram botga ulash: ${link}\nYoki botga shu kodni yuboring: ${code}\nKod bir kishi uchun, 3 kun amal qiladi.` };
     $('#tg_code').innerHTML = `<div class="note" style="margin:10px 0 0"><p style="margin:0">Ulash kodi (bir kishi uchun, 3 kun amal qiladi; ikkinchi kishiga yangi kod oling):</p><p style="font-size:28px;font-weight:700;letter-spacing:3px;margin:6px 0">${esc(code)}</p>
       <p style="margin:0;word-break:break-all"><a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a></p>
       <p class="mut" style="margin:6px 0 0;font-size:13px">Havolani do'kon egasiga yuboring: u bossa, bot ochiladi va do'kon o'zi ulanadi. Yangi kod olinsa, eskisi ishlamaydi.</p>
       <div class="tools" style="margin-top:8px">${navigator.share ? '<button class="btn sm pri" data-a="tgsShare">Yuborish</button>' : ''}<button class="btn sm" data-a="tgsCopy">Nusxa olish</button></div></div>`;
-  }),
+  })),
   tgsShare: () => navigator.share?.({ text: S.tgs?.text || '' }).catch(() => { }),
   tgsCopy: () => navigator.clipboard?.writeText(S.tgs?.text || '').then(() => toast('Nusxa olindi'), () => toast("Nusxa olib bo'lmadi: matnni qo'lda belgilang", 1)),
-  tgsDel: (id, b) => busy(b, async () => { const cid = S.tgs?.cid; if (!(await ask("Bu odam do'kon botidan uzilsinmi?"))) return; await q(sb.from('client_tg').delete().eq('tg_user_id', id)); toast('Uzildi'); await saved('shoptg'); if (cid) tgShopSheet(cid); }),
+  tgsDel: (id, b) => busy(b, async () => { const cid = S.tgs?.cid; if (!(await ask("Bu odam do'kon botidan uzilsinmi?"))) return; await write('tgsdel', { id, c: cid }, async (x, y, was) => { if (!was) toast('Uzildi'); await saved('shoptg'); if (cid) tgShopSheet(cid); }); }),
 });
 loaders({
   // closed months are read-only; sizes and per-month counts only for the owner, and only on the Settings screen

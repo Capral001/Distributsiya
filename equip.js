@@ -1,5 +1,5 @@
-import { $, esc, today, dFull, opts, S, D, HAS, M, VIEWS, buttons, loaders, typing, changing } from './base.js';
-import { sb, isBoss, sName, cName, errText, noTbl, q, all, toast, ask, openSheet, closeSheet, shHead, busy, fileSheet, saved, ready, render } from './core.js';
+import { $, esc, today, dFull, opts, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing } from './base.js';
+import { sb, isBoss, sName, cName, errText, noTbl, q, all, write, wDay, toast, ask, openSheet, closeSheet, shHead, busy, fileSheet, saved, ready, render } from './core.js';
 import { shopPick } from './clients.js';
 // equipment standing at a shop, on its card
 function eqOfShop(cid, give) {
@@ -45,7 +45,7 @@ function eqSheet(id, cid = '') {
     : `<div class="fld"><span>Qayerda</span><input id="eq_cq" placeholder="Do'kon nomi bo'yicha qidirish (bo'sh — omborda)"><select id="eq_c">${opts(where, e.client_id || '', 'Omborda')}</select></div>
       <label class="fld"><span>Qachondan</span><input type="date" id="eq_d" value="${today()}" max="${today()}"></label>`}</div>
     <div class="sh-f">${id && S.role === 'rahbar' ? `<button class="btn danger" data-a="eqDel" data-id="${esc(id)}">O'chirish</button>` : ''}<span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="eqSave" data-id="${esc(id || '')}">Saqlash</button></div>`);
-  if (id) eqHist(id);
+  if (id) { S.was = e; eqHist(id); }
 }
 async function eqHist(id) {
   try {
@@ -63,7 +63,18 @@ async function eqXls(btn) {
   });
 }
 
-/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+/* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
+const eqT = e => [e.name, e.serial && '№ ' + e.serial].filter(Boolean).join(', '), eqS = x => ({ Nomi: x.name, 'Seriya raqami': (x.serial || '').trim(), Holati: [x.state, EQS[x.state]?.[1]], Izoh: x.note || '' });
+// where it stands now, and the words of its last move
+const eqL = x => [...(x.equipment_moves || [])].sort((a, b) => a.created_at < b.created_at ? 1 : -1)[0];
+writes({
+  // its number goes with it already, but the base keeps it only after the task № 2б: till then one just like it is looked for in the list
+  eqnew: { guess: 1, t: 'Jihoz', tbl: 'equipment', rpc: 'equipment_save', lists: ['eq'], txt: eqT, see: x => ({ ...eqS(x), Qayerda: [x.client_id || '', x.client_id ? cName(x.client_id) : 'omborda'], Qachondan: wDay('since' in x ? x.since : x.date) }), open: id => eqSheet(id) },
+  eqfix: { step: 1, t: "Jihozni o'zgartirish", tbl: 'equipment', rpc: 'equipment_save', arg: w => ({ p: w.p }), lists: ['eq'], txt: eqT, see: eqS, open: id => eqSheet(id) },
+  eqmove: { step: 1, t: "Jihozni ko'chirish", tbl: 'equipment', sel: '*, equipment_moves(*)', rpc: 'equipment_move', arg: w => ({ eid: w.id, ...w.p }), lists: ['eq'], txt: eqT, at: x => eqL(x)?.created_at, who: x => eqL(x)?.created_by,
+    see: x => 'cid' in x ? { Qayerda: [x.cid || '', x.cid ? cName(x.cid) : 'omborda'], Sana: wDay(x.d), Izoh: x.note || '' } : { Qayerda: [x.client_id || '', x.client_id ? cName(x.client_id) : 'omborda'], Sana: wDay(x.since), Izoh: x.equipment_moves ? eqL(x)?.note || '' : undefined }, open: id => eqSheet(id) },
+  eqdel: { step: 1, gone: 1, t: "Jihozni o'chirish", tbl: 'equipment', rpc: 'equipment_delete', arg: w => ({ eid: w.id }), lists: ['eq'], of: [() => D.equip, eqT] },
+});
 buttons({
   eqNew: () => eqSheet(''),
   eqGive: id => eqSheet('', id),
@@ -73,14 +84,13 @@ buttons({
     const name = $('#eq_n').value.trim(); if (!name) return toast('Jihoz nomini yozing', 1);
     const p = { id: id || null, name, serial: $('#eq_s').value.trim() || null, state: $('#eq_state').value, note: $('#eq_note').value.trim() || null };
     if (!id) { p.client_id = $('#eq_c').value || null; p.date = $('#eq_d').value || null; }
-    await q(sb.rpc('equipment_save', { p })); closeSheet(); toast(id ? 'Saqlandi' : "Jihoz qo'shildi"); await saved('eq'); render();
+    await write(id ? 'eqfix' : 'eqnew', { ...(id ? { id, old: S.was } : {}), c: p.client_id, p }, async () => { closeSheet(); toast(id ? 'Saqlandi' : "Jihoz qo'shildi"); await saved('eq'); render(); });
   }),
   eqMove: (id, b) => busy(b, async () => {
     const v = $('#eq_c').value; if (!v) return toast(D.equip.find(e => e.id === id)?.client_id ? "Qayerga ko'chirishni tanlang" : "Do'konni qidirib tanlang", 1);
-    await q(sb.rpc('equipment_move', { eid: id, cid: v === '-' ? null : v, d: $('#eq_d').value || null, note: $('#eq_mn').value.trim() || null }));
-    closeSheet(); toast("Ko'chirildi"); await saved('eq'); render();
+    await write('eqmove', { id, c: v === '-' ? '' : v, p: { cid: v === '-' ? null : v, d: $('#eq_d').value || today(), note: $('#eq_mn').value.trim() || null }, old: S.was, ok: "Ko'chirildi" });
   }),
-  eqDel: (id, b) => busy(b, async () => { const e = D.equip.find(x => x.id === id); if (!(await ask(`«${e?.name}» va uning tarixi o'chirilsinmi? Do'konda bo'lsa, «Ko'chirish» yoki holatini «Hisobdan chiqarilgan» qilish ma'qulroq.`))) return; await q(sb.rpc('equipment_delete', { eid: id })); closeSheet(); toast("O'chirildi"); await saved('eq'); render(); }),
+  eqDel: (id, b) => busy(b, async () => { const e = D.equip.find(x => x.id === id); if (!(await ask(`«${e?.name}» va uning tarixi o'chirilsinmi? Do'konda bo'lsa, «Ko'chirish» yoki holatini «Hisobdan chiqarilgan» qilish ma'qulroq.`))) return; await write('eqdel', { id, ok: "O'chirildi" }); }),
 });
 loaders({
   // equipment at shops (stage 9): every worker sees it, the office writes it

@@ -1,5 +1,5 @@
-import { $, esc, fm, fmi, num, amt, sum, today, addDays, dFull, tm, fmDist, dayRange, opts, RL, PM, EXP, monthName, shiftMonth, monthSel, DEV, S, D, HAS, NOREP, rsn, M, VIEWS, buttons, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, isBoss, sName, cName, cAddr, noTbl, q, all, addRow, rpcOnce, toast, ask, delDoc, openSheet, closeSheet, shHead, busy, simPos, debtOf, staffBy, isClosed, closedNote, NET, newer, MO, load, saved, ready, render } from './core.js';
+import { $, esc, fm, fmi, num, amt, sum, today, addDays, dFull, tm, fmDist, dayRange, opts, RL, PM, EXP, monthName, shiftMonth, monthSel, DEV, S, D, HAS, NOREP, rsn, M, VIEWS, tkDay, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
+import { sb, isBoss, sName, cName, cAddr, noTbl, q, all, write, wSum, wWho, wDay, toast, ask, openSheet, closeSheet, shHead, busy, simPos, debtOf, staffBy, isClosed, closedNote, NET, newer, MO, load, saved, ready, render } from './core.js';
 import { hereOnce } from './clients.js';
 import { telA, navLinks, pickHtml } from './orders.js';
 import { pendingOf, colsOf, pinLine } from './routes.js';
@@ -40,9 +40,9 @@ async function colPos(cid) { if (DEV && S.dev.gps !== 'real') return simPos(cid)
   const p = S.pos; if (p && Date.now() - p.at < 120e3 && p.acc <= 50) return p; try { return await hereOnce(); } catch (e) { return null; } }
 const colLL = p => p ? { lat: +p.lat, lng: +p.lng, acc: Math.round(+p.acc) } : {};
 // the office cancelled it, or the shop's card changed, meanwhile: the sheet closes and the list comes again
-async function colSend(name, p) {
-  try { return await rpcOnce(name, p); }
-  catch (e) { if (/yopilgan|berilmagan|kartasi o'zgargan/.test(e?.message || '')) { closeSheet(); await load('cols', 'debts').catch(() => { }); render(); } throw e; }
+async function colSend(kind, w, done) {
+  try { return await write(kind, w, done); }
+  catch (e) { if (!e?.keep && /yopilgan|berilmagan|kartasi o'zgargan/.test(e?.message || '')) { closeSheet(); await load('cols', 'debts').catch(() => { }); render(); } throw e; }
 }
 async function colGot(id, btn) {
   const x = D.cols.find(y => y.id === id); if (!x) return;
@@ -54,15 +54,15 @@ async function colGot(id, btn) {
   await busy(btn, async () => {
     if (a < +x.amount - 0.5 && !(await ask(`Topshirilgan ${fm(x.amount)} so'm, olindi ${fm(a)} so'm. Qolgan ${fm(d - a)} so'm qarz bo'lib qoladi. Shunday yozilsinmi?`))) return;
     const p = await colPos(x.client_id);
-    await colSend('col_collect', { id, amount: a, ...colLL(p) });
-    closeSheet(); toast(`${fm(a)} so'm yozildi: pul qo'lingizda (Kassam)`); await saved('cols', 'debts', 'pays', 'cash', 'clients'); render();
+    await colSend('col', { c: x.client_id, s: a, p: { id, amount: a, ...colLL(p) } }, async () => {
+      closeSheet(); toast(`${fm(a)} so'm yozildi: pul qo'lingizda (Kassam)`); await saved('cols', 'debts', 'pays', 'cash', 'clients'); render(); });
   });
 }
 async function colFail(id, btn) {
   const why = $('#cl_why')?.value, note = ($('#cl_note')?.value || '').trim(); if (!why) return;
   if (why === 'Boshqa sabab' && !note) return toast('Sababini izohga yozing', 1);
   const cid = D.cols.find(y => y.id === id)?.client_id;
-  await busy(btn, async () => { const p = await colPos(cid); await colSend('col_fail', { id, reason: why, note, ...colLL(p) }); closeSheet(); toast("Yozildi: ofis ko'radi"); await saved('cols', 'clients'); render(); });
+  await busy(btn, async () => { const p = await colPos(cid); await colSend('colno', { c: cid, p: { id, reason: why, note, ...colLL(p) } }, async () => { closeSheet(); toast("Yozildi: ofis ko'radi"); await saved('cols', 'clients'); render(); }); });
 }
 // an assignment's result and where it was written, in words (the screens) and as plain text (the report, Excel)
 const colStT = x => x.status === 'open' ? 'Kutilmoqda' : x.status === 'cancelled' ? 'Bekor' : x.status === 'failed' ? 'Ololmadi'
@@ -132,7 +132,7 @@ async function colGive(btn) {
     if (a > dbt + 0.005) return toast(`${cName(id)}: summa qarzidan (${fm(dbt)} so'm) ko'p bo'lmasin`, 1);
     items.push({ client_id: id, amount: a });
   }
-  await busy(btn, async () => { const n = await rpcOnce('col_assign', { driver_id: did, date: d, items }); closeSheet(); toast(`${sName(did)}: ${n} ta do'kon topshirildi${d > today() ? ` (${dFull(d)})` : ''}`); await saved('cols'); render(); });
+  await busy(btn, () => write('colgive', { c: did, s: sum(items, i => i.amount), p: { driver_id: did, date: d, items } }, async () => { closeSheet(); toast(`${sName(did)}: ${items.length} ta do'kon topshirildi${d > today() ? ` (${dFull(d)})` : ''}`); await saved('cols'); render(); }));
 }
 
 /* ---------- money ---------- */
@@ -239,7 +239,7 @@ async function moveSheet(kind, bid = '', x = null) {
     <label class="fld"><span>Izoh${kind === 'in' || kind === 'out' ? ': kim, nima uchun' : ''}</span><input id="mv_note" value="${esc(x ? x.note || '' : kind === 'fix' ? (first ? "Boshlang'ich qoldiq" : "Sanoq bo'yicha tuzatish") : '')}"></label>
     ${kind === 'out' ? '<p class="mut" style="margin:0;font-size:13px">Xarajat bo\'lsa, «+ Xarajat» bilan yozing: u foyda hisobiga kiradi. Bu yerda: rahbar olgan pul, qarzni qaytarish va shu kabilar.</p>' : ''}
     ${kind === 'in' ? '<p class="mut" style="margin:0;font-size:13px">Do\'kon to\'lovi bo\'lsa, «+ To\'lov» bilan yozing: u do\'kon qarzini kamaytiradi. Bu yerda: rahbar kiritgan pul, olingan qarz va shu kabilar.</p>' : ''}
-    </div><div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="mvSave" data-id="${kind}|${esc(bid)}|${esc(x?.id || '')}">Saqlash</button></div>`);
+    </div><div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="mvSave" data-id="${kind}|${esc(bid)}|${esc(x?.id || '')}">Saqlash</button></div>`); S.was = x;
 }
 // a money move's kind follows its boxes: both — between boxes, only "to" — money put in, only "from" — taken out
 const mvKind = x => x.from_id && x.to_id ? 'move' : x.to_id ? 'in' : 'out';
@@ -249,7 +249,7 @@ async function mvSave(key, btn) {
     const plus = $('#mv_mode').dataset.mode === 'plus', a = amt($('#mv_real').value), note = $('#mv_note').value.trim() || MVM[plus ? 'plus' : 'minus'].n;
     if (!(a > 0)) return toast('Summani kiriting', 1);
     if (!(await ask(`${boxName(bid)}: ${plus ? 'ortiqcha' : 'kamomad'} ${fm(a)} so'm. Yozilsinmi?`))) return;
-    return busy(btn, async () => { await addRow('cash_moves', { amount: a, date: today(), note, ...(plus ? { to_id: bid } : { from_id: bid }) }); closeSheet(); toast('Saqlandi'); await saved('moves', 'boxrep'); render(); });
+    return busy(btn, () => write('move', { s: a, p: { amount: a, date: today(), note, from_id: plus ? null : bid, to_id: plus ? bid : null } }, async () => { closeSheet(); toast('Saqlandi'); await saved('moves', 'boxrep'); render(); }));
   }
   if (kind === 'fix') {
     const real = amt($('#mv_real').value); if (!(real >= 0)) return toast("Summani to'g'ri yozing", 1);
@@ -260,7 +260,7 @@ async function mvSave(key, btn) {
     if (!(await ask(first ? `${boxName(bid)}: boshlang'ich qoldiq ${fm(real)} so'm. Saqlansinmi?`
       : `${boxName(bid)}: ${diff > 0 ? `ortiqcha (hisobdan ko'p) ${fm(diff)} so'm` : `kamomad (hisobdan kam) ${fm(-diff)} so'm`}. Yozilsinmi?`))) return;
     // the server checks the balance again and writes the difference (refused if the balance changed meanwhile)
-    return busy(btn, async () => { await q(sb.rpc('cash_count', { box: bid, counted: real, seen: diff, note: note || null })); closeSheet(); toast('Saqlandi'); await saved('moves', 'boxrep'); render(); });
+    return busy(btn, () => write('cashcount', { id: bid, s: real, p: { counted: real, seen: diff, note: note || null }, ok: 'Saqlandi' }));
   } else {
     const a = amt($('#mv_amt').value); if (!(a > 0)) return toast('Summani kiriting', 1);
     row = { amount: a, date: $('#mv_date').value || today(), note: $('#mv_note').value.trim() || null, from_id: $('#mv_from')?.value || null, to_id: $('#mv_to')?.value || null };
@@ -269,7 +269,8 @@ async function mvSave(key, btn) {
     if (row.from_id && row.from_id === row.to_id) return toast("Kassaning o'ziga o'tkazib bo'lmaydi", 1);
     if (kind !== 'move' && !row.note) return toast('Izohga kim va nima uchun ekanini yozing', 1);
   }
-  await busy(btn, async () => { await (eid ? q(sb.from('cash_moves').update(row).eq('id', eid)) : addRow('cash_moves', row)); closeSheet(); toast(eid ? "O'zgartirildi" : 'Saqlandi'); await saved('moves', 'boxrep'); render(); });
+  const end = async () => { closeSheet(); toast(eid ? "O'zgartirildi" : 'Saqlandi'); await saved('moves', 'boxrep'); render(); };
+  await busy(btn, () => write(eid ? 'movefix' : 'move', { s: row.amount, p: row, ...(eid ? { id: eid, old: S.was } : {}) }, end));
 }
 
 /* ---------- cash differences ---------- */
@@ -306,7 +307,7 @@ function issueSheet(x = null, o = {}) {
     <label class="fld"><span>Nima bo'ldi (izoh)</span><input id="is_note" value="${esc(x?.note || '')}"></label>
     <label class="fld"><span>Sabab — tanlansa, farq qizildan sariqqa o'tadi</span><select id="is_rk">${opts(issRsn(x?.reason_kind), x?.reason_kind || '', 'Hali tanlanmagan (qizil)')}</select></label>
     <label class="fld"><span>Sabab haqida batafsil (shart emas)</span><textarea id="is_rs" rows="2">${esc(x?.reason || '')}</textarea></label>
-    </div><div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="isSave">Saqlash</button></div>`);
+    </div><div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="isSave">Saqlash</button></div>`); S.was = x;
   isRes();
 }
 // the two sums as they are typed: how much less or more, and whether it matches the chosen kind
@@ -338,7 +339,8 @@ async function isSave(btn) {
   if (!p.box) return toast('Kassani tanlang', 1);
   const yellow = 'reason_kind' in p ? !!p.reason_kind : !!S.iss.rk;
   if (!(await ask(`Kerak edi ${fm(ex)} so'm, haqiqatda ${fm(ac)} so'm. ${d < 0 ? 'Kamomad' : 'Ortiqcha'}: ${fm(Math.abs(d))} so'm. «${boxName(p.box)}» shunga tuzatiladi, farq «Kassa farqlari»da ${yellow ? 'sariq' : 'qizil'} bo'lib turadi.${S.role !== 'rahbar' && !p.id ? " Saqlangandan keyin uni faqat rahbar o'zgartira oladi" + (yellow ? '.' : ' (sababini siz bir marta tanlashingiz mumkin).') : ''} Saqlansinmi?`))) return;
-  await busy(btn, async () => { await (p.id ? q(sb.rpc('cash_issue_save', { p })) : rpcOnce('cash_issue_save', p)); closeSheet(); toast(p.id ? "O'zgartirildi" : 'Kassa farqi yozildi'); await saved('iss', 'moves', 'boxrep'); render(); });
+  const end = async () => { closeSheet(); toast(p.id ? "O'zgartirildi" : 'Kassa farqi yozildi'); await saved('iss', 'moves', 'boxrep'); render(); };
+  await busy(btn, () => write(p.id ? 'issfix' : 'issue', { s: d, p, ...(p.id ? { id: p.id, old: S.was } : {}) }, end));
 }
 const issHead = x => `<p class="note" style="margin:0">${dFull(x.date)} · ${esc(boxName(x.cashbox_id))}: ${issDiff(x) < 0 ? 'kamomad' : 'ortiqcha'} <b>${fm(Math.abs(issDiff(x)))}</b> so'm${x.driver_id ? ` · dostavshik ${esc(sName(x.driver_id))}` : ''}${x.taker_id ? ` · qabul qildi ${esc(sName(x.taker_id))}` : ''}</p>`;
 function isReasonSheet(id) {
@@ -347,7 +349,7 @@ function isReasonSheet(id) {
     <label class="fld"><span>Sabab</span><select id="is_rk1">${opts(issRsn(x.reason_kind), x.reason_kind || '', 'Tanlang')}</select></label>
     <label class="fld"><span>Batafsil (shart emas)</span><textarea id="is_rs1" rows="3">${esc(x.reason || '')}</textarea></label>
     <p class="mut" style="margin:0;font-size:13px">Sabab tanlangach farq sariq bo'ladi. Yashil qilish — faqat rahbar. Sabablar ro'yxati «Ma'lumotnomalar»da.</p></div>
-    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="isReasonSave" data-id="${esc(id)}">Saqlash</button></div>`);
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="isReasonSave" data-id="${esc(id)}">Saqlash</button></div>`); S.was = x;
 }
 // the owner's fine: on whom, how much, and a comment
 function isFineSheet(id) {
@@ -359,14 +361,14 @@ function isFineSheet(id) {
     ${d < 0 ? `<div class="tools" style="margin:0"><button class="btn sm" data-a="isFineAll" data-id="${esc(id)}">Jarima = kamomad (${fm(-d)} so'm)${w ? ' — ' + esc(sName(w)) : ''}</button></div>` : ''}
     <label class="fld"><span>Jarima uchun izoh</span><textarea id="is_fn" rows="2">${esc(x.fine_note || '')}</textarea></label>
     <p class="mut" style="margin:0;font-size:13px">Jarima shu yerda, statistikada va hisobotlarda ko'rinadi; ish haqidan ushlab qolish uchun uni «Ish haqi»da yozing.</p></div>
-    <div class="sh-f"><span class="tot"></span>${x.fine ? `<button class="btn danger" data-a="isFineDel" data-id="${esc(id)}">Jarimani olib tashlash</button>` : ''}<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="isFineSave" data-id="${esc(id)}">Saqlash</button></div>`);
+    <div class="sh-f"><span class="tot"></span>${x.fine ? `<button class="btn danger" data-a="isFineDel" data-id="${esc(id)}">Jarimani olib tashlash</button>` : ''}<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="isFineSave" data-id="${esc(id)}">Saqlash</button></div>`); S.was = x;
 }
 async function isFineSave(id, btn) {
   const fs = $('#is_fine').value.trim(), fine = amt(fs), who = $('#is_fw').value || null, note = $('#is_fn').value.trim();
   if (/^\d{1,3}[.,]\d{3}$/.test(fs.replace(/\s/g, ''))) return toast('Summani nuqtasiz yozing: 100 000', 1);
   if (!(fine > 0)) return toast('Jarima summasini yozing', 1);
   if (!who) return toast("Jarimani kim to'lashini tanlang", 1);
-  await busy(btn, async () => { await q(sb.rpc('cash_issue_fine', { iid: id, fine_sum: fine, fine_who: who, note: note || null })); closeSheet(); toast('Jarima yozildi'); await saved('iss'); render(); });
+  await busy(btn, () => write('issfine', { id, s: fine, p: { fine_sum: fine, fine_who: who, note: note || null }, old: S.was, ok: 'Jarima yozildi' }));
 }
 function issCard(x) {
   const d = issDiff(x), [cls, col, st] = IST[x.status], owner = S.role === 'rahbar', shut = isClosed(x.date.slice(0, 7));
@@ -542,12 +544,10 @@ async function paySave(btn) {
   const cid = S.od?.client_id, sumv = amt($('#p_amt').value);
   if (!cid) return toast('Mijozni tanlang', 1);
   if (!(sumv > 0)) return toast('Summani kiriting', 1);
-  await busy(btn, async () => {
-    const pid = await addRow('payments', { client_id: cid, amount: sumv, date: $('#p_date').value || today(), method: $('#p_m').value, staff_id: $('#p_st').value || null, note: $('#p_note').value.trim() || null,
-      ...(D.boxes.length ? { cashbox_id: $('#p_box').value || null } : {}) });
-    notifyShop('payment', pid, cid);
+  const p = { client_id: cid, amount: sumv, date: $('#p_date').value || today(), method: $('#p_m').value, staff_id: $('#p_st').value || null, note: $('#p_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#p_box').value || null } : {}) };
+  await busy(btn, () => write('pay', { c: cid, s: sumv, p }, async () => {
     closeSheet(); toast(`To'lov saqlandi: ${cName(cid)}, ${fm(sumv)} so'm`); await saved('pays', 'debts', 'cash', 'boxrep'); render();
-  });
+  }));
 }
 function expSheet(e = null) {
   if (!ready(() => { const y = e && D.exps.find(x => x.id === e.id); if (!e || y) expSheet(y || null); }, e ? ['exps'] : [], ['boxes'])) return;
@@ -560,7 +560,7 @@ function expSheet(e = null) {
       <label class="fld"><span>Yoqilg'i, litr</span><input id="e_lit" inputmode="decimal" placeholder="ixtiyoriy" value="${e?.liters ? esc(String(+e.liters).replace('.', ',')) : ''}"></label></div>
       <p class="mut" style="margin:-6px 0 0;font-size:13px">Yoqilg'i yoki ta'mirni dostavshik bilan yozsangiz, «Hisobotlar → Yo'l va yoqilg'i»da 1 km narxi va 100 km ga litr chiqadi.</p>` : ''}
     <label class="fld"><span>Izoh</span><input id="e_note" value="${esc(e?.note || '')}"></label></div>
-    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="kExpSave" data-id="${esc(e?.id || '')}">Saqlash</button></div>`);
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="kExpSave" data-id="${esc(e?.id || '')}">Saqlash</button></div>`); S.was = e;
 }
 async function expSave(btn, id = '') {
   const sumv = amt($('#e_amt').value); if (!(sumv > 0)) return toast('Summani kiriting', 1);
@@ -568,8 +568,8 @@ async function expSave(btn, id = '') {
   const lit = HAS.road ? num($('#e_lit')?.value) : 0; if (lit < 0) return toast("Litr manfiy bo'lmasin", 1);
   const row = { category: $('#e_cat').value, date: $('#e_date').value || today(), amount: sumv, note: $('#e_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#e_box').value || null } : {}),
     ...(HAS.road ? { driver_id: $('#e_drv')?.value || null, liters: lit > 0 ? lit : null } : {}) };
-  await busy(btn, async () => { await (id ? q(sb.from('expenses').update(row).eq('id', id)) : addRow('expenses', row));
-    closeSheet(); toast(id ? "Xarajat o'zgartirildi" : 'Xarajat saqlandi'); RD.at = 0; await saved('exps', 'boxrep', 'rep', 'pnl'); render(); });
+  const end = async () => { closeSheet(); toast(id ? "Xarajat o'zgartirildi" : 'Xarajat saqlandi'); RD.at = 0; await saved('exps', 'boxrep', 'rep', 'pnl'); render(); };
+  await busy(btn, () => write(id ? 'expfix' : 'exp', { s: sumv, p: row, ...(id ? { id, old: S.was } : {}) }, end));
 }
 function handSheet(sid = '') {
   if (!ready(() => handSheet(sid), ['cash'], ['boxes'])) return;   // what is on hand is put in as the sum: an old one would be handed in twice
@@ -585,11 +585,63 @@ async function handSave(btn) {
   const sid = $('#h_st').value, sumv = amt($('#h_amt').value);
   if (!sid) return toast('Kim topshirganini tanlang', 1); if (!(sumv > 0)) return toast('Summani kiriting', 1);
   if (sumv > onHand(sid) + 0.5 && !(await ask(`${sName(sid)} qo'lida ${fm(onHand(sid))} so'm hisoblangan, siz ${fm(sumv)} so'm yozyapsiz. Shunday saqlansinmi?`))) return;
-  await busy(btn, async () => { await addRow('handovers', { staff_id: sid, amount: sumv, date: $('#h_date').value || today(), note: $('#h_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#h_box').value || null } : {}) });
-    closeSheet(); toast(`Qabul qilindi: ${sName(sid)}, ${fm(sumv)} so'm`); await saved('hands', 'cash', 'boxrep'); render(); });
+  const p = { staff_id: sid, amount: sumv, date: $('#h_date').value || today(), note: $('#h_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#h_box').value || null } : {}) };
+  await busy(btn, () => write('hand', { c: sid, s: sumv, p }, async () => {
+    closeSheet(); toast(`Qabul qilindi: ${sName(sid)}, ${fm(sumv)} so'm`); await saved('hands', 'cash', 'boxrep'); render(); }));
 }
 
-/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+/* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
+const boxW = v => [v || '', v ? boxName(v) : 'asosiy'], sumW = v => [Math.round(+v * 100) / 100, wSum(v)], goCash = () => { if (S.view !== 'kassa') location.hash = 'kassa'; };
+const wToday = x => tkDay(x.created_at) === today();
+// an expense and the salary paid (staff.js) are rows of one table
+const seeE = x => ({ Turi: x.category, Summa: sumW(x.amount), Sana: wDay(x.date), Kassa: boxW(x.cashbox_id), Izoh: x.note || '', Mashina: 'driver_id' in x ? wWho(x.driver_id) : undefined, Litr: 'liters' in x ? [+x.liters || 0, String(+x.liters || 0)] : undefined, Kim: wWho(x.staff_id), Oy: x.salary_month || '' });
+const colTxt = x => `${cName(x.client_id)}${x.got ? ', ' + wSum(x.got) : ''}`, colW = { tbl: 'collections', about: (x, w) => x.id === w.p.id, look: (id, w) => sb.from('collections').select('*').eq(w ? 'id' : 'done_rid', w ? w.p.id : id).maybeSingle(), act: x => x.status !== 'open', at: x => x.done_at, ver: x => x.done_at || x.created_at, txt: colTxt, lists: ['cols', 'debts', 'pays', 'cash', 'clients'], fix: "Xato bo'lsa, ofisga ayting." };
+// the same words for a record and for what is done to it: from its row, and by its number from the lists of this phone
+const payT = x => `${cName(x.client_id)}, ${wSum(x.amount)}, ${PM[x.method] || x.method}`, expT = x => `${x.category}, ${wSum(x.amount)}`, handT = x => `${sName(x.staff_id)}, ${wSum(x.amount)}`;
+const moveT = x => `${x.from_id ? boxName(x.from_id) : 'tashqaridan'} → ${x.to_id ? boxName(x.to_id) : 'tashqariga'}, ${wSum(x.amount)}`, issT = x => `${boxName(x.cashbox_id)}, ${wSum(+x.actual - +x.expected)}`;
+const openExp = id => { goCash(); const e = D.exps.find(x => x.id === id); if (e) expSheet(e); }, openMove = id => { goCash(); const x = D.moves.find(y => y.id === id); if (x) moveSheet(mvKind(x), '', x); };
+const seeM = x => ({ Qayerdan: [x.from_id || '', x.from_id ? boxName(x.from_id) : 'tashqaridan'], Qayerga: [x.to_id || '', x.to_id ? boxName(x.to_id) : 'tashqariga'], Summa: sumW(x.amount), Sana: wDay(x.date), Izoh: x.note || '' });
+// p: a reason that was not changed is not sent (isSave), so it is not compared either
+const seeI = x => ({ Kassa: boxW(x.box || x.cashbox_id), Sana: x.count ? undefined : wDay(x.date), 'Kerak edi': sumW(x.expected), Chiqdi: sumW(x.actual), Agent: wWho(x.agent_id), Dostavshik: wWho(x.driver_id), 'Qabul qildi': wWho(x.taker_id), Izoh: x.note || '', Sabab: 'reason_kind' in x ? x.reason_kind || '' : undefined, Batafsil: 'reason' in x ? x.reason || '' : undefined });
+const issW = { step: 1, tbl: 'cash_issues', lists: ['iss'], txt: issT, of: [() => D.iss, issT] };
+writes({
+  pay: { t: "To'lov", tbl: 'payments', lists: ['pays', 'debts', 'cash', 'boxrep'], txt: payT, told: (id, w, k) => notifyShop('payment', id, k),
+    // cash a driver or an agent holds is in no box, whatever box was chosen
+    see: x => ({ Mijoz: [x.client_id, cName(x.client_id)], Summa: sumW(x.amount), Sana: wDay(x.date), Usul: [x.method, PM[x.method]], 'Pulni oldi': [x.staff_id || '', x.staff_id ? sName(x.staff_id) : 'ofis'], Kassa: x.method === 'cash' && x.staff_id ? '' : boxW(x.cashbox_id), Izoh: x.note || '' }),
+    twin: w => D.pays.find(x => x.client_id === w.p.client_id && x.method === w.p.method && Math.abs(+x.amount - +w.p.amount) < 0.005 && wToday(x)), open: goCash, fix: "To'lovlar ro'yxatida uni o'chirib, to'g'risini yozing." },
+  exp: { t: 'Xarajat', tbl: 'expenses', lists: ['exps', 'boxrep', 'rep', 'pnl'], txt: expT, see: seeE, open: openExp },
+  hand: { t: 'Topshirilgan pul', tbl: 'handovers', lists: ['hands', 'cash', 'boxrep'], txt: handT,
+    see: x => ({ Kim: wWho(x.staff_id), Summa: sumW(x.amount), Sana: wDay(x.date), Kassa: boxW(x.cashbox_id), Izoh: x.note || '' }),
+    twin: w => D.hands.find(x => x.staff_id === w.p.staff_id && Math.abs(+x.amount - +w.p.amount) < 0.005 && wToday(x)), open: goCash, fix: "Topshirilgan pullar ro'yxatida uni o'chirib, to'g'risini yozing." },
+  move: { t: "Kassadagi pul harakati", tbl: 'cash_moves', lists: ['moves', 'boxrep'], txt: moveT, see: seeM, open: openMove },
+  issue: { t: 'Kassa farqi', tbl: 'cash_issues', rpc: 'cash_issue_save', lists: ['iss', 'moves', 'boxrep'], txt: issT, see: seeI, open: id => issOpen(id) },
+  col: { ...colW, t: "Qarzga olingan pul", rpc: 'col_collect', see: x => { const v = 'status' in x ? x.status === 'done' ? x.got : null : x.amount; return { Olindi: [v == null ? '' : Math.round(+v), v == null ? colStT(x) : wSum(v)] }; } },
+  colno: { ...colW, t: '«Ololmadim»', rpc: 'col_fail', see: x => ({ Sabab: x.status ? x.status === 'failed' ? x.reason : colStT(x) : [x.reason, x.note].filter(Boolean).join(' — ') }) },
+  // several shops given at one time: one number for all of them (batch), which the base knows
+  colgive: { t: 'Inkassatsiyaga topshirish', rpc: 'col_assign', tbl: 'collections', lists: ['cols'], txt: x => `${sName(x.driver_id)}, ${x.items.length} ta do'kon`,
+    look: id => sb.from('collections').select('*').eq('batch', id).then(r => r.error ? r : { data: r.data.length ? { ...r.data[0], items: r.data } : null }),
+    see: x => { const l = x.items.map(i => [i.client_id, Math.round(+i.amount * 100) / 100]).sort((a, b) => a[0] < b[0] ? -1 : 1); return { Dostavshik: wWho(x.driver_id), Kun: wDay(x.date), "Do'konlar": [l, l.map(i => `${cName(i[0])} — ${wSum(i[1])}`).join(', ')] }; }, open: goCash, fix: "Xato topshirilgan do'konni ro'yxatda bekor qilib, qaytadan topshiring." },
+  colcancel: { step: 1, t: 'Inkassatsiyani bekor qilish', tbl: 'collections', rpc: 'col_cancel', arg: w => ({ cid: w.id, reason: w.p.reason }), lists: ['cols'], act: x => x.status === 'cancelled', at: x => x.done_at, who: x => x.done_by, txt: x => `${cName(x.client_id)}, ${wSum(x.amount)}`, of: [() => D.cols, x => `${cName(x.client_id)}, ${wSum(x.amount)}`] },
+  // what is done to a record that is there
+  paydel: { step: 1, gone: 1, doc: 1, t: "To'lovni o'chirish", tbl: 'payments', lists: ['pays', 'debts', 'cash', 'boxrep'], of: [() => D.pays, payT] },
+  expdel: { step: 1, gone: 1, doc: 1, t: "Xarajatni o'chirish", tbl: 'expenses', lists: ['exps', 'boxrep', 'rep', 'pnl', 'sal'], of: [() => D.exps, expT] },
+  handdel: { step: 1, gone: 1, doc: 1, t: "Topshirilgan pulni o'chirish", tbl: 'handovers', lists: ['hands', 'cash', 'boxrep'], of: [() => D.hands, handT] },
+  movedel: { step: 1, gone: 1, doc: 1, t: "Pul harakatini o'chirish", tbl: 'cash_moves', lists: ['moves', 'boxrep'], of: [() => D.moves, moveT] },
+  expfix: { step: 1, t: "Xarajatni o'zgartirish", tbl: 'expenses', lists: ['exps', 'boxrep', 'rep', 'pnl'], txt: expT, of: [() => D.exps, expT], see: seeE, open: openExp },
+  movefix: { step: 1, t: "Pul harakatini o'zgartirish", tbl: 'cash_moves', lists: ['moves', 'boxrep'], txt: moveT, of: [() => D.moves, moveT], see: seeM, open: openMove },
+  // a box counted: the base writes the difference as a money move of today and keeps no number of it. Mine is the move of this box written by me since then
+  cashcount: { step: 1, make: 1, t: 'Kassa sanog\'i', rpc: 'cash_count', arg: w => ({ box: w.id, counted: w.p.counted, seen: w.p.seen, note: w.p.note }), lists: ['moves', 'boxrep'], at: x => x.created_at, who: x => x.created_by, txt: moveT, of: boxName,
+    look: (id, w, e) => sb.from('cash_moves').select('*').eq('created_by', S.me.id).gte('created_at', new Date(e.t - 6e4).toISOString()).order('created_at', { ascending: false }).then(r => { if (r.error) return r;
+      const l = r.data.filter(x => x.from_id === id || x.to_id === id), x = w && l.find(x => Math.abs((x.to_id === id ? +x.amount : -x.amount) - w.p.seen) < 0.005) || l[0]; return { data: x ? { ...x, box: id } : null }; }),
+    see: (x, p) => { const v = 'seen' in x ? +x.seen : x.to_id === x.box ? +x.amount : -x.amount; return { Qoldiq: [Math.round(v * 100) / 100, wSum('counted' in x ? x.counted : p ? +p.counted - +p.seen + v : v)] }; }, open: (id, x) => openMove(x.id) },
+  issfix: { ...issW, t: "Kassa farqini o'zgartirish", rpc: 'cash_issue_save', arg: w => ({ p: w.p }), lists: ['iss', 'moves', 'boxrep'], at: x => x.edited_at, who: x => x.edited_by, see: seeI, open: id => issOpen(id) },
+  issreason: { ...issW, t: 'Farqning sababi', rpc: 'cash_issue_reason', arg: w => ({ iid: w.id, kind: w.p.kind, txt: w.p.txt }), at: x => x.reason_at, who: x => x.reason_by, see: x => 'kind' in x ? { Sabab: x.kind, Batafsil: x.txt || '' } : { Sabab: x.reason_kind || '', Batafsil: x.reason || '' }, open: id => issOpen(id) },
+  issfine: { ...issW, t: 'Jarima', rpc: 'cash_issue_fine', arg: w => ({ iid: w.id, ...w.p }), at: x => x.fine_at, who: x => x.fine_by, see: x => 'fine_sum' in x ? { Jarima: sumW(x.fine_sum), "Kim to'laydi": wWho(x.fine_who), Izoh: x.note || '' } : { Jarima: sumW(x.fine || 0), "Kim to'laydi": wWho(x.fine_staff), Izoh: x.fine_note || '' }, open: id => isFineSheet(id) },
+  issfinedel: { ...issW, t: 'Jarimani olib tashlash', rpc: 'cash_issue_fine', arg: w => ({ iid: w.id, fine_sum: null, fine_who: null, note: null }), act: x => !x.fine },
+  issok: { ...issW, t: 'Farqni «Hal qilindi» deb belgilash', rpc: 'cash_issue_resolve', arg: w => ({ iid: w.id, ok: true }), act: x => x.status === 'resolved', at: x => x.resolved_at, who: x => x.resolved_by },
+  issopen: { ...issW, t: 'Farqni qayta ochish', rpc: 'cash_issue_resolve', arg: w => ({ iid: w.id, ok: false }), act: x => x.status !== 'resolved' },
+  issdel: { ...issW, t: "Kassa farqini o'chirish", gone: 1, kept: 1, rpc: 'cash_issue_delete', arg: w => ({ iid: w.id, why: w.p.why }), lists: ['iss', 'moves', 'boxrep'] },
+});
 buttons({
   // cash collection (0022)
   colNew: id => colNewSheet(id || ''),
@@ -600,8 +652,7 @@ buttons({
   colFail: (id, b) => colFail(id, b),
   colCancel: (id, b) => busy(b, async () => { const x = D.cols.find(y => y.id === id); if (!x) return;
     const why = await ask(`${cName(x.client_id)}: ${sName(x.driver_id)}ga topshirilgan ${fm(x.amount)} so'm inkassatsiya bekor qilinsinmi?`, 1); if (!why) return;
-    try { await q(sb.rpc('col_cancel', { cid: id, reason: why })); } catch (e) { await load('cols').catch(() => { }); render(); throw e; }
-    toast('Bekor qilindi'); await saved('cols'); render(); }),
+    try { await write('colcancel', { id, c: x.client_id, p: { reason: why }, ok: 'Bekor qilindi' }); } catch (e) { await load('cols').catch(() => { }); render(); throw e; } }),
   // money
   kPay: id => paySheet(id),
   kPaySave: (id, b) => paySave(b),
@@ -612,9 +663,9 @@ buttons({
   kHandSave: (id, b) => handSave(b),
   kPayDel: (id, b) => busy(b, async () => { const p = D.pays.find(x => x.id === id), o = p.order_id && D.orders.find(x => x.id === p.order_id);
     const why = await ask(`${cName(p.client_id)}: ${fm(p.amount)} so'm (${PM[p.method]}${p.order_id ? `, ${o ? o.no + ' ' : ''}yetkazishda olingan` : ''}) to'lovi o'chirilsinmi? Do'konning qarzi shuncha oshadi.`, 1); if (!why) return;
-    await delDoc('payments', id, why); toast("To'lov o'chirildi"); await saved('pays', 'debts', 'cash', 'boxrep'); render(); }),
-  kExpDel: (id, b) => busy(b, async () => { const e = D.exps.find(x => x.id === id); const why = await ask(`«${e.category}» xarajati, ${fm(e.amount)} so'm, o'chirilsinmi?`, 1); if (!why) return; await delDoc('expenses', id, why); toast("Xarajat o'chirildi"); await saved('exps', 'boxrep', 'rep', 'pnl', 'sal'); render(); }),
-  kHandDel: (id, b) => busy(b, async () => { const h = D.hands.find(x => x.id === id); const why = await ask(`${sName(h.staff_id)} topshirgan ${fm(h.amount)} so'm o'chirilsinmi? Pul yana uning qo'lida hisoblanadi.`, 1); if (!why) return; await delDoc('handovers', id, why); toast("O'chirildi"); await saved('hands', 'cash', 'boxrep'); render(); }),
+    await write('paydel', { id, c: p.client_id, s: p.amount, p: { why }, ok: "To'lov o'chirildi" }); }),
+  kExpDel: (id, b) => busy(b, async () => { const e = D.exps.find(x => x.id === id); const why = await ask(`«${e.category}» xarajati, ${fm(e.amount)} so'm, o'chirilsinmi?`, 1); if (!why) return; await write('expdel', { id, s: e.amount, p: { why }, ok: "Xarajat o'chirildi" }); }),
+  kHandDel: (id, b) => busy(b, async () => { const h = D.hands.find(x => x.id === id); const why = await ask(`${sName(h.staff_id)} topshirgan ${fm(h.amount)} so'm o'chirilsinmi? Pul yana uning qo'lida hisoblanadi.`, 1); if (!why) return; await write('handdel', { id, c: h.staff_id, s: h.amount, p: { why }, ok: "O'chirildi" }); }),
   // cashboxes and money moves
   mvNew: id => moveSheet(id),
   mvFix: id => moveSheet('fix', id),
@@ -628,21 +679,21 @@ buttons({
   isSave: (id, b) => isSave(b),
   isReason: id => isReasonSheet(id),
   isReasonSave: (id, b) => { const k = $('#is_rk1').value, t = $('#is_rs1').value.trim(); if (!k) return toast("Sababni ro'yxatdan tanlang", 1);
-    return busy(b, async () => { await q(sb.rpc('cash_issue_reason', { iid: id, kind: k, txt: t || null })); closeSheet(); toast('Sabab yozildi: farq sariq'); await saved('iss'); render(); }); },
+    return busy(b, () => write('issreason', { id, p: { kind: k, txt: t || null }, old: S.was, ok: 'Sabab yozildi: farq sariq' })); },
   isOk: (id, b) => busy(b, async () => { const x = D.iss.find(y => y.id === id); if (!x) return;
     if (!(await ask(`${dFull(x.date)}, ${boxName(x.cashbox_id)}: ${issDiff(x) < 0 ? 'kamomad' : 'ortiqcha'} ${fm(Math.abs(issDiff(x)))} so'm. Sabab: ${issRk(x)}${x.reason ? ' — ' + x.reason : ''}.${x.fine ? ` Jarima: ${fm(x.fine)} so'm — ${sName(x.fine_staff)}.` : ' Jarima belgilanmagan.'} Hal qilindi (yashil) deb belgilansinmi?`))) return;
-    await q(sb.rpc('cash_issue_resolve', { iid: id, ok: true })); closeSheet(); toast('Hal qilindi'); await saved('iss'); render(); }),
+    await write('issok', { id, ok: 'Hal qilindi' }); }),
   isFine: id => isFineSheet(id),
   isFineSave: (id, b) => isFineSave(id, b),
   isFineAll: id => { const x = D.iss.find(y => y.id === id); if (!x) return; $('#is_fine').value = String(-issDiff(x)); const w = x.driver_id || x.agent_id || x.taker_id;
     if (w) { const sel = $('#is_fw'); if (![...sel.options].some(o => o.value === w)) sel.insertAdjacentHTML('beforeend', opts([[w, sName(w)]], w)); sel.value = w; } },
   isFineDel: (id, b) => busy(b, async () => { if (!(await ask("Jarima olib tashlansinmi?"))) return;
-    await q(sb.rpc('cash_issue_fine', { iid: id, fine_sum: null, fine_who: null, note: null })); closeSheet(); toast('Jarima olib tashlandi'); await saved('iss'); render(); }),
+    await write('issfinedel', { id, ok: 'Jarima olib tashlandi' }); }),
   isReopen: (id, b) => busy(b, async () => { if (!(await ask("Farq qayta ochilsinmi? U sariq bo'ladi: sababini va summalarini yana o'zgartirish mumkin. Jarima o'z holicha qoladi."))) return;
-    await q(sb.rpc('cash_issue_resolve', { iid: id, ok: false })); closeSheet(); toast('Qayta ochildi'); await saved('iss'); render(); }),
+    await write('issopen', { id, ok: 'Qayta ochildi' }); }),
   isDel: (id, b) => busy(b, async () => { const x = D.iss.find(y => y.id === id); if (!x) return;
     const why = await ask(`${dFull(x.date)}, ${boxName(x.cashbox_id)}: ${issDiff(x) < 0 ? 'kamomad' : 'ortiqcha'} ${fm(Math.abs(issDiff(x)))} so'm o'chirilsinmi? Kassadagi tuzatish ham o'chadi. Faqat xato yozilgan bo'lsa o'chiring.`, 1); if (!why) return;
-    await q(sb.rpc('cash_issue_delete', { iid: id, why })); if (HAS.watch) load('watch').catch(() => { }); closeSheet(); toast("O'chirildi"); await saved('iss', 'moves', 'boxrep'); render(); }),
+    await write('issdel', { id, s: issDiff(x), p: { why }, ok: "O'chirildi" }); }),
   isSt: id => { S.f.is.st = id; render(); },
   isTab: id => { S.f.is.tab = S.role === 'rahbar' ? id : 'list'; render(); },
   // a person in the statistics: their cases, all of them
@@ -650,7 +701,7 @@ buttons({
   mvSave: (id, b) => mvSave(id, b),
   mvDel: (id, b) => busy(b, async () => { const x = D.moves.find(y => y.id === id); if (!x) return;
     const why = await ask(`${x.from_id ? boxName(x.from_id) : 'Tashqaridan'} → ${x.to_id ? boxName(x.to_id) : 'tashqariga'}, ${fm(x.amount)} so'm: yozuv o'chirilsinmi?`, 1); if (!why) return;
-    await delDoc('cash_moves', id, why); toast("O'chirildi"); await saved('moves', 'boxrep'); render(); }),
+    await write('movedel', { id, s: x.amount, p: { why }, ok: "O'chirildi" }); }),
 });
 loaders({
   // a function also gives at most 1000 rows a request: read it page by page
@@ -725,4 +776,4 @@ changing({
 });
 moneyFields('#p_amt, #cl_amt, #e_amt, #h_amt, #mv_amt');
 
-export { drvColCard, colStT, colPlaceT, colNoGps, onHand, delBtn, boxName, defBox, boxOf, boxOpts, IST, issDiff, issFine, issRk, issWait, issAlert };
+export { seeE, sumW, boxW, drvColCard, colStT, colPlaceT, colNoGps, onHand, delBtn, boxName, defBox, boxOf, boxOpts, IST, issDiff, issFine, issRk, issWait, issAlert };

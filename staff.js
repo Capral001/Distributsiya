@@ -1,8 +1,8 @@
-import { $, esc, fm, fmi, amt, sum, ymd, today, tkDay, addDays, dFull, hm, tm, dayRange, opts, RL, monthName, monthSel, rate, S, D, HAS, rsn, M, VIEWS, buttons, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, isBoss, sName, cName, cAddr, hasLL, km, ymap, errText, noTbl, q, all, fn, addRow, toast, ask, openSheet, closeSheet, shHead, busy, fillPhotos, lmap, pin, debtOf, isClosed, closedNote, MO, load, saved, ready, render } from './core.js';
+import { $, esc, fm, fmi, amt, sum, ymd, today, tkDay, addDays, dFull, hm, tm, dayRange, opts, RL, monthName, monthSel, rate, S, D, HAS, rsn, M, VIEWS, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
+import { sb, isBoss, sName, cName, cAddr, hasLL, km, ymap, errText, noTbl, q, all, write, wSum, wWho, wDay, wSome, toast, ask, openSheet, closeSheet, shHead, busy, fillPhotos, lmap, pin, debtOf, isClosed, closedNote, MO, load, saved, ready, netDraw, render } from './core.js';
 import { vBadge, visitRow } from './orders.js';
 import { hasDepot, roadK } from './routes.js';
-import { onHand, delBtn, defBox, boxOpts } from './cash.js';
+import { onHand, delBtn, defBox, boxOpts, seeE, sumW } from './cash.js';
 
 /* office: visits by person and day */
 // distance moved by GPS, counted as on the server (track_km): GPS wobbles by tens of metres, so only a move of 40 m or
@@ -93,6 +93,7 @@ function staffSheet(id) {
     ${s && canEdit && s.role !== 'rahbar' ? `<div class="row2"><label class="fld"><span>Yangi parol</span><input id="s_np" type="text" autocomplete="new-password" placeholder="kamida 8 belgi"></label><div class="fld"><span>&nbsp;</span><button class="btn" data-a="sPass" data-id="${esc(s.id)}">Parolni almashtirish</button></div></div>` : ''}
     ${s && !s.active ? `<p class="note" style="margin:0"><b>Arxivda:</b> ${esc(archLine(s.id))}</p>` : ''}
     </div><div class="sh-f">${s && canEdit && s.role !== 'rahbar' && s.id !== S.me.id ? (s.active ? `<button class="btn danger" data-a="sArch" data-id="${esc(s.id)}">Arxivga olish</button>` : `<button class="btn" data-a="sBack" data-id="${esc(s.id)}">Arxivdan qaytarish</button>`) : ''}<span class="tot"></span><button class="btn" data-a="close">Bekor</button>${canEdit ? `<button class="btn pri" data-a="sSave" data-id="${esc(id || '')}">Saqlash</button>` : ''}</div>`);
+  if (s) S.was = s;
 }
 
 /* ---------- the archive: a shop or a staff member is taken off only with a reason, and can be brought back (office) ---------- */
@@ -121,25 +122,26 @@ async function archGo(kid, btn) {
   if (!r) return toast('Sababini tanlang', 1);
   if (r === 'Boshqa' && n.length < 3) return toast("«Boshqa» bo'lsa, izohda nega ekanini yozing", 1);
   await busy(btn, async () => {
-    await q(sb.rpc(st ? 'staff_archive' : 'client_archive', { [st ? 'sid' : 'cid']: id, arch: true, reason: r, note: n || null }));
+    // two steps: the card, then the sign-in. S.made: the first is done by this window already, so that only the rest is sent again (rule 9)
+    const m = S.made = S.made || {};
+    // (a shop, or one with no sign-in: one step, and the window is closed by it, also when it is found done later)
+    const two = st && M.staff.get(id)?.user_id, w = { id, c: id, p: { reason: r, note: n || null } };
+    if (!two) return void await write(st ? 'sarch' : 'carch', { ...w, ok: 'Arxivga olindi' });
+    if (!m.arch && !(await write('sarch', { ...w, part: 'Kirishi hali yopilmagan. ' }, () => { m.arch = 1; }))) return;
     // the sign-in is locked too, as «O'chirish» did (one with no sign-in has none); if that fails, the archived account
     // still can do nothing in the app, and the office is told
     let lockErr = '';
-    if (st && M.staff.get(id)?.user_id) await fn('staff-admin', { action: 'active', staff_id: id, active: false }).catch(e => { lockErr = errText(e); });
+    try { if (!(await write('slock', { id, c: id, part: "Arxivga olindi (ilovada hech narsa ko'rmaydi), kirish yopilgani noma'lum. " }, () => { }))) return void load('staff', 'alog').then(netDraw, () => { }); } catch (e) { lockErr = errText(e); }
     closeSheet(); toast(lockErr ? `Arxivga olindi (ilovada hech narsa ko'rmaydi), lekin kirish yopilmadi: ${lockErr}` : 'Arxivga olindi', !!lockErr);
-    await saved(st ? 'staff' : 'clients', 'alog'); render();
+    await saved('staff', 'alog'); render();
   });
 }
 async function archBack(kind, id, btn) {
   const st = kind === 'staff', x = st ? M.staff.get(id) : M.clients.get(id); if (!x) return;
   if (!(await ask(`${x.name} arxivdan qaytarilsinmi?${st ? ' U yana tizimga kira oladi.' : " Do'kon yana ro'yxatlarda ko'rinadi va buyurtma olinadi."}`))) return;
-  await busy(btn, async () => {
-    // a staff member with a sign-in comes back with it opened (staff-admin: the card first, then the sign-in);
-    // a shop, or a staff member with no sign-in (test staff, one added in the SQL Editor), by the archive button
-    if (st && x.user_id) await fn('staff-admin', { action: 'active', staff_id: id, active: true });
-    else await q(sb.rpc(st ? 'staff_archive' : 'client_archive', { [st ? 'sid' : 'cid']: id, arch: false }));
-    closeSheet(); toast('Arxivdan qaytarildi'); await saved(st ? 'staff' : 'clients', 'alog'); render();
-  });
+  // a staff member with a sign-in comes back with it opened (staff-admin: the card first, then the sign-in);
+  // a shop, or a staff member with no sign-in (test staff, one added in the SQL Editor), by the archive button
+  await busy(btn, () => write(st ? x.user_id ? 'sopen' : 'sback' : 'cback', { id, c: id, ok: 'Arxivdan qaytarildi' }));
 }
 
 /* ---------- tasks ---------- */
@@ -191,11 +193,12 @@ function taskSheet(id, preset = {}) {
     <div class="sh-f">${id ? `<button class="btn danger" data-a="tDel" data-id="${esc(id)}">O'chirish</button>` : ''}<span class="tot"></span>
     ${id && t.status === 'open' ? `<button class="btn" data-a="tCancel" data-id="${esc(id)}">Bekor qilish</button>` : ''}${id && t.status !== 'open' ? `<button class="btn" data-a="tReopen" data-id="${esc(id)}">Qayta ochish</button>` : ''}
     <button class="btn" data-a="close">Yopish</button><button class="btn pri" data-a="tSave" data-id="${esc(id)}">Saqlash</button></div>`);
+  if (id) S.was = t;
 }
 async function taskSave(id, btn) {
   const title = $('#t_title').value.trim(), who = $('#t_who').value; if (!title) return toast('Vazifani yozing', 1); if (!who) return toast('Kimga ekanini tanlang', 1);
   const row = { title, staff_id: who, client_id: $('#t_c').value || null, due: $('#t_due').value || null, note: $('#t_note').value.trim() || null };
-  await busy(btn, async () => { if (id) await q(sb.from('tasks').update(row).eq('id', id)); else await q(sb.from('tasks').insert(row)); closeSheet(); toast(id ? 'Saqlandi' : `Vazifa berildi: ${sName(who)}`); await saved('tasks', 'kpi'); render(); });
+  await busy(btn, () => write(id ? 'taskfix' : 'task', { ...(id ? { id, old: S.was } : {}), c: who, p: row }, async (x, y, was) => { closeSheet(); if (!id || !was) toast(id ? 'Saqlandi' : `Vazifa berildi: ${sName(who)}`); await saved('tasks', 'kpi'); render(); }));
 }
 function taskDoneSheet(id) {
   const t = D.tasks.find(x => x.id === id); if (!t) return;
@@ -253,13 +256,14 @@ function salRuleSheet(sid) {
     <label class="fld"><span>Har yetkazilgan buyurtma uchun, so'm</span><input id="sr_o" inputmode="numeric" value="${v(r.per_order)}"></label></div>
     ${s.role === 'agent' ? `<label class="fld"><span>Oylik reja bajarilsa bonus, so'm</span><input id="sr_bn" inputmode="numeric" value="${v(r.plan_bonus)}"></label>` : ''}</div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="salRuleSave" data-id="${esc(sid)}">Saqlash</button></div>`);
+  S.was = ruleOf(sid)?.month === S.month ? ruleOf(sid) : null;
 }
 async function salRuleSave(sid, btn) {
   const g = (id, f = amt) => { const v = $(id)?.value.trim(); return v ? f(v) : 0; };
-  const row = { staff_id: sid, month: S.month, base: g('#sr_b'), pct: g('#sr_p'), per_order: g('#sr_o'), plan_bonus: g('#sr_bn'), updated_at: new Date().toISOString() };
+  const row = { base: g('#sr_b'), pct: g('#sr_p'), per_order: g('#sr_o'), plan_bonus: g('#sr_bn') };
   if (![row.base, row.pct, row.per_order, row.plan_bonus].every(x => x >= 0)) return toast("Raqamlarni to'g'ri yozing", 1);
   if (row.pct > 100) return toast('Foiz 100 dan oshmasin', 1);
-  await busy(btn, async () => { await q(sb.from('salary_rules').upsert(row, { onConflict: 'staff_id,month' })); closeSheet(); toast('Saqlandi'); await saved('sal'); render(); });
+  await busy(btn, () => write('salrule', { id: `${sid}|${S.month}`, c: sid, p: row, old: S.was, ok: 'Saqlandi' }));
 }
 function salAdjSheet(sid) {
   if (!ready(() => salAdjSheet(sid), ['sal'])) return;
@@ -270,7 +274,7 @@ function salAdjSheet(sid) {
 }
 async function salAdjSave(sid, btn) {
   const v = amt($('#sa_a').value), a = v * +$('#sa_k').value, note = $('#sa_n').value.trim(); if (!(v > 0)) return toast('Summani yozing', 1); if (!note) return toast('Sababini yozing', 1);
-  await busy(btn, async () => { await addRow('salary_adj', { staff_id: sid, month: S.month, amount: a, note }); closeSheet(); toast('Saqlandi'); await saved('sal'); render(); });
+  await busy(btn, () => write('saladj', { c: sid, s: a, p: { staff_id: sid, month: S.month, amount: a, note } }, async () => { closeSheet(); toast('Saqlandi'); await saved('sal'); render(); }));
 }
 function salPaySheet(sid) {
   if (!ready(() => salPaySheet(sid), ['sal'], ['boxes'])) return;
@@ -284,11 +288,49 @@ function salPaySheet(sid) {
 async function salPaySave(sid, btn) {
   const a = amt($('#spy_a').value); if (!(a > 0)) return toast('Summani kiriting', 1);
   const cat = D.ecats.find(c => /ish haqi/i.test(c.name))?.name || 'Ish haqi';
-  await busy(btn, async () => { await addRow('expenses', { category: cat, amount: a, date: $('#spy_d').value || today(), staff_id: sid, salary_month: S.month, note: $('#spy_n').value.trim() || `${sName(sid)}: ${monthName(S.month)} ish haqi`, ...(D.boxes.length ? { cashbox_id: $('#spy_box').value || null } : {}) });
-    closeSheet(); toast(`To'landi: ${sName(sid)}, ${fm(a)} so'm`); await saved('sal', 'exps', 'boxrep', 'rep'); render(); });
+  const p = { category: cat, amount: a, date: $('#spy_d').value || today(), staff_id: sid, salary_month: S.month, note: $('#spy_n').value.trim() || `${sName(sid)}: ${monthName(S.month)} ish haqi`, ...(D.boxes.length ? { cashbox_id: $('#spy_box').value || null } : {}) };
+  await busy(btn, () => write('salpay', { c: sid, s: a, p }, async () => {
+    closeSheet(); toast(`To'landi: ${sName(sid)}, ${fm(a)} so'm`); await saved('sal', 'exps', 'boxrep', 'rep'); render(); }));
 }
 
-/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+/* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
+const taskT = t => [t.title, sName(t.staff_id)].filter(Boolean).join(', '), seeT = x => ({ Vazifa: x.title, Kimga: wWho(x.staff_id), Muddat: wDay(x.due), "Do'kon": [x.client_id || '', x.client_id ? cName(x.client_id) : "do'konsiz"], Izoh: x.note || '' });
+const seeTs = x => ({ Holati: [x.status, TST[x.status]], Natija: x.done_note || '' });
+const seeSt = x => ({ Ism: x.name, Lavozim: x.role ? [x.role, RL[x.role]] : undefined, Telefon: x.phone || '', Supervayzer: 'supervisor_id' in x ? wWho(x.supervisor_id) : undefined });
+// a card of the archive with the last line of its history: when, why, who
+const archRow = tbl => async id => {
+  const [r, l] = await Promise.all([sb.from(tbl).select('*').eq('id', id).maybeSingle(), sb.from('archive_log').select('at, actor, reason, action').eq('obj_id', id).order('at', { ascending: false }).limit(1)]);
+  return r.error || !r.data ? r : l.error ? l : { data: { ...r.data, log: l.data[0] || {} } };
+};
+const archW = (tbl, on, t) => ({ step: 1, t, tbl, rpc: tbl === 'staff' ? 'staff_archive' : 'client_archive', lists: [tbl, 'alog'], look: archRow(tbl), txt: x => x.name, at: x => x.log?.at, who: x => x.log?.actor, act: x => (x.active === false) === on,
+  arg: w => ({ [tbl === 'staff' ? 'sid' : 'cid']: w.id, arch: on, ...(on ? w.p : {}) }), ...(on ? { see: x => ({ Sababi: 'log' in x ? x.log.reason || '' : x.reason }) } : {}) });
+const goSal = () => { if (S.view !== 'ishhaqi') location.hash = 'ishhaqi'; };
+writes({
+  task: { t: 'Vazifa', tbl: 'tasks', lists: ['tasks', 'kpi'], txt: taskT, see: seeT, open: id => taskSheet(id) },
+  taskfix: { step: 1, t: "Vazifani o'zgartirish", tbl: 'tasks', lists: ['tasks', 'kpi'], txt: taskT, see: seeT, at: () => null, open: id => taskSheet(id) },
+  taskst: { step: 1, t: 'Vazifa holati', tbl: 'tasks', lists: ['tasks', 'kpi'], cond: ['status'], txt: taskT, see: seeTs, at: x => x.done_at, who: () => null },
+  taskdone: { step: 1, t: 'Vazifa holati', tbl: 'tasks', lists: ['tasks', 'kpi'], rpc: 'task_done', arg: w => ({ tid: w.id, done: w.p.status === 'done', msg: w.p.done_note }), txt: t => t.title, see: seeTs, at: x => x.done_at, who: () => null },
+  taskdel: { step: 1, gone: 1, t: "Vazifani o'chirish", tbl: 'tasks', lists: ['tasks', 'kpi'], of: [() => D.tasks, taskT] },
+  // an account: its login is one in the whole base, so there cannot be two. The login and the password are kept on no phone (here)
+  staffnew: { step: 1, make: 1, on: 1, here: 1, t: 'Yangi xodim', tbl: 'staff', key: 'login', lists: ['staff'], part: 1, next: "Xodim qo'shilgan. Tugatish uchun «Saqlash»ni yana bosing.", fn: 'staff-admin', arg: w => ({ action: 'create', login: w.id, password: w.password, ...w.p }), at: x => x.created_at, who: () => null, txt: x => x.name,
+    see: x => ({ Ism: x.name, Lavozim: [x.role, RL[x.role]], Telefon: x.phone || '' }), says: (e, x) => x && /login band/i.test(e.message) ? `Bu login band: ${x.name}${x.active === false ? ' (arxivda)' : ''}, ${dFull(tkDay(x.created_at))} dan beri. Shu xodim bo'lsa, ro'yxatdan uning kartasini oching.` : '',
+    open: (login, x) => staffSheet(x.id), fix: "Supervayzeri va paroli yozilganini kartasida tekshiring." },
+  staffsv: { step: 1, here: 1, t: 'Xodim kartasi', tbl: 'staff', key: 'login', lists: ['staff'], txt: x => x.name, see: seeSt, at: () => null, open: (login, x) => staffSheet(x.id) },
+  stafffix: { step: 1, t: "Xodim kartasini o'zgartirish", tbl: 'staff', lists: ['staff'], txt: x => x.name, see: seeSt, at: () => null, open: id => staffSheet(id) },
+  sarch: { ...archW('staff', true, 'Arxivga olish'), part: 1, next: "Arxivga olindi, lekin kirishi hali yopilmagan: «Arxivga olish»ni yana bosing." }, carch: archW('clients', true, 'Arxivga olish'), sback: archW('staff', false, 'Arxivdan qaytarish'), cback: archW('clients', false, 'Arxivdan qaytarish'),
+  // the sign-in opened, locked, or given another password: the same thing twice is the same
+  sopen: { step: 1, free: 1, t: 'Arxivdan qaytarish', lists: ['staff', 'alog'], fn: 'staff-admin', arg: w => ({ action: 'active', staff_id: w.id, active: true }) },
+  slock: { step: 1, free: 1, t: 'Kirishni yopish', lists: ['staff', 'alog'], fn: 'staff-admin', arg: w => ({ action: 'active', staff_id: w.id, active: false }) },
+  staffpass: { step: 1, free: 1, t: 'Parol', lists: [], fn: 'staff-admin', arg: w => ({ action: 'password', staff_id: w.id, password: w.p.password }) },
+  // a rule of a month is one: over the one this person saw, never over another's
+  salrule: { step: 1, make: 1, on: 1, t: 'Ish haqi qoidasi', lists: ['sal'], ops: ['insert salary_rules', 'update salary_rules'], look: id => sb.from('salary_rules').select('*').eq('staff_id', id.split('|')[0]).eq('month', id.split('|')[1]).maybeSingle(), who: () => null,
+    see: x => ({ Oklad: sumW(x.base), Foiz: +x.pct, 'Har buyurtma': sumW(x.per_order), 'Reja bonusi': sumW(x.plan_bonus) }), txt: x => `${sName(x.staff_id)}, ${monthName(x.month)}`, open: id => { if (S.month === id.split('|')[1]) salRuleSheet(id.split('|')[0]); },
+    send: (k, w, old) => { const [staff_id, month] = w.id.split('|'), row = { ...w.p, updated_at: new Date().toISOString() }; if (!old) return k.from('salary_rules').insert({ staff_id, month, ...row });
+      let b = k.from('salary_rules').update(row).eq('staff_id', staff_id).eq('month', month); for (const c of Object.keys(w.p)) b = b.eq(c, old[c]); return wSome(b.select('month')); } },
+  saladjdel: { step: 1, gone: 1, t: "Bonus yoki jarimani o'chirish", tbl: 'salary_adj', lists: ['sal'], of: [() => D.sadj, x => `${sName(x.staff_id)}, ${wSum(x.amount)}`] },
+  saladj: { t: 'Bonus yoki jarima', tbl: 'salary_adj', lists: ['sal'], txt: x => `${sName(x.staff_id)}, ${wSum(x.amount)}`, see: x => ({ Kim: wWho(x.staff_id), Oy: x.month, Summa: sumW(x.amount), Sabab: x.note || '' }), open: goSal, fix: "Ish haqi sahifasida uni o'chirib, to'g'risini yozing." },
+  salpay: { t: "Ish haqi to'lovi", tbl: 'expenses', lists: ['sal', 'exps', 'boxrep', 'rep'], txt: x => `${sName(x.staff_id)}, ${wSum(x.amount)}`, see: x => seeE(x), open: goSal, fix: "Kassa xarajatlarida uni o'chirib, to'g'risini yozing." },
+});
 buttons({
   photo(id) { const v = D.visits.find(x => x.id === id); if (!v) return; openSheet(`${shHead(cName(v.client_id))}<div class="sh-b"><img class="bigimg" data-ph="${esc(v.photo)}" alt="Tashrif rasmi"><p>${esc(sName(v.staff_id))} · ${tm(v.at)} · ${esc(v.result || '')}</p>${vBadge(v)}${v.lat ? `<p><a href="${esc(ymap([v.lat, v.lng]))}" target="_blank" rel="noopener">Rasm olingan joy (Yandex)</a></p>` : ''}</div>`); fillPhotos(); },
   vq(id) { S.f.v.q = id; render(); },
@@ -300,18 +342,23 @@ buttons({
     const name = $('#s_name').value.trim(), role = $('#s_role')?.value, phone = $('#s_phone').value.trim() || null;
     if (!name) return toast('Ismni kiriting', 1);
     const svEl = $('#s_sv'), sv = svEl && (role || M.staff.get(id)?.role) === 'agent' ? svEl.value || null : null;
-    if (id) { const row = { name, phone }; if (role) row.role = role; if (svEl) row.supervisor_id = sv; await q(sb.from('staff').update(row).eq('id', id)); }
-    else {
-      const login = $('#s_login').value.trim().toLowerCase(), password = $('#s_pass').value;
-      if (!/^[a-z0-9._-]{3,32}$/.test(login)) return toast('Login 3–32 ta lotin harfi yoki raqamdan iborat bo\'lsin', 1);
-      if (password.length < 8) return toast('Parol kamida 8 belgi bo\'lsin', 1);
-      await fn('staff-admin', { action: 'create', login, password, name, role, phone });
-      if (sv) await q(sb.from('staff').update({ supervisor_id: sv }).eq('login', login));
-      toast(`Xodim qo'shildi. Login: ${login}`);
+    if (id) { const row = { name, phone }; if (role) row.role = role; if (svEl) row.supervisor_id = sv; return write('stafffix', { id, c: id, p: row, old: S.was }); }
+    const login = $('#s_login').value.trim().toLowerCase(), password = $('#s_pass').value;
+    if (!/^[a-z0-9._-]{3,32}$/.test(login)) return toast('Login 3–32 ta lotin harfi yoki raqamdan iborat bo\'lsin', 1);
+    if (password.length < 8) return toast('Parol kamida 8 belgi bo\'lsin', 1);
+    // two steps: the account, then the supervisor. S.made: what of them this window has done already, so that only the rest is sent again (rule 9)
+    const p = { name, role, phone }, whole = { ...p, supervisor_id: sv }; let m = S.made; if (m?.login !== login) m = S.made = { login, pws: new Set() };
+    let pwd = ''; const end = async () => { closeSheet(); toast(`Xodim qo'shildi. Login: ${login}.${pwd}`, 0, pwd ? 15e3 : undefined); await saved('staff'); render(); };
+    if (!m.p) { m.pws.add(password);
+      if (!(await write('staffnew', { id: login, p, password }, (x, row, was) => { m.p = { ...p, supervisor_id: was ? row.supervisor_id ?? null : null }; if (was) pwd = m.pws.size > 1 ? " Parolni ikki xil yozgansiz, qaysi biri o'tgani noma'lum: kartasida «Yangi parol» qo'ying." : ''; }))) return; }
+    if (Object.keys(whole).some(k => (whole[k] ?? '') !== (m.p[k] ?? ''))) {
+      const step = `Xodim qo'shildi (login: ${login}), ${sv ? 'supervayzeri' : "o'zgartirganingiz"} hali yozilmadi. `;
+      try { if (!(await write('staffsv', { id: login, p: whole, old: m.p, part: step }, async () => { m.p = whole; await end(); }))) load('staff').then(netDraw, () => { }); return; }
+      catch (e) { load('staff').then(netDraw, () => { }); throw Object.assign(new Error(step + errText(e)), { keep: true }); }
     }
-    closeSheet(); await saved('staff'); render();
+    await end();
   }),
-  sPass: (id, b) => busy(b, async () => { const p = $('#s_np').value; if (p.length < 8) return toast('Parol kamida 8 belgi bo\'lsin', 1); await fn('staff-admin', { action: 'password', staff_id: id, password: p }); $('#s_np').value = ''; toast('Parol almashtirildi'); }),
+  sPass: (id, b) => busy(b, async () => { const p = $('#s_np').value; if (p.length < 8) return toast('Parol kamida 8 belgi bo\'lsin', 1); await write('staffpass', { id, c: id, p: { password: p } }, () => { const i = $('#s_np'); if (i) i.value = ''; toast('Parol almashtirildi'); }); }),
   cArch: id => archSheet('client', id),
   sArch: id => archSheet('staff', id),
   arGo: (kid, b) => archGo(kid, b),
@@ -322,18 +369,18 @@ buttons({
   tFor: id => taskSheet('', { client_id: id, staff_id: M.clients.get(id)?.agent_id || '' }),
   tEdit: id => taskSheet(id),
   tSave: (id, b) => taskSave(id, b),
-  tDel: (id, b) => busy(b, async () => { if (!(await ask("Vazifa o'chirilsinmi?"))) return; await q(sb.from('tasks').delete().eq('id', id)); closeSheet(); toast("O'chirildi"); await saved('tasks', 'kpi'); render(); }),
-  tCancel: (id, b) => busy(b, async () => { await q(sb.from('tasks').update({ status: 'cancelled', done_at: new Date().toISOString(), done_note: null }).eq('id', id)); closeSheet(); toast('Bekor qilindi'); await saved('tasks', 'kpi'); render(); }),
-  tReopen: (id, b) => busy(b, async () => { await q(sb.from('tasks').update({ status: 'open', done_at: null, done_note: null }).eq('id', id)); closeSheet(); toast('Qayta ochildi'); await saved('tasks', 'kpi'); render(); }),
+  tDel: (id, b) => busy(b, async () => { if (!(await ask("Vazifa o'chirilsinmi?"))) return; await write('taskdel', { id, ok: "O'chirildi" }); }),
+  tCancel: (id, b) => busy(b, () => write('taskst', { id, p: { status: 'cancelled', done_at: new Date().toISOString(), done_note: null }, old: S.was, ok: 'Bekor qilindi' })),
+  tReopen: (id, b) => busy(b, () => write('taskst', { id, p: { status: 'open', done_at: null, done_note: null }, old: S.was, ok: 'Qayta ochildi' })),
   tDone: id => taskDoneSheet(id),
-  tDoneSave: (id, b) => busy(b, async () => { await q(sb.rpc('task_done', { tid: id, done: true, msg: $('#td_note').value.trim() || null })); closeSheet(); toast('Bajarildi deb belgilandi'); await saved('tasks', 'kpi'); render(); }),
-  tUndo: (id, b) => busy(b, async () => { await q(sb.rpc('task_done', { tid: id, done: false })); toast('Bajarilmagan deb qaytarildi'); await saved('tasks', 'kpi'); render(); }),
+  tDoneSave: (id, b) => busy(b, () => write('taskdone', { id, p: { status: 'done', done_note: $('#td_note').value.trim() || null }, old: D.tasks.find(x => x.id === id), ok: 'Bajarildi deb belgilandi' })),
+  tUndo: (id, b) => busy(b, () => write('taskdone', { id, p: { status: 'open', done_note: null }, old: D.tasks.find(x => x.id === id), ok: 'Bajarilmagan deb qaytarildi' })),
   // salary
   salRule: id => salRuleSheet(id),
   salRuleSave: (id, b) => salRuleSave(id, b),
   salAdj: id => salAdjSheet(id),
   salAdjSave: (id, b) => salAdjSave(id, b),
-  salAdjDel: (id, b) => busy(b, async () => { if (!(await ask("Bonus yoki jarima o'chirilsinmi?"))) return; await q(sb.from('salary_adj').delete().eq('id', id)); toast("O'chirildi"); await saved('sal'); render(); }),
+  salAdjDel: (id, b) => busy(b, async () => { if (!(await ask("Bonus yoki jarima o'chirilsinmi?"))) return; const x = D.sadj.find(y => y.id === id); await write('saladjdel', { id, c: x?.staff_id, s: x?.amount, ok: "O'chirildi" }); }),
   salPay: id => salPaySheet(id),
   salPaySave: (id, b) => salPaySave(id, b),
 });

@@ -1,7 +1,7 @@
-import { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, today, addDays, dFull, hm, tm, dayRange, opts, S, D, HAS, M, VIEWS, buttons, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, sheet, sbox, isBoss, isRahbar, sName, cName, noTbl, q, addRow, rpcOnce, toast, ask, delDoc, openSheet, closeSheet, shHead, busy, fmq, NET, newer, saved, ready, render } from './core.js';
+import { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, today, addDays, dFull, hm, tm, dayRange, opts, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
+import { sb, sheet, sbox, isBoss, isRahbar, sName, cName, noTbl, q, write, wSum, wItems, wDay, noDup, sameN, toast, errText, ask, openSheet, closeSheet, shHead, busy, wHalf, okDrop, fmq, NET, newer, load, netDraw, saved, ready, render } from './core.js';
 import { pShort, itemsOf, itemsHtml, readItems } from './orders.js';
-import { delBtn, defBox, boxOf, boxOpts } from './cash.js';
+import { delBtn, defBox, boxOf, boxOpts, sumW, boxW } from './cash.js';
 // the goods taken back (0021): a quantity may have a fraction; grouped by shop, and the totals by product
 const qbTot = l => { const m = new Map(); for (const x of l) m.set(x.product_id, (m.get(x.product_id) || 0) + +x.qty); return m; };
 const qbTxt = m => [...m].filter(([, n]) => Math.abs(n) > 1e-9).map(([p, n]) => `${pShort(p)} × ${fmq(n)}`).join(', ') || '—';
@@ -103,7 +103,9 @@ function qbSheet(sel) {
   if (!ready(() => qbSheet(sel), ['rpend'])) return;
   const dids = [...new Set(D.rpend.map(x => x.driver_id || '-'))];
   if (!dids.length) return toast("Qabul qilinadigan mol yo'q: dostavshiklar olgan mollarning hammasi qabul qilingan", 1);
-  const did = dids.includes(sel) ? sel : dids[0], l = D.rpend.filter(x => (x.driver_id || '-') === did);
+  // the one that was chosen has nothing left (just taken in): said so; another driver's goods are not put in his place
+  if (sel && !dids.includes(sel)) return toast(`${sel === '-' ? 'Ofis (dostavshiksiz)' : sName(sel)}: qabul qilinadigan mol qolmagan, hammasi qabul qilingan`, 0, 6e3);
+  const did = sel || dids[0], l = D.rpend.filter(x => (x.driver_id || '-') === did);
   S.qb = { did };
   const v = n => String(+n).replace('.', ',');
   openSheet(`${shHead('Qaytgan mollarni qabul qilish')}<div class="sh-b">
@@ -143,7 +145,7 @@ async function qbSave(btn) {
   if (!items.length) return;
   if (lost > 1e-9 && !note) { $('#qb_note').focus(); return toast('Kam chiqqan mollar bor: sababini izohga yozing', 1); }
   if (lost > 1e-9 && !(await ask(`Kam chiqdi: ${fmq(lost)}. U rahbarga ko'rinadi. Qabul qilinsinmi?`))) return;
-  await busy(btn, async () => { await rpcOnce('accept_returns', { driver_id: did === '-' ? '' : did, note, items }); closeSheet(); toast('Qabul qilindi'); await saved('rpend', 'racc', 'rstock', 'stock', 'rep', 'pnl'); render(); });
+  await busy(btn, () => write('accept', { c: did, p: { driver_id: did === '-' ? '' : did, note, items } }, async () => { closeSheet(); toast('Qabul qilindi'); await saved('rpend', 'racc', 'rstock', 'stock', 'rep', 'pnl'); render(); }));
 }
 function qbOpen(id) {
   const a = D.racc.find(x => x.id === id); if (!a) return;
@@ -184,14 +186,14 @@ function supSheet(id) {
     ${id ? `<label class="chk"><input type="checkbox" id="su_a"${s.active ? ' checked' : ''}> Faol (kirimda tanlash mumkin)</label>` : ''}
     ${d ? `<p class="note" style="margin:0">Olingan mollar <b>${fm(d.b)}</b> · to'langan <b>${fm(d.p)}</b> · qarzimiz <b class="${d.d > 0.5 ? 'red' : ''}">${fm(d.d)}</b> so'm</p>` : ''}
     ${hist.length ? `<table class="stack"><thead><tr><th>Sana</th><th>Hujjat</th><th class="n">Qarzga</th></tr></thead><tbody>${hist.map(h => `<tr><td>${dFull(h.date)}</td><td>${esc(h.t)}</td><td class="n">${h.v > 0 ? '+' : ''}${fm(h.v)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
-    <div class="sh-f">${id && !used ? `<button class="btn danger" data-a="supDel" data-id="${esc(id)}">O'chirish</button>` : ''}<span class="tot"></span><button class="btn" data-a="close">Bekor</button>${id && HAS.eq ? `<button class="btn" data-a="supAct" data-id="${esc(id)}">Solishtirma</button>` : ''}${id ? `<button class="btn" data-a="spNew" data-id="${esc(id)}">To'lov</button>` : ''}<button class="btn pri" data-a="supSave" data-id="${esc(id)}">Saqlash</button></div>`);
+    <div class="sh-f">${id && !used ? `<button class="btn danger" data-a="supDel" data-id="${esc(id)}">O'chirish</button>` : ''}<span class="tot"></span><button class="btn" data-a="close">Bekor</button>${id && HAS.eq ? `<button class="btn" data-a="supAct" data-id="${esc(id)}">Solishtirma</button>` : ''}${id ? `<button class="btn" data-a="spNew" data-id="${esc(id)}">To'lov</button>` : ''}<button class="btn pri" data-a="supSave" data-id="${esc(id)}">Saqlash</button></div>`); S.was = id ? s : null;
 }
 async function supSave(id, btn) {
   const name = $('#su_n').value.trim(); if (!name) return toast('Nomini yozing', 1);
-  if (D.sups.some(s => s.id !== id && s.name.toLowerCase() === name.toLowerCase())) return toast(`«${name}» ro'yxatda bor`, 1);
+  if (D.sups.some(s => s.id !== id && s.id !== S.wr?.supnew?.id && s.name.toLowerCase() === name.toLowerCase())) return toast(`«${name}» ro'yxatda bor`, 1);
   const od = $('#su_od').value.trim() ? samt($('#su_od').value) : 0; if (!Number.isFinite(od)) return toast("Qarzni raqam bilan yozing", 1);
   const v = s => $(s).value.trim() || null, row = { name, phone: v('#su_ph'), inn: v('#su_inn'), note: v('#su_note'), open_debt: od, ...(id ? { active: $('#su_a').checked } : {}) };
-  await busy(btn, async () => { if (id) await q(sb.from('suppliers').update(row).eq('id', id)); else await q(sb.from('suppliers').insert(row)); closeSheet(); toast('Saqlandi'); await saved('sup'); render(); });
+  await busy(btn, () => write(id ? 'supfix' : 'supnew', { p: row, ...(id ? { id, old: S.was } : {}) }, async () => { closeSheet(); toast('Saqlandi'); await saved('sup'); render(); }));
 }
 function spSheet(sid) {
   if (!ready(() => spSheet(sid), ['sup'], ['boxes'])) return;
@@ -205,8 +207,9 @@ function spSheet(sid) {
 }
 async function spSave(sid, btn) {
   const a = amt($('#sp_amt').value); if (!(a > 0)) return toast('Summani kiriting', 1);
-  await busy(btn, async () => { await addRow('supplier_payments', { supplier_id: sid, amount: a, date: $('#sp_date').value || today(), note: $('#sp_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#sp_box').value || null } : {}) });
-    closeSheet(); toast(`To'lov saqlandi: ${supName(sid)}, ${fm(a)} so'm`); await saved('sup', 'spays', 'boxrep'); render(); });
+  const p = { supplier_id: sid, amount: a, date: $('#sp_date').value || today(), note: $('#sp_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#sp_box').value || null } : {}) };
+  await busy(btn, () => write('suppay', { c: sid, s: a, p }, async () => {
+    closeSheet(); toast(`To'lov saqlandi: ${supName(sid)}, ${fm(a)} so'm`); await saved('sup', 'spays', 'boxrep'); render(); }));
 }
 function recSheet() {
   if (!ready(recSheet, [], ['sup'])) return;
@@ -223,7 +226,7 @@ async function recSave(btn) {
   if (!items.length) return toast('Kamida bitta mahsulot miqdorini kiriting', 1);
   if (items.some(i => 'cost' in i && !(i.cost >= 0))) return toast("Narxni raqam bilan yozing, masalan 18 000", 1);
   const p = { date: $('#r_date').value || today(), note: $('#r_note').value.trim(), items, ...(HAS.sup ? { supplier_id: $('#r_sup').value || null, set_cost: $('#r_setc').checked } : {}) };
-  await busy(btn, async () => { await rpcOnce('save_receipt', p); closeSheet(); toast('Kirim saqlandi'); await saved('receipts', 'stock', 'costs', 'sup', 'rep', 'pnl'); render(); });
+  await busy(btn, () => write('receipt', { p }, async () => { closeSheet(); toast('Kirim saqlandi'); await saved('receipts', 'stock', 'costs', 'sup', 'rep', 'pnl'); render(); }));
 }
 // goods written off: spoiled, damaged, lost; out of stock, and a loss at purchase cost
 function woSheet(brak = false) {
@@ -246,7 +249,7 @@ async function woSave(btn, brak = false) {
   if (brak) { const o = items.find(i => i.qty > (D.rstock.get(i.product_id)?.b || 0) + 1e-9); if (o) return toast(`«${pShort(o.product_id)}»: brakda ${fmq(D.rstock.get(o.product_id)?.b || 0)}, undan ko'p chiqarib bo'lmaydi`, 1); }
   const over = brak ? [] : items.filter(i => { const s = D.stock.get(i.product_id); return i.qty > (s ? s.in - s.out : 0); });
   if (over.length && !(await ask(`${over.map(i => pShort(i.product_id)).join(', ')}: hisobdagi qoldiqdan ko'p. Baribir yozilsinmi?`))) return;
-  await busy(btn, async () => { await rpcOnce('save_write_off', { date: $('#w_date').value || today(), reason, note: $('#w_note').value.trim(), items, ...(brak ? { brak: true } : {}) }); closeSheet(); toast(brak ? 'Brak hisobdan chiqarildi' : 'Hisobdan chiqarildi'); await saved('woffs', 'stock', 'rep', 'pnl', ...(brak ? ['rstock'] : [])); render(); });
+  await busy(btn, () => write('woff', { p: { date: $('#w_date').value || today(), reason, note: $('#w_note').value.trim(), items, ...(brak ? { brak: true } : {}) } }, async () => { closeSheet(); toast(brak ? 'Brak hisobdan chiqarildi' : 'Hisobdan chiqarildi'); await saved('woffs', 'stock', 'rep', 'pnl', ...(brak ? ['rstock'] : [])); render(); }));
 }
 // a stock count: what is really in the warehouse; the difference corrects the stock
 function cntSheet() {
@@ -288,7 +291,7 @@ async function cntSave(btn) {
   if (items.some(i => !(i.actual >= 0))) return toast("Miqdorni raqam bilan yozing", 1);
   const opening = !!$('#c_open')?.checked, ds = items.filter(i => Math.abs(i.actual - i.h) > 0.001);
   if (!(await ask(ds.length ? `Farq: ${ds.map(i => `${pShort(i.product_id)} ${i.actual > i.h ? '+' : '−'}${fm(Math.abs(i.actual - i.h))}`).join(', ')}. Ombor qoldig'i ${opening ? "boshlang'ich qoldiq sifatida " : ''}shunga tuzatilsinmi?` : "Farq yo'q: hammasi hisobdagidek. Sanoq yozilsinmi?"))) return;
-  await busy(btn, async () => { await rpcOnce('save_stock_count', { note: $('#c_note').value.trim(), opening, where, wseen, items: items.map(i => ({ product_id: i.product_id, actual: i.actual, seen: i.h })) }); closeSheet(); toast('Sanoq saqlandi'); await saved('counts', 'stock', 'rep', 'pnl'); render(); });
+  await busy(btn, () => write('count', { p: { note: $('#c_note').value.trim(), opening, where, wseen, items: items.map(i => ({ product_id: i.product_id, actual: i.actual, seen: i.h })) } }, async () => { closeSheet(); toast('Sanoq saqlandi'); await saved('counts', 'stock', 'rep', 'pnl'); render(); }));
 }
 function prodSheet(id) {
   if (id && !ready(() => prodSheet(id), ['products', 'costs'])) return;   // its price and cost are written back
@@ -299,7 +302,7 @@ function prodSheet(id) {
     <div class="row2"><label class="fld"><span>Sotish narxi, so'm</span><input id="pr_price" inputmode="numeric" value="${p.price ? fmi(p.price) : ''}"></label><label class="fld"><span>Tannarx (zavod narxi), so'm</span><input id="pr_cost" inputmode="numeric" value="${D.costs.get(p.id) ? fmi(D.costs.get(p.id)) : ''}"></label></div>
     <label class="fld"><span>Ro'yxatdagi o'rni</span><input id="pr_sort" inputmode="numeric" value="${esc(p.sort ?? '')}"></label>
     <label class="chk"><input type="checkbox" id="pr_act"${p.active ? ' checked' : ''}> Sotuvda (agentlar buyurtmaga qo'sha oladi)</label></div>
-    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="pSave" data-id="${esc(id || '')}">Saqlash</button></div>`);
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="pSave" data-id="${esc(id || '')}">Saqlash</button></div>`); S.was = id ? { ...p, cost: D.costs.get(id) ?? null } : null;
 }
 async function prodSave(id, btn) {
   const name = $('#pr_name').value.trim(), price = amt($('#pr_price').value), cost = amt0($('#pr_cost').value);
@@ -308,28 +311,69 @@ async function prodSave(id, btn) {
   if (!(cost >= 0)) return toast("Tannarxni to'g'ri yozing: masalan 25000 yoki 25 000", 1);
   if (cost && cost >= price && !(await ask(`Sotish narxi (${fm(price)}) tannarxdan (${fm(cost)}) past yoki teng. Shunday saqlansinmi?`))) return;
   const row = { name, short: $('#pr_short').value.trim() || null, unit: $('#pr_unit').value, price, sort: parseInt($('#pr_sort').value, 10) || 99, active: $('#pr_act').checked };
+  // its place in the list was put by the program, not typed: it does not make the same product another one (not sent: not a field of its own)
+  if (!id && $('#pr_sort').value === $('#pr_sort').defaultValue) Object.defineProperty(row, 'auto', { value: true });
+  // two steps: the product, then what it is bought for. S.made: which of them this window has done already, so that only the rest is sent again (rule 9)
   await busy(btn, async () => {
-    const pid = id ? (await q(sb.from('products').update(row).eq('id', id).select('id').single())).id : (await q(sb.from('products').insert(row).select('id').single())).id;
-    await q(sb.from('product_costs').upsert({ product_id: pid, cost }, { onConflict: 'product_id' }));
-    closeSheet(); toast(id ? 'Mahsulot saqlandi' : `Mahsulot qo'shildi: ${name}`); await saved('products', 'costs', 'stock'); render();
+    const m = S.made = S.made || {}, old = S.was, pid = id || m.id, ch = pid && Object.keys(row).some(k => String(row[k] ?? '') !== String((m.row || old || {})[k] ?? ''));
+    if (!pid) { if (!(await write('prodnew', { p: row, part: 1 }, nid => { m.id = nid; m.row = row; m.half = wHalf('prodnew', nid, row); }))) return; }
+    else if (ch && !(await write('prodfix', { id: pid, p: row, old: m.row ? { ...old, ...m.row } : old }, () => { m.row = row; }))) return;
+    // (the last step closes the window, also when it is found done after the connection has come back)
+    const end = async () => { if (m.half) okDrop(m.id); closeSheet(); toast(id ? 'Mahsulot saqlandi' : `Mahsulot qo'shildi: ${name}`); await saved('products', 'costs', 'stock'); render(); };
+    const step = `Mahsulot saqlangan${id ? '' : ` («${name}»)`}, tannarxi hali yo'q. `;
+    try { if ((m.cost ?? old?.cost ?? null) !== cost) return void await write('cost', { id: m.id || pid, s: cost, p: { cost }, old: (m.cost ?? old?.cost) != null ? { cost: m.cost ?? old.cost } : null, part: m.id || m.row ? step : '' }, async () => { m.cost = cost; await end(); }); }
+    catch (e) { if (m.id || m.row) { load('products').then(netDraw, () => { }); throw Object.assign(new Error(step + errText(e)), { keep: true }); } throw e; }
+    await end();
   });
 }
 
-/* ---------- the section's own buttons, loaders and fields (base.js) ---------- */
+/* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
+const goStock = () => { if (S.view !== 'ombor') location.hash = 'ombor'; };
+const accL = (x, k) => [JSON.stringify((x.items || x.ret_accept_items || []).map(i => [i.return_id, i.product_id, +i[k]]).sort()), (x.items || x.ret_accept_items || []).map(i => `${pShort(i.product_id)} × ${fmq(i[k])}`).join(', ')];
+const cntL = x => { const l = x.items || x.stock_count_items || []; return [JSON.stringify(l.map(i => [i.product_id, +i.actual]).sort()), l.map(i => `${pShort(i.product_id)} — ${fmq(i.actual)}`).join(', ')]; };
+const recT = x => wItems(x.receipt_items)[1], spT = x => `${supName(x.supplier_id)}, ${wSum(x.amount)}`, woT = x => `${x.reason}: ${wItems(x.write_off_items)[1]}`, supT = x => x.name, prodT = x => x.name;
+const seeS = x => ({ Nomi: x.name, Telefon: x.phone || '', INN: x.inn || '', Izoh: x.note || '', 'Oldingi qarz': sumW(x.open_debt || 0), Faol: 'active' in x ? [!!x.active, x.active ? 'ha' : "yo'q"] : undefined });
+const seeP = x => ({ Nomi: x.name, 'Qisqa nomi': x.short || '', Birligi: x.unit, Narxi: sumW(x.price), "O'rni": x.auto ? undefined : +x.sort, Sotuvda: [!!x.active, x.active ? 'ha' : "yo'q"] });
+writes({
+  accept: { t: 'Qaytgan mollar qabuli', rpc: 'accept_returns', tbl: 'ret_accepts', sel: '*, ret_accept_items(*)', lists: ['rpend', 'racc', 'rstock', 'stock', 'rep', 'pnl'], txt: a => [a.no, a.driver_id && sName(a.driver_id)].filter(Boolean).join(', '),
+    about: (a, w) => (a.ret_accept_items || []).some(i => i.active !== false && w.p.items.some(y => y.return_id === i.return_id && y.product_id === i.product_id)),
+    see: a => ({ Sotuvga: accL(a, 'good'), Brak: accL(a, 'brak'), Izoh: a.note || '' }), open: id => qbOpen(id) },
+  suppay: { t: "Yetkazib beruvchiga to'lov", tbl: 'supplier_payments', lists: ['sup', 'spays', 'boxrep'], txt: spT,
+    see: x => ({ Kimga: [x.supplier_id, supName(x.supplier_id)], Summa: sumW(x.amount), Sana: wDay(x.date), Kassa: boxW(x.cashbox_id), Izoh: x.note || '' }), open: goStock, fix: "«So'nggi to'lovlar»da uni o'chirib, to'g'risini yozing." },
+  receipt: { t: 'Kirim', rpc: 'save_receipt', tbl: 'receipts', sel: '*, receipt_items(*)', lists: ['receipts', 'stock', 'costs', 'sup', 'rep', 'pnl'], txt: recT,
+    see: x => { const l = x.items || x.receipt_items || []; return { Mahsulotlar: wItems(l), Narxlar: [JSON.stringify(l.map(i => [i.product_id, i.cost == null ? null : +i.cost]).sort()), l.map(i => i.cost == null ? 'narxsiz' : fm(i.cost)).join(', ')], Sana: wDay(x.date), Izoh: x.note || '', Kimdan: 'supplier_id' in x ? [x.supplier_id || '', x.supplier_id ? supName(x.supplier_id) : "ko'rsatilmagan"] : undefined }; },
+    blind: ['«Tannarx bo\'lsin» belgisi', p => !!p.set_cost], open: goStock, fix: "Kirimlar ro'yxatida uni o'chirib, to'g'risini yozing." },
+  woff: { t: 'Hisobdan chiqarish', rpc: 'save_write_off', tbl: 'write_offs', sel: '*, write_off_items(*)', lists: ['woffs', 'stock', 'rep', 'pnl', 'rstock'], txt: woT,
+    see: x => ({ Mahsulotlar: wItems(x.items || x.write_off_items), Sabab: x.reason, Sana: wDay(x.date), Izoh: x.note || '', Ombor: x.brak ? 'brak' : 'sotuv' }), open: goStock, fix: "Ro'yxatda uni bekor qilib, to'g'risini yozing." },
+  count: { t: 'Sanoq', rpc: 'save_stock_count', tbl: 'stock_counts', sel: '*, stock_count_items(*)', lists: ['counts', 'stock', 'rep', 'pnl'], txt: x => cntL(x)[1],
+    see: x => ({ Sanaldi: cntL(x), "Boshlang'ich": x.opening ? 'ha' : "yo'q", Izoh: x.note || '' }), blind: ['buyurtmalarning mollari qayerda', p => p.where], open: goStock, fix: "Sanoqlar ro'yxatida uni bekor qilib, qaytadan sanang." },
+  supnew: { t: 'Yetkazib beruvchi', tbl: 'suppliers', lists: ['sup'], txt: supT, see: seeS, says: e => noDup(e), about: (x, w) => sameN(x, w), open: id => supSheet(id) },
+  supfix: { step: 1, t: "Yetkazib beruvchini o'zgartirish", tbl: 'suppliers', lists: ['sup'], txt: supT, of: [() => D.sups, supT], see: seeS, says: e => noDup(e), open: id => supSheet(id) },
+  supdel: { step: 1, gone: 1, t: "Yetkazib beruvchini o'chirish", tbl: 'suppliers', lists: ['sup'], txt: supT, of: [() => D.sups, supT] },
+  // a product is written in two steps (prodSave): itself, and what it is bought for
+  prodnew: { t: 'Mahsulot', tbl: 'products', lists: ['products', 'costs', 'stock'], txt: prodT, see: seeP, part: 'Bu — mahsulotning o\'zi; tannarxi hali yozilmagan. ', next: "Mahsulot saqlangan, tannarxi hali yo'q: «Saqlash»ni yana bosing.", open: id => prodSheet(id) },
+  prodfix: { step: 1, t: "Mahsulotni o'zgartirish", tbl: 'products', lists: ['products', 'costs', 'stock'], txt: prodT, of: [() => D.products, prodT], see: seeP, part: 1, next: "Mahsulot saqlangan. Tannarxini ham o'zgartirgan bo'lsangiz, «Saqlash»ni yana bosing.", open: id => prodSheet(id) },
+  cost: { step: 1, make: 1, t: 'Tannarx', tbl: 'product_costs', key: 'product_id', on: 'product_id', row: w => ({ product_id: w.id, cost: w.p.cost }), lists: ['products', 'costs', 'stock'], of: id => M.products.get(id)?.name || '', see: x => ({ Tannarx: sumW(x.cost) }), open: id => prodSheet(id) },
+  receiptdel: { step: 1, gone: 1, doc: 1, t: "Kirimni o'chirish", tbl: 'receipts', lists: ['receipts', 'stock', 'sup'], of: [() => D.receipts, recT] },
+  suppaydel: { step: 1, gone: 1, doc: 1, t: "Yetkazib beruvchiga to'lovni o'chirish", tbl: 'supplier_payments', lists: ['sup', 'spays', 'boxrep'], of: [() => D.spays, spT] },
+  woffdel: { step: 1, gone: 1, doc: 1, t: 'Hisobdan chiqarishni bekor qilish', tbl: 'write_offs', lists: ['woffs', 'stock', 'rep', 'pnl', 'rstock'], of: [() => D.woffs, woT] },
+  countdel: { step: 1, gone: 1, doc: 1, t: 'Sanoqni bekor qilish', tbl: 'stock_counts', lists: ['counts', 'stock', 'rep', 'pnl'], of: [() => D.counts, x => dFull(x.date)] },
+  acccancel: { step: 1, t: 'Qabulni bekor qilish', tbl: 'ret_accepts', rpc: 'cancel_accept', arg: w => ({ aid: w.id, reason: w.p.reason }), lists: ['rpend', 'racc', 'rstock', 'stock', 'rep', 'pnl'], act: a => !!a.cancelled_at, at: a => a.cancelled_at, who: a => a.cancelled_by, txt: a => [a.no, a.driver_id && sName(a.driver_id)].filter(Boolean).join(', '), of: [() => D.racc, a => a.no] },
+});
 buttons({
   // stock
   rNew: () => recSheet(),
   rSave: (id, b) => recSave(b),
-  rDel: (id, b) => busy(b, async () => { const r = D.receipts.find(x => x.id === id); const why = await ask(`${dFull(r.date)} kirimi${r.note ? ` («${r.note}»)` : ''} o'chirilsinmi? Ombor qoldig'i shuncha kamayadi${r.supplier_id && +r.total ? `, ${supName(r.supplier_id)}ga qarzimiz ${fm(r.total)} so'mga kamayadi` : ''}.`, 1); if (!why) return; await delDoc('receipts', id, why); toast("Kirim o'chirildi"); await saved('receipts', 'stock', 'sup'); render(); }),
+  rDel: (id, b) => busy(b, async () => { const r = D.receipts.find(x => x.id === id); const why = await ask(`${dFull(r.date)} kirimi${r.note ? ` («${r.note}»)` : ''} o'chirilsinmi? Ombor qoldig'i shuncha kamayadi${r.supplier_id && +r.total ? `, ${supName(r.supplier_id)}ga qarzimiz ${fm(r.total)} so'mga kamayadi` : ''}.`, 1); if (!why) return; await write('receiptdel', { id, c: r.supplier_id, s: r.total, p: { why }, ok: "Kirim o'chirildi" }); }),
   // suppliers, write-offs, stock counts
   supNew: () => supSheet(''),
   supEdit: id => supSheet(id),
   supSave: (id, b) => supSave(id, b),
-  supDel: (id, b) => busy(b, async () => { if (!(await ask(`«${supName(id)}» ro'yxatdan o'chirilsinmi?`))) return; await q(sb.from('suppliers').delete().eq('id', id)); closeSheet(); toast("O'chirildi"); await saved('sup'); render(); }),
+  supDel: (id, b) => busy(b, async () => { if (!(await ask(`«${supName(id)}» ro'yxatdan o'chirilsinmi?`))) return; await write('supdel', { id, ok: "O'chirildi" }); }),
   spNew: id => spSheet(id),
   spSave: (id, b) => spSave(id, b),
   spDel: (id, b) => busy(b, async () => { const p = D.spays.find(x => x.id === id); if (!p) return; const why = await ask(`${supName(p.supplier_id)}ga ${fm(p.amount)} so'm to'lov o'chirilsinmi? Qarzimiz shuncha oshadi, pul kassaga qaytadi.`, 1); if (!why) return;
-    await delDoc('supplier_payments', id, why); toast("O'chirildi"); await saved('sup', 'spays', 'boxrep'); render(); }),
+    await write('suppaydel', { id, c: p.supplier_id, s: p.amount, p: { why }, ok: "O'chirildi" }); }),
   woNew: () => woSheet(),
   woBrak: () => woSheet(true),
   woSave: (id, b) => woSave(b, id === 'brak'),
@@ -341,13 +385,13 @@ buttons({
     const minus = [...qbTot((a.ret_accept_items || []).filter(i => i.active).map(i => ({ product_id: i.product_id, qty: i.good })))]
       .filter(([p, g]) => { const s = D.stock.get(p); return g > 0 && (s ? s.in - s.out : 0) < g; }).map(([p]) => pShort(p));
     const why = await ask(`${a.no} qabuli bekor qilinsinmi? Uning mollari yana «mashinada» bo'ladi: sotuv omboridan va brakdan chiqadi, keyin qaytadan qabul qilinadi.${minus.length ? ` Diqqat: ${minus.join(', ')} omborda kamroq qolgan (sotilgan) — qoldiq minusga tushadi, to'g'ri qabul qilinganda tiklanadi.` : ''}`, 1); if (!why) return;
-    await q(sb.rpc('cancel_accept', { aid: id, reason: why })); closeSheet(); toast('Qabul bekor qilindi'); await saved('rpend', 'racc', 'rstock', 'stock', 'rep', 'pnl'); render(); }),
+    await write('acccancel', { id, c: a.driver_id, p: { reason: why }, ok: 'Qabul bekor qilindi' }); }),
   woDel: (id, b) => busy(b, async () => { const w = D.woffs.find(x => x.id === id); if (!w) return; const why = await ask(`${dFull(w.date)}, «${w.reason}»: hisobdan chiqarish bekor qilinsinmi? Mollar ${w.brak ? 'brak omboriga' : 'omborga'} qaytadi.`, 1); if (!why) return;
-    await delDoc('write_offs', id, why); toast('Bekor qilindi'); await saved('woffs', 'stock', 'rep', 'pnl', ...(w.brak ? ['rstock'] : [])); render(); }),
+    await write('woffdel', { id, p: { why }, ok: 'Bekor qilindi' }); }),
   cntNew: () => cntSheet(),
   cntSave: (id, b) => cntSave(b),
   cntDel: (id, b) => busy(b, async () => { const c = D.counts.find(x => x.id === id); if (!c) return; const why = await ask(`${dFull(c.date)} sanog'i bekor qilinsinmi? Ombor qoldig'i sanoqdan oldingi holiga qaytadi.`, 1); if (!why) return;
-    await delDoc('stock_counts', id, why); toast('Bekor qilindi'); await saved('counts', 'stock', 'rep', 'pnl'); render(); }),
+    await write('countdel', { id, p: { why }, ok: 'Bekor qilindi' }); }),
   pNew: () => prodSheet(''),
   pEdit: id => prodSheet(id),
   pSave: (id, b) => prodSave(id, b),
