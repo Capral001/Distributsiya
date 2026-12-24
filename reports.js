@@ -64,7 +64,7 @@ function chainTable(turn) {
   const tm = new Map(turn.map(t => [t.id, t])), G = [];
   for (const ch of D.chains) {
     const br = D.clients.filter(c => c.chain_id === ch.id && !c.merged_into).map(c => { const t = tm.get(c.id) || { op: 0, s: 0, r: 0, p: 0 };
-      return { c, s: +t.s, r: +t.r, p: +t.p, d: +t.op + +t.s - +t.r - +t.p, lo: D.lastOrd.get(c.id) || '' }; }).sort((a, b) => b.s - a.s || b.d - a.d || a.c.name.localeCompare(b.c.name));
+      return { c, s: +t.s, r: +t.r, p: +t.p, d: +t.op + +t.s - +t.r - +t.p + +(t.fx || 0), lo: D.lastOrd.get(c.id) || '' }; }).sort((a, b) => b.s - a.s || b.d - a.d || a.c.name.localeCompare(b.c.name));
     if (!br.length) continue;
     const lo = br.reduce((m, x) => x.lo > m ? x.lo : m, '');
     G.push([Object.assign([`${ch.name} · ${br.length} filial${ch.active ? '' : ' (nofaol)'}`, '', '', sum(br, x => x.s), sum(br, x => x.r), sum(br, x => x.p), sum(br, x => Math.max(0, x.d)), lo ? dFull(lo) : '—'], { id: ch.id, a: 'chOpen', cls: 'grp' }),
@@ -190,11 +190,11 @@ function insRfm(rows) {
   return L;
 }
 function insTurn(rows) {
-  const L = [], op = sum(rows, r => Math.max(0, r[2])), end = sum(rows, r => Math.max(0, r[6])), took = sum(rows, r => r[3]), ret = sum(rows, r => r[4]), paid = sum(rows, r => r[5]);
+  const L = [], op = sum(rows, r => Math.max(0, r[2])), end = sum(rows, r => Math.max(0, r[7])), took = sum(rows, r => r[3]), ret = sum(rows, r => r[4]), paid = sum(rows, r => r[5]);
   if (!rows.length) return L;
   L.push([end > op + 0.5 ? 'warn' : 'ok', `Do'konlar qarzi davr boshida ${fm(op)}, oxirida ${fm(end)} so'm (${end >= op ? '+' : '−'}${fm(Math.abs(end - op))}).`]);
   if (took - ret > 0) L.push([paid / (took - ret) < 0.9 ? 'warn' : 'ok', `Olingan molning (qaytarilgani ayirilgan) ${pc1(paid / (took - ret))} qismiga pul to'landi.`]);
-  const gr = rows.map(r => ({ n: r[0], d: Math.max(0, r[6]) - Math.max(0, r[2]) })).filter(x => x.d > 0.5).sort((a, b) => b.d - a.d);
+  const gr = rows.map(r => ({ n: r[0], d: Math.max(0, r[7]) - Math.max(0, r[2]) })).filter(x => x.d > 0.5).sort((a, b) => b.d - a.d);
   if (gr.length) L.push(['warn', `Qarzi eng ko'p o'sgan: ${nmList(gr.map(x => `${x.n} (+${fm(x.d)})`))}.`]);
   return L;
 }
@@ -242,9 +242,9 @@ function insMove(rows) {
   return L;
 }
 function insSup(rows) {
-  const t = sum(rows, r => Math.max(0, r[4])); if (!rows.length) return [];
-  const b = hiOf(rows, r => r[4]);
-  return [[t > 0.5 ? 'warn' : 'ok', t > 0.5 ? `Yetkazib beruvchilarga qarzimiz: ${fm(t)} so'm${b && b[4] > 0.5 ? `; eng katta — ${b[0]} (${fm(b[4])})` : ''}.` : "Yetkazib beruvchilarga qarzimiz yo'q."]];
+  const t = sum(rows, r => Math.max(0, r[5])); if (!rows.length) return [];
+  const b = hiOf(rows, r => r[5]);
+  return [[t > 0.5 ? 'warn' : 'ok', t > 0.5 ? `Yetkazib beruvchilarga qarzimiz: ${fm(t)} so'm${b && b[5] > 0.5 ? `; eng katta — ${b[0]} (${fm(b[5])})` : ''}.` : "Yetkazib beruvchilarga qarzimiz yo'q."]];
 }
 function insEquip(rows) {
   if (!rows.length) return [];
@@ -310,10 +310,10 @@ function hTables() {
     out.rfm.x = insRfm(out.rfm[2]);
     const X = R.x && !R.x.err ? R.x : null;
     if (X) {
-      // shops: debt at the start, took, gave back, paid, debt at the end (a row opens the shop's act)
-      out.turn = ["Do'konlar aylanmasi", ["Do'kon", 'Agent', "Davr boshidagi qarz", "Olgan (yetkazilgan)", 'Qaytargan', "To'lagan", "Davr oxiridagi qarz"],
-        X.turn.filter(t => byAg(M.clients.get(t.id))).map(t => { const c = M.clients.get(t.id), e = +t.op + +t.s - +t.r - +t.p; return Object.assign([c?.name || '—', c?.agent_id ? sName(c.agent_id) : '', +t.op, +t.s, +t.r, +t.p, e], { id: t.id, a: 'hAct' }); })
-          .sort((a, b) => b[6] - a[6])];
+      // shops: debt at the start, took, gave back, paid, corrected by the owner (0032), debt at the end (a row opens the shop's act)
+      out.turn = ["Do'konlar aylanmasi", ["Do'kon", 'Agent', "Davr boshidagi qarz", "Olgan (yetkazilgan)", 'Qaytargan', "To'lagan", 'Tuzatildi', "Davr oxiridagi qarz"],
+        X.turn.filter(t => byAg(M.clients.get(t.id))).map(t => { const c = M.clients.get(t.id), fx = +(t.fx || 0), e = +t.op + +t.s - +t.r - +t.p + fx; return Object.assign([c?.name || '—', c?.agent_id ? sName(c.agent_id) : '', +t.op, +t.s, +t.r, +t.p, fx, e], { id: t.id, a: 'hAct' }); })
+          .sort((a, b) => b[7] - a[7])];
       out.turn.x = insTurn(out.turn[2]);
       // chains: the same per-shop figures as the turnover; a branch's line opens its act, the chain's line its branches
       if (HAS.chain) out.chain = chainTable(X.turn);
@@ -326,8 +326,8 @@ function hTables() {
       out.move = ['Ombor harakati', ['Mahsulot', 'Davr boshida', 'Kirim', 'Qaytib kelgan', 'Sanoqda ortiqcha', "Sotilgan (yetkazilgan va yo'lda, bonus bilan)", 'Almashtirishga berilgan', 'Hisobdan chiqarilgan', 'Sanoqda kam', 'Davr oxirida'],
         X.move.map(m => [M.products.get(m.id)?.name || '—', +m.op, +m.rin, +m.rret, +m.rcnt, +m.oord, +m.oex, +m.owo, +m.ocnt, +m.op + +m.rin + +m.rret + +m.rcnt - +m.oord - +m.oex - +m.owo - +m.ocnt])];
       out.move.x = insMove(out.move[2]);
-      if (HAS.sup) out.sup = ['Yetkazib beruvchilar', ['Yetkazib beruvchi', 'Davr boshidagi qarzimiz', 'Olingan mol', "To'langan", 'Davr oxiridagi qarzimiz'],
-        X.sup.filter(x => +x.op || +x.b || +x.p).map(x => Object.assign([supName(x.id), +x.op, +x.b, +x.p, +x.op + +x.b - +x.p], { id: x.id, a: 'hSupAct' })).sort((a, b) => b[4] - a[4])];
+      if (HAS.sup) out.sup = ['Yetkazib beruvchilar', ['Yetkazib beruvchi', 'Davr boshidagi qarzimiz', 'Olingan mol', "To'langan", 'Tuzatildi', 'Davr oxiridagi qarzimiz'],
+        X.sup.filter(x => +x.op || +x.b || +x.p || +x.fx).map(x => Object.assign([supName(x.id), +x.op, +x.b, +x.p, +(x.fx || 0), +x.op + +x.b - +x.p + +(x.fx || 0)], { id: x.id, a: 'hSupAct' })).sort((a, b) => b[5] - a[5])];
       if (out.sup) out.sup.x = insSup(out.sup[2]);
     }
   }
@@ -694,15 +694,16 @@ VIEWS.hisobot = {
     const sl = l => `<p class="sumline">${l.map(([t, v, c]) => `<span>${esc(t)}: <b class="${c || ''}">${typeof v === 'number' ? fm(v) : esc(v)}</b></span>`).join('')}</p>`;
     const cnt = (l, i) => { const m = new Map(); for (const r of l) m.set(r[i], (m.get(r[i]) || 0) + 1); return [...m].sort((a, b) => b[1] - a[1]); };
     const vis = R?.x?.visits || [], vt = sum(vis.filter(v => !f.ag || v.st === f.ag), v => v.n), vo = sum(vis.filter(v => !f.ag || v.st === f.ag), v => v.ord);
+    const fxs = i => cur[2].some(r => r[i]) ? [['Tuzatildi', sum(cur[2], r => r[i])]] : [];
     const dsum = !cur ? '' : f.tab === 'debt' ? sl([['Jami', 2], ['0–7 kun', 3], ['8–30 kun', 4], ['31–60 kun', 5], ["60+ kun", 6]].map(([t, i]) => [t, sum(cur[2], r => r[i]), i === 6 ? 'red' : '']))
       : f.tab === 'sleep' ? sl([["Do'konlar", cur[2].length], ['Ulardagi qarz', sum(cur[2], r => r[5])]])
       : f.tab === 'turn' ? (() => { const dp = i => sum(cur[2], r => Math.max(0, r[i])), av = i => sum(cur[2], r => Math.max(0, -r[i]));
-          return sl([["Qarz boshida", dp(2)], ...(av(2) > 0.5 ? [["Avans boshida", av(2)]] : []), ['Olgan', sum(cur[2], r => r[3])], ['Qaytargan', sum(cur[2], r => r[4])], ["To'lagan", sum(cur[2], r => r[5])],
-            ["Qarz oxirida", dp(6), 'red'], ...(av(6) > 0.5 ? [["Avans oxirida", av(6)]] : [])]); })()
+          return sl([["Qarz boshida", dp(2)], ...(av(2) > 0.5 ? [["Avans boshida", av(2)]] : []), ['Olgan', sum(cur[2], r => r[3])], ['Qaytargan', sum(cur[2], r => r[4])], ["To'lagan", sum(cur[2], r => r[5])], ...fxs(6),
+            ["Qarz oxirida", dp(7), 'red'], ...(av(7) > 0.5 ? [["Avans oxirida", av(7)]] : [])]); })()
       : f.tab === 'refuse' ? sl([['Tashriflar', vt], ['Buyurtma bilan', `${fm(vo)}${vt ? ` (${pc1(vo / vt)})` : ''}`], ['Buyurtmasiz', cur[2].length], ...cnt(cur[2], 3).slice(0, 5)])
       : f.tab === 'rfm' ? sl(cnt(cur[2], 7))
       : f.tab === 'driver' ? sl([['Yetkazilgan', sum(cur[2], r => r[1])], ['Summa', sum(cur[2], r => r[2])], ['Qaytarishlar', sum(cur[2], r => r[6])], ["Yig'gan naqd", sum(cur[2], r => r[7])]])
-      : f.tab === 'sup' ? sl([['Olingan mol', sum(cur[2], r => r[2])], ["To'langan", sum(cur[2], r => r[3])], ['Qarzimiz', sum(cur[2], r => r[4]), 'red']]) : '';
+      : f.tab === 'sup' ? sl([['Olingan mol', sum(cur[2], r => r[2])], ["To'langan", sum(cur[2], r => r[3])], ...fxs(4), ['Qarzimiz', sum(cur[2], r => r[5]), 'red']]) : '';
     const fwait = T.farq ? T.farq[2].filter(r => r.cls === 'iss-new' || (S.role === 'rahbar' && r.cls === 'iss-explained')).length : 0;
     const fq = f.tab === 'farq' && cur, ISB = { Qizil: 'bad', Sariq: 'warn', Yashil: 'ok' }, fn = c => fq ? cur[2].filter(r => r[1] === c).length : 0;
     const fsum = fq ? `<p class="sumline"><span>Kamomad: <b class="red">${fm(sum(cur[2].filter(r => r[5] < 0), r => -r[5]))}</b></span><span>Ortiqcha: <b>${fm(sum(cur[2].filter(r => r[5] > 0), r => r[5]))}</b></span>
@@ -721,14 +722,14 @@ VIEWS.hisobot = {
       <p class="mut" style="font-size:13px">${{ prod: "ABC: mahsulotlar savdo bo'yicha tartiblangan; A — savdoning 80% ini beradiganlar, B — keyingi 15%, C — qolgani.", client: "ABC: A do'konlar savdoning 80% ini beradi — ularga e'tibor birinchi. Faqat shu davrda mol olgan do'konlar.", debt: "Qarz eng so'nggi yetkazishlardan qolgan deb hisoblanadi (eski yetkazishlar birinchi to'langan). 60 kundan ko'p — xavfli qarz. Davrga bog'liq emas: bugungi holat.", sleep: "Uzoq vaqt buyurtma bermagan faol do'konlar: agent borib sababini bilsin.", agent: "AKB — agent orqali mol olgan do'konlar soni. Sof savdo — qaytarishlar ayirilgan.", area: "Hudud do'kon kartasidagi «Hudud» bo'yicha.", day: "Faqat yetkazilgan buyurtmalar.", ret: "Shu davrda qabul qilingan qaytarishlar, sabab bo'yicha.", cmp: "Shu davr oldingi davr bilan: «Shu oy» — o'tgan oyning xuddi shu kunlari bilan, «Shu yil» — o'tgan yilning shu kunlari bilan, boshqasi — oldingi xuddi shuncha kun bilan.",
       rfm: "R — oxirgi buyurtmadan beri necha kun (kam — yaxshi), F — davrdagi buyurtmalar soni, M — summa. Har biri boshqa do'konlarga nisbatan 1–3 ball. «Yo'qotish xavfi» — avval ko'p olgan, endi kelmay qo'ygan: agent birinchi shularga borsin. Qatorni bosing — do'kon kartasi.",
       chain: "Tarmoq — bir nechta filiali bor do'kon (masalan, «Buka fitness»); do'kon kartasida tanlanadi. Har filialning qarzi va hisobi alohida, tarmoq qatori — filiallarning yig'indisi (qarz — faqat qarzdor filiallar bo'yicha: bir filialning avansi boshqasining qarzini yopmaydi). Filial qatorini bossangiz — uning shu davrdagi tarixi (solishtirma dalolatnoma), tarmoq qatorini bossangiz — filiallari, mas'ul shaxsi va telefoni. Excel'da ustunni jamlaganda tarmoq qatorlarini qo'shmang (ular filiallarning yig'indisi).",
-      turn: "Davr boshidagi qarz + olgan − qaytargan − to'lagan = davr oxiridagi qarz (minus — do'kon oldindan to'lagan, avans). Yuqorida qarz va avans alohida: qarz Panel va «Qarzlar yoshi»dagidek faqat qarzdor do'konlar bo'yicha. Qatorni bosing — do'konning solishtirma dalolatnomasi.",
+      turn: "Davr boshidagi qarz + olgan − qaytargan − to'lagan ± tuzatildi (rahbar qarzni tuzatgan) = davr oxiridagi qarz (minus — do'kon oldindan to'lagan, avans). Yuqorida qarz va avans alohida: qarz Panel va «Qarzlar yoshi»dagidek faqat qarzdor do'konlar bo'yicha. Qatorni bosing — do'konning solishtirma dalolatnomasi.",
       refuse: "Agent borgan, lekin buyurtma yozilmagan tashriflar va natijasi (sababi). Sabablar ro'yxati «Ma'lumotnomalar → Tashrif natijasi»da.",
       driver: "Yetkazilgan buyurtmalar dostavshik bo'yicha; qaytarib olgani va do'konlardan yig'gan naqd puli.",
       ink: "Dostavshiklarga topshirilgan inkassatsiya, topshirilgan kuni bo'yicha: qancha so'raldi va qancha olindi, qisman olinganlari, olinmaganlari sababi bilan. Joy — dostavshik «Oldim» yoki «Ololmadim»ni bosgan joy: do'kondan uzoqda bo'lsa, qator qizil. Olingan pul — oddiy naqd to'lov: dostavshik qo'lida, kassaga topshirgach «Qabul qildim».",
       road: `GPS bo'yicha km — telefon yuborgan nuqtalar bo'yicha (40 m dan kichik siljishlar va GPS sakrashlari hisobga olinmaydi; ilova yopiq bo'lsa, faqat Telegram jonli joylashuvi keladi). Marshrut bo'yicha km — ombordan do'konlarga, yetkazgan tartibida, va omborga qaytish: to'g'ri chiziq × ${String(roadK()).replace('.', ',')} (yo'llar egriligi), taxminiy. Kun — mol yetkazilgan kun. «GPS bo'yicha bormagan» — yetkazish paytida GPS yoniq bo'lgan, lekin o'sha kuni yo'li do'kondan 150 m ga ham yaqinlashmagan. Yoqilg'i — dostavshik tanlab yozilgan xarajatlar, quyilgan kuni yoziladi: 1 km narxi hafta va oy kesimida aniqroq. Qizil — GPS bo'yicha bormagan yetkazish bor; sariq — GPS uzilgan, marshrutdan 30% ko'p yurgan yoki do'kondan uzoqda belgilangan. Dostavshik qatorini bosing — uning kunlari; kun qatorini bosing — o'sha kun xaritada («Borilgan joylar»).`,
       rq: "Dostavshiklar do'konlardan qaytarib olgan mollar (qaytarish sanasi bo'yicha) va ularning omborda qabuli: sotuvga — sotuv omboriga qaytgan, brak — Brak omboriga, kam — yetmagani (tannarxda), mashinada — hali qabul qilinmagan. «Kam chiqqanlar» — qabul sanasi bo'yicha, sababi bilan. Ilova yangilanishidan oldingi qaytarishlar «sotishga yaroqli» belgisi bo'yicha: belgisi bor — sotuvga, yo'q — brak.",
       move: "Davr boshidagi qoldiq + kirimlar − chiqimlar = davr oxiridagi qoldiq, har mahsulot bo'yicha (sotilgan — yetkazilgan va yo'ldagi buyurtmalar).",
-      sup: "Har yetkazib beruvchi: davr boshidagi qarzimiz + olingan mol − to'langan. Qatorni bosing — solishtirma dalolatnoma.",
+      sup: "Har yetkazib beruvchi: davr boshidagi qarzimiz + olingan mol − to'langan ± tuzatildi (rahbar tuzatgan). Qatorni bosing — solishtirma dalolatnoma.",
       eff: "Shu davr oldingi davr bilan (xuddi «Solishtirish»dagidek; bugundan keyingi kunlar hisobga kirmaydi, oldingi davr ham shuncha kunga qisqaradi). Aksiyali buyurtma — bonus yoki chegirma berilgani. Aksiya xarajati — bonus tannarxi + chegirma. «Aksiya olgan do'konlar o'sishi» — ikkala davrda ham mol olgan do'konlardan shu davrda aksiya olganlari savdosi qanchaga o'zgargani, «olmaganlar» — qolganlariniki. Farqi ularning oldingi savdosiga ko'paytirilsa — taxminiy qo'shimcha savdo (taxminiy: mavsum, yangi mahsulot va boshqa sabablar ham ta'sir qiladi). Qarz — do'konlar qarzi yig'indisi (oldindan to'laganlar qarzni kamaytirmaydi, avans alohida). Undirish muddati — o'rtacha qarz ÷ kunlik savdo: do'konlar necha kunlik savdoni qarz qilib turgani; oshsa — pul sekinroq qaytmoqda. To'lash — davr buyurtmalari summasining qancha qismi to'langan va to'liq to'langanlari o'rtacha necha kunda (to'lov va qaytarish eng eski qarzni yopadi). Shu davr bugungi holatda, oldingi davr esa o'zining boshidan shuncha kun o'tgandagi holatda olinadi — ikkala davr buyurtmalari bir xil «yoshda» solishtiriladi. Aksiyali va boshqa buyurtmalarni solishtiring. Agent, supervayzer va hudud — do'konning hozirgi agenti va hududi bo'yicha. «Jami» qatoridagi foiz va kunlar qatorlar yig'indisi emas, hammasi bo'yicha qayta hisoblanadi. Mahsulotlarda solishtirish — shu mahsulotni ikkala davrda ham olgan do'konlar ichida, shu mahsulot bor aksiyali buyurtma olganlari va qolganlari.",
       equip: "Do'konlardagi va ombordagi jihozlar, bugungi holat. Qatorni bosing — jihoz kartasi va tarixi.", farq: "Shu davrdagi kassa farqlari. Qatorni bosing — ko'rish va o'zgartirish (o'zgartirish va jarima — rahbar). Qizil — sababi yozilmagan, sariq — rahbar tekshiruvini kutmoqda, yashil — hal qilingan. Statistika: «Kassa farqlari» bo'limida." }[f.tab] || ''}</p>`;
   },

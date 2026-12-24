@@ -71,12 +71,12 @@ const S = { uid: null, me: null, role: null, view: null, pos: null, month: today
 const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs: [], orders: [], debt: new Map(), lastOrd: new Map(),
   pays: [], exps: [], hands: [], cash: new Map(), stock: new Map(), receipts: [], costs: new Map(), plan: null, prevPlan: null, target: 0, rep: null, routes: [], pins: [], closed: new Set(), arch: null, tg: new Map(),
   terr: [], cats: [], ptypes: [], pp: new Map(), rets: [], reasons: [], boxes: [], ecats: [], boxrep: new Map(), moves: [], pnl: null,
-  sups: [], sdebt: new Map(), spays: [], woffs: [], counts: [], tasks: [], tshops: new Map(), kpi: [], sal: [], srules: [], sadj: [], reqs: [], shopTg: new Map(), aging: new Map(), iss: [], equip: [], s30: null,
+  sups: [], sdebt: new Map(), spays: [], woffs: [], counts: [], tasks: [], tshops: new Map(), kpi: [], sal: [], srules: [], sadj: [], reqs: [], shopTg: new Map(), aging: new Map(), iss: [], fixes: new Map(), sfix: [], equip: [], s30: null,
   promos: [], grants: [], watch: null, chains: [], copt: new Map(), wk: [], alog: [], rpend: [], racc: [], rstock: new Map(), cols: [] };
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends, and stands at the bottom of the menu
-const VER = 'dist-v39';
+const VER = 'dist-v40';
 const NOREP = { sales: 0, n: 0, gross: null, exp: null, days: {}, prod: {}, ag: {}, ap: {}, pay: { cash: 0, transfer: 0, click: 0 }, paydays: {}, ret: 0, retn: 0, ret_ag: {} };
 const rsn = k => { const l = D.reasons.filter(r => r.kind === k && r.active).map(r => r.name); return l.length ? l : RSN0[k]; };
 D.rep = NOREP;

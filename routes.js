@@ -79,7 +79,8 @@ async function saveRoute(did, quiet = false, fresh = false, hold = false) {
     await load('routes', 'pins');   // the office may have just set the order or a time on another phone: start from what is saved
     const r0 = routeOf(did), man = !fresh && !!r0?.manual, keep = man || (hold && r0) ? r0.stops : null, r = makeRoute(did, keep);
     if (!r.stops.length) { if (!quiet) toast(`${sName(did)}: faol buyurtma yoki qaytarish yo'q`); return false; }
-    if (fresh && String(r0?.stops) !== String(fresh)) return rtNew(did);
+    if (fresh && String(r0?.stops) !== String(fresh) && String(r0?.stops) !== S.rtf?.[did]) return rtNew(did);   // (what this phone itself sent, its answer lost, is nobody else's)
+    if (fresh) S.rtf = { ...S.rtf, [did]: String(r.stops) };
     try {
       // made again from what is saved, it is the same route: pressed again after a lost answer it does no harm (quiet: what called it says what came of it)
       if (!(await write('route', { id: did, c: did, hush: quiet, p: { date: r.date, driver_id: did, stops: r.stops, km: r.km, ...(HAS.pin !== false ? { rev: (r0?.rev ?? 0) + 1, ...(isBoss() ? { manual: man } : {}) } : {}) } }, () => { }))) return false;

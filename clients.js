@@ -335,7 +335,8 @@ function clientSheet(id) {
     ${id || need ? '<div id="c_ph" class="sph"></div>' : ''}
     <label class="fld"><span>Izoh</span><input id="c_note" value="${esc(c.note || '')}"></label>
     ${c.ext_id ? `<p class="mut" style="margin:0;font-size:13px">Sales Doctor'dan: ID ${esc(c.ext_id)}${c.sd_agent ? ` · agenti ${esc(c.sd_agent)}` : ''}${c.sd_agent2 ? `, ${esc(c.sd_agent2)}` : ''}</p>` : ''}
-    ${id && debtOf(id) > 0.5 ? `<p class="red" style="margin:0"><b>Qarzi: ${fm(debtOf(id))} so'm</b></p>` : ''}
+    ${id && S.role === 'rahbar' && HAS.fix !== false && !c.merged_into ? `<p style="margin:0"><b class="${debtOf(id) > 0.5 ? 'red' : ''}">Qarzi: ${fm(debtOf(id))} so'm</b> <button class="btn sm" data-a="dfNew" data-id="c|${esc(id)}">Qarzni tuzatish</button></p>`
+      : id && debtOf(id) > 0.5 ? `<p class="red" style="margin:0"><b>Qarzi: ${fm(debtOf(id))} so'm</b></p>` : ''}
     ${id && c.approved === false ? `<p class="note" style="margin:0">Agent qo'shgan yangi do'kon: ofis hali tasdiqlamagan.${boss ? ` Ma'lumotini tekshirib «Tasdiqlash»ni bosing; takror bo'lsa, asl kartasida «Birlashtirish» bilan qo'shing. <button class="btn sm" data-a="cApprove" data-id="${esc(id)}">Tasdiqlash</button>` : ''}</p>` : ''}
     ${id && c.active === false && !c.merged_into ? `<p class="note" style="margin:0"><b>Arxivda:</b> ${boss ? esc(archLine(id)) : "buyurtma olinmaydi; kerak bo'lsa, ofisga ayting"}</p>` : ''}
     ${id && c.merged_into ? `<p class="note" style="margin:0">Bu karta «${esc(cName(c.merged_into))}» bilan birlashtirilgan: hamma yozuvlari o'sha yerda.</p>` : ''}
@@ -499,7 +500,7 @@ async function coSave(btn) {
 const newAlert = () => isBoss() && HAS.eq && newShops().length ? `<a class="iss-al iss-explained" href="#mijoz" data-a="cNewOnes"><b>Yangi do'konlar: ${newShops().length} ta</b> · agentlar qo'shgan, ofis tasdiqlashini kutmoqda</a>` : '';
 
 /* a shop's reconciliation act: its debt at the start, what it took, paid and gave back, its debt at the end */
-const ACT_K = { order: 'Yetkazildi', return: 'Qaytarildi', payment: "To'lov", receipt: 'Mol olindi (kirim)', spay: "To'lov" };
+const ACT_K = { order: 'Yetkazildi', return: 'Qaytarildi', payment: "To'lov", receipt: 'Mol olindi (kirim)', spay: "To'lov", fix: 'Qarz tuzatildi' };
 // the act's columns and closing words: a shop owes us, we owe a supplier
 const actCols = a => a.sup ? ["Mol olindi (qarzimiz +)", "To'landi (qarzimiz −)"] : ['Berildi (qarz +)', "To'landi, qaytdi (qarz −)"];
 const actDoc = r => `${ACT_K[r.kind] || r.kind}${r.no ? ' ' + r.no : ''}${r.kind === 'payment' ? ` (${PM[r.note] || r.note || ''})` : r.note ? ` (${r.note})` : ''}`;

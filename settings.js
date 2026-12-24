@@ -1,8 +1,8 @@
-import { $, $$, esc, fm, fmi, amt, sum, today, tkHm, tkDay, addDays, dFull, hm, tm, dayRange, RL, PM, monthName, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders } from './base.js';
-import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, write, wCell, wCells, wasIn, noDup, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, ALL, render, SEEN } from './core.js';
+import { $, $$, esc, fm, fmi, amt, sum, today, tkHm, tkDay, addDays, dFull, hm, tm, dayRange, RL, PM, monthName, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders, changing } from './base.js';
+import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, write, wCell, wCells, wasIn, wFresh, noDup, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, ALL, render, SEEN } from './core.js';
 import { chNorm } from './clients.js';
 import { badge, orderSheet } from './orders.js';
-import { boxName, IST, issDiff, issFine } from './cash.js';
+import { boxName, IST, issDiff, issFine, fixBits } from './cash.js';
 import { supName } from './stock.js';
 /* reference lists: territories, shop categories, price types and their prices, reasons (office) */
 // key → table, its name in the app, its rows, the shops using a row (reasons are kept as text, so any can go)
@@ -204,6 +204,8 @@ VIEWS.nazorat = {
       <section class="sec"><h2>Tungi tekshiruv</h2><p class="sub">Har kecha zaxira nusxadan keyin dastur o'zini o'zi tekshiradi: bir raqam turli yo'l bilan sanalganda teng chiqadimi, o'tgan oylar o'z-o'zidan o'zgarmadimi, bo'lishi mumkin bo'lmagan narsa (minus kassa, ikki marta yozilgan to'lov) yo'qmi. Natija ertalab Telegram'ingizga keladi va shu yerda turadi. Qizil — hisobda xato bo'lishi mumkin: xabarni dasturchiga yuboring. Sariq — ishda e'tibor kerak.</p><div id="nz_chk"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Zaxira nusxa</h2><div id="nz_bk">${bkHtml()}</div>
         <p class="sub">Nusxa har kecha 02:00 da GitHub'da (Distributsiya_zahira) olinadi va shu yerga xabar beradi. 36 soatdan eski bo'lsa, Panelda qizil ogohlantirish chiqadi: GitHub → Actions → «Kunlik zaxira»da xatoni ko'ring yoki «Run workflow» tugmasini bosing.</p></section>
+      <section class="sec"><h2>Tuzatishlar</h2><p class="sub">Topshirilgan pul, xarajat, pul harakati yoki ta'minotchiga to'lov o'zgartirilganda, do'kon yoki ta'minotchi qarzi tuzatilganda shu yerda qoladi: kim, qachon, nima edi, nima bo'ldi, nega. Hech kim o'zgartira olmaydi.</p>
+        <div class="tools"><label class="fld"><span>Kun</span><input type="date" id="nz_d" value="${esc(S.f.nz.d || today())}" max="${today()}"></label></div><div id="nz_fix"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>O'chirilgan yozuvlar</h2><p class="sub">To'lov, xarajat, pul topshirish, kassa va ombor hujjatlari o'chirilganda shu yerda butunligicha qoladi: kim, qachon, nimani, nega. Hech kim o'zgartira olmaydi.</p><div id="nz_del"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Arxiv tarixi</h2><p class="sub">Do'kon yoki xodim arxivga olinganda va qaytarilganda: kim, qachon, nega. Hech kim o'zgartira olmaydi.</p>${alogHtml()}</section>
       <section class="sec"><h2>Rasmsiz yetkazilganlar</h2><p class="sub">Ofis yetkazishni dostavshikning rasmisiz yopsa, sababi bilan shu yerda turadi (oxirgi 60 kun). Dostavshik rasm olishi majburiy: bu yerda ko'p bo'lsa, sababini so'rang.</p><div id="nz_np"><p class="mut">Yuklanmoqda…</p></div></section>
@@ -211,7 +213,7 @@ VIEWS.nazorat = {
   },
   async after() {
     load('watch').then(() => { const k = $('#nz_bk'); if (k) k.innerHTML = bkHtml(); }, () => { });
-    chkFill(); npFill();
+    chkFill(); npFill(); fixDay();
     const [dl, er] = await Promise.all([q(sb.from('deleted_docs').select('*').order('at', { ascending: false }).limit(300)).catch(e => e),
       q(sb.from('app_errors').select('*').order('last_at', { ascending: false }).limit(200)).catch(e => e)]);
     const a = $('#nz_del'), b = $('#nz_err'); if (!a || !b) return;
@@ -224,6 +226,18 @@ VIEWS.nazorat = {
           <td><span style="word-break:break-word">${esc(r.msg)}</span>${r.stack ? `<details><summary class="mut">batafsil</summary><pre style="white-space:pre-wrap;font-size:11px;margin:4px 0 0">${esc(r.stack)}</pre></details>` : ''}</td><td class="n">${r.n}</td></tr>`).join('')}</tbody></table></div>`;
   },
 };
+
+// the documents of money and the debts corrected on one day (0032): read only here, when the owner opens the page or chooses a day
+S.f.nz = { d: '' };
+async function fixDay() {
+  const d = S.f.nz.d || today(), [t1, t2] = dayRange(d), day = t => all(() => sb.from(t).select('*').gte('created_at', t1).lt('created_at', t2).order('created_at').order('id'));
+  let l; try { const [a, b] = await Promise.all([day('doc_fixes'), day('debt_fixes')]); l = [...a, ...b].sort((x, y) => x.created_at < y.created_at ? 1 : -1); } catch (e) { l = e; }
+  const el = $('#nz_fix'); if (!el || (S.f.nz.d || today()) !== d) return;
+  el.innerHTML = l instanceof Error ? noTbl(l) || /bazani yangilash/i.test(l.message) ? '<p class="mut">Bazani yangilash kerak (32-tuzatish.sql).</p>' : `<p class="red">${esc(errText(l))}</p>` : !l.length ? `<p class="empty">${dFull(d)}: tuzatish yo'q</p>`
+    : `<div class="scroll"><table class="stack"><thead><tr><th>Soat</th><th>Kim</th><th>Hujjat</th><th>Nima o'zgardi</th><th>Sababi</th></tr></thead><tbody>
+      ${l.map(r => `<tr><td>${tkHm(r.created_at)}</td><td>${r.created_by ? esc(sName(r.created_by)) : 'SQL Editor'}</td><td>${r.tbl ? `<b>${esc(DOCN[r.tbl] || r.tbl)}</b><br>${docLine(r)}`
+        : `<b>Qarz tuzatildi</b><br>${dFull(r.date)} · ${esc(r.client_id ? cName(r.client_id) : supName(r.supplier_id))}`}</td><td>${r.tbl ? fixBits(r) : `Qarz: <s>${fm(r.debt_was)}</s> → <b>${fm(+r.debt_was + +r.amount)}</b>`}</td><td>${esc(r.reason)}</td></tr>`).join('')}</tbody></table></div>`;
+}
 
 // the nightly check (0029): the last answer with what it found, the owner's Telegram, every rule, the history
 async function chkFill() {
@@ -358,7 +372,7 @@ writes({
   refnew: { t: "Ro'yxatga qo'shish", tbl: k => REF[k].tbl, lists: REFL, txt: x => x.name, see: x => ({ Nomi: x.name }), about: (x, w) => refN(w.c, x) === refN(w.c, w.p), says: e => noDup(e), fix: "Nomini ro'yxatdagi «O'zgartirish»da tuzatasiz." },
   reffix: { step: 1, t: "Ro'yxatdagi yozuvni o'zgartirish", tbl: k => REF[k].tbl, lists: REFL, txt: x => x.name, says: e => noDup(e), see: x => ({ Nomi: x.name, "O'rni": +x.sort, Faol: yn(x.active) }), fix: "Ro'yxatdan qayta oching." },
   refdel: { step: 1, gone: 1, t: "Ro'yxatdan o'chirish", tbl: k => REF[k].tbl, lists: REFL, of: id => Object.values(REF).flatMap(R => R.rows()).find(x => x.id === id)?.name || '' },
-  setup: { step: 1, t: 'Sozlamalar', tbl: 'settings', lists: ['settings'], row: w => ({ ...w.p, updated_at: new Date().toISOString() }), of: () => '', who: () => null,
+  setup: { step: 1, t: 'Sozlamalar', tbl: 'settings', lists: ['settings'], row: w => ({ ...w.p, updated_at: new Date().toISOString() }), of: () => '', who: () => null, fix: "Bazadagisini ko'rish uchun boshqa bo'limga o'tib qayting, keyin qaytadan yozing.",
     see: x => ({ Nomi: x.company || '', 'Masofa, m': +x.checkin_radius, Ombor: [x.depot_lat == null ? '' : `${+x.depot_lat}, ${+x.depot_lng}`][0], 'Yetkazishda rasm': yn(x.photo_deliver), 'Agent narxi': yn(x.agent_price) }) },
   mclose: { step: 1, make: 1, t: 'Oyni yopish', lists: ['closed'], rpc: 'close_month', arg: w => ({ m: w.id }), look: m => sb.from('closed_months').select('*').eq('month', m).maybeSingle(), at: x => x.closed_at, who: x => x.closed_by, of: m => monthName(m) },
   mopen: { step: 1, gone: 1, t: 'Oyni qayta ochish', lists: ['closed', 'arch'], rpc: 'reopen_month_was', arg: (w, old) => ({ m: w.id, was: old?.closed_at ?? null }), look: m => sb.from('closed_months').select('*').eq('month', m).maybeSingle(), of: m => monthName(m) },
@@ -434,6 +448,7 @@ buttons({
     const dep = parseLoc($('#z_dep').value); if (dep === undefined) return toast("Ombor joylashuvini o'qib bo'lmadi", 1);
     const r = Math.round(+$('#z_r').value); if (!(r >= 10 && r <= 500)) return toast('Masofa 10 dan 500 metrgacha bo\'lsin', 1);
     const row = { company: $('#z_co').value.trim() || null, checkin_radius: r, depot_lat: dep?.[0] ?? null, depot_lng: dep?.[1] ?? null, photo_deliver: $('#z_ph').checked, agent_price: $('#z_ap').checked };
+    wFresh('setup', SEEN.settings);
     await write('setup', { id: '1', p: row, old: SEEN.settings }, async (x, y, was) => {
     D.settings = { ...D.settings, ...row };   // written: true on the screen too, even if it is not read again now
     if (!was) toast('Saqlandi'); await saved('settings'); $('#cname').textContent = D.settings.company || 'Distributsiya'; render(); });
@@ -456,6 +471,9 @@ buttons({
   tgsShare: () => navigator.share?.({ text: S.tgs?.text || '' }).catch(() => { }),
   tgsCopy: () => navigator.clipboard?.writeText(S.tgs?.text || '').then(() => toast('Nusxa olindi'), () => toast("Nusxa olib bo'lmadi: matnni qo'lda belgilang", 1)),
   tgsDel: (id, b) => busy(b, async () => { const cid = S.tgs?.cid; if (!(await ask("Bu odam do'kon botidan uzilsinmi?"))) return; await write('tgsdel', { id, c: cid }, async (x, y, was) => { if (!was) toast('Uzildi'); await saved('shoptg'); if (cid) tgShopSheet(cid); }); }),
+});
+changing({
+  '#nz_d': t => { S.f.nz.d = t.value; fixDay(); },
 });
 loaders({
   // closed months are read-only; sizes and per-month counts only for the owner, and only on the Settings screen

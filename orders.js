@@ -1,5 +1,5 @@
 import { WRITE, $, $$, esc, fm, fmi, num, amt0, sum, tkNow, today, addDays, dFull, hm, tm, fmDist, dayRange, opts, NPR, npOf, isoDay, S, D, HAS, rsn, M, VIEWS, tkDay, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, optMin, optOf, optPick, hasLL, km, distM, radius, all, write, wAnswer, wMine, wAgo, wSum, wItems, wWho, wDay, wWhen, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, render, gpsLine, phRender, uploadPhoto } from './core.js';
+import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, optMin, optOf, optPick, hasLL, km, distM, radius, all, write, wAnswer, wMine, wAgo, wSum, wItems, wWho, wDay, wWhen, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, render, gpsLine, phRender, uploadPhoto, SEEN } from './core.js';
 import { drvRetCard, rtOrders } from './returns.js';
 import { pendingOf, retsOf, colsOf, pinLine, routeOf, stopNo, routeHtml, routeMap } from './routes.js';
 import { drvColCard } from './cash.js';
@@ -462,7 +462,8 @@ writes({
   // what is done to an order that is there
   ocancel: { ...ordW, rpc: 'set_order_status_was', t: 'Buyurtmani bekor qilish', lists: ['orders', 'stock', 'debts'], arg: (w, old) => ({ oid: w.id, st: 'cancelled', reason: w.p.reason, was: old?.status ?? null }), act: o => o.status === 'cancelled',
     says: (e, x, w) => x && w.old && x.status !== w.old.status ? `Buyurtma holati shu orada o'zgargan. Bazada — ${ST[x.status] || x.status}. Bekor qilinmadi: oynani yopib, qayta oching.` : '', see: x => ({ Sababi: (x.status ? x.cancel_reason : x.reason) || '' }) },
-  oonway: { ...ordW, t: "«Yo'lda» deb belgilash", lists: ['orders', 'stock'], arg: w => ({ oid: w.id, st: 'onway' }), act: o => o.status === 'onway' || o.status === 'delivered' },
+  oonway: { ...ordW, rpc: 'set_order_status_was', t: "«Yo'lda» deb belgilash", lists: ['orders', 'stock'], arg: (w, old) => ({ oid: w.id, st: 'onway', reason: null, was: old?.status ?? null }), act: o => o.status === 'onway' || o.status === 'delivered',
+    says: (e, x, w) => x && w.old && x.status !== w.old.status ? `Buyurtma holati shu orada o'zgargan. Bazada — ${ST[x.status] || x.status}. «Yo'lda» deb belgilanmadi.` : '' },
   odel: { step: 1, gone: 1, t: "Buyurtmani o'chirish", tbl: 'orders', lists: ['orders', 'debts', 'stock'], of: [() => D.orders, orderTxt] },
   // a driver given to several orders (was: whose each of them was): the same thing sent again changes nothing
   oassign: { step: 1, free: 1, t: 'Dostavshikka biriktirish', rpc: 'assign_driver_was', arg: w => w.p, lists: ['orders'], says: (e, x, w) => { const l = w.given = givenOf(e, w.p); return l.length ? givenTxt(l, w.p) : ''; } },
@@ -504,7 +505,7 @@ buttons({
   oCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': '); const o = D.orders.find(x => x.id === id);
     await write('ocancel', { id, c: o?.client_id, s: o?.total, p: { reason: r }, old: S.was, ok: 'Buyurtma bekor qilindi' }, async () => { tmpOrder({ ...o, status: 'cancelled', cancel_reason: r }); closeSheet(); render(); await saved('orders', 'stock', 'debts'); render(); }); }),
   oOnway: (id, b) => busy(b, async () => { const o = D.orders.find(x => x.id === id);
-    await write('oonway', { id, c: o?.client_id, s: o?.total }, async (x, row) => { tmpOrder({ ...o, status: row?.status || 'onway' }); render(); await saved('orders', 'stock'); render(); }); }),
+    await write('oonway', { id, c: o?.client_id, s: o?.total, old: SEEN.orders.find(x => x.id === id) }, async (x, row) => { tmpOrder({ ...o, status: row?.status || 'onway' }); render(); await saved('orders', 'stock'); render(); }); }),
   dTab(id) { S.f.d.tab = id; render(); },
   dOpen: id => deliverSheet(id),
   dAllCash() { $('#pc').value = fmi(recalc()); for (const k of ['#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },

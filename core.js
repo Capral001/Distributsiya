@@ -1,5 +1,5 @@
 import CFG from './config.js';
-import { $, $$, esc, fm, fmi, amt, setSkew, today, dayRange, opts, RL, DIST, DEPOT, monthName, DEV, S, D, HAS, VER, M, VIEWS, A, LOAD, WRITE, READS, LATER, STAY, buttons, changing, tkNow, tkHm, tkDay, dFull } from './base.js';
+import { $, $$, esc, fm, fmi, amt, setSkew, today, addDays, dayRange, opts, RL, DIST, DEPOT, monthName, DEV, S, D, HAS, VER, M, VIEWS, A, LOAD, WRITE, READS, LATER, STAY, buttons, changing, tkNow, tkHm, tkDay, dFull } from './base.js';
 import { setRange } from './orders.js';
 import { wkHold, yqGps } from './routes.js';
 import { issWait } from './cash.js';
@@ -129,7 +129,7 @@ const km = (a, b) => { const r = Math.PI / 180, x = Math.sin((b[0] - a[0]) * r /
 const distM = (p, c) => Math.round(km([p.lat, p.lng], [+c.lat, +c.lng]) * 1000);
 const radius = () => D.settings.checkin_radius || 30;
 /* "41.31, 69.27", a Yandex link (lng,lat) or a Google link (lat,lng) -> [lat,lng]; null if empty, undefined if not readable */
-function parseLoc(s) { s = String(s || '').trim(); if (!s) return null; try { s = decodeURIComponent(s); } catch (e) { } const m = s.match(/(-?\d{1,3}\.\d{3,})\s*[,;\s]\s*(-?\d{1,3}\.\d{3,})/); if (!m) return undefined; let a = +m[1], b = +m[2]; if (a > 50 && b < 50) [a, b] = [b, a]; return a >= 37 && a <= 46 && b >= 55 && b <= 74 ? [Math.round(a * 1e6) / 1e6, Math.round(b * 1e6) / 1e6] : undefined; }
+function parseLoc(s) { s = String(s || '').trim(); if (!s) return null; try { s = decodeURIComponent(s); } catch (e) { } const m = s.match(/(-?\d{1,3}\.\d{3,})\s*[,;\s]\s*(-?\d{1,3}\.\d{3,})/) || s.match(/^(-?\d{1,3}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)$/); if (!m) return undefined; let a = +m[1], b = +m[2]; if (a > 50 && b < 50) [a, b] = [b, a]; return a >= 37 && a <= 46 && b >= 55 && b <= 74 ? [Math.round(a * 1e6) / 1e6, Math.round(b * 1e6) / 1e6] : undefined; }
 const ymap = p => `https://yandex.uz/maps/?pt=${p[1]},${p[0]}&z=17&l=map`;
 
 /* ---------- talking to the server ---------- */
@@ -213,6 +213,8 @@ function wStore(l) { l = wFit(l); WR.mem.clear(); try { localStorage.setItem(WKE
 const wKeep = e => { WR.gone.delete(e.id); wStore([...wAll().filter(x => x.id !== e.id), e]); };
 const wDrop = id => { wStore(wAll().filter(x => x.id !== id)); WR.gone.add(id); };
 const wGet = id => wAll().find(e => e.id === id);
+// a button of a page (there is no window whose opening would forget it): the page shows something else by now (old) than when it was pressed before — this press begins anew, with that
+const wFresh = (kind, old) => { const a = S.wr?.[kind]; if (a && old && a.seen !== wSig(WRITE[kind], old)) delete S.wr[kind]; };
 // this person's own only: on a shared phone nobody sees another's
 const wMine = f => S.me ? wAll().filter(e => e.u === S.me.id && f(e)) : [];
 // those that arrived after a lost answer, of today (Tashkent) only; e: { u, k, c, s, id, h } as above, t — when it was sent, at — when it was written
@@ -708,6 +710,23 @@ const fmq = n => Math.abs(+n % 1) > 1e-9 ? String(Math.round(+n * 100) / 100).re
 const fmBytes = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' KB' : b < 1073741824 ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB' : (b / 1073741824).toFixed(2).replace('.', ',') + ' GB';
 const isClosed = m => D.closed.has(m);
 const closedNote = m => isClosed(m) ? `<p class="note"><b>${monthName(m)} yopilgan.</b> Bu oyning yozuvlarini o'zgartirib bo'lmaydi${S.role === 'rahbar' ? `; kerak bo'lsa, <a href="#sozlama">Sozlamalar</a>da qayta oching` : ''}.</p>` : '';
+/* ---------- the day of a document of money or stock (0032) ----------
+   the base takes no day ahead, an older one than 3 days only from the owner, and none of a closed month: the field does not offer them, and says why
+   before anything is sent. was — the day the document has: left as it is, it may be as old as it is */
+const dayMin = () => isRahbar() ? '2000-01-01' : addDays(today(), -3), dayHint = () => isRahbar() ? '' : 'Bugun yoki 3 kungacha oldin. Undan eskisini rahbar yozadi';
+function dayBad(v, was = '') {
+  const m = [was, v].map(x => (x || '').slice(0, 7)).find(x => x && isClosed(x));
+  return m ? `${monthName(m)} yopilgan: bu oyning yozuvlarini o'zgartirib bo'lmaydi. Kerak bo'lsa, rahbar Sozlamalarda oyni qayta ochadi.`
+    : !/^2\d{3}-/.test(v || '') ? "Sanani to'g'ri yozing" : v === was ? '' : v > today() ? `Keyingi kun sanasi bilan yozib bo'lmaydi: bugun — ${dFull(today())}`
+    : v < dayMin() ? `Bu sana 3 kundan eski (${dFull(v)}): bunday hujjatni faqat rahbar yozadi` : '';
+}
+const dayFld = (id, was = '', off = false) => `<label class="fld"><span>Sana</span><input type="date" id="${id}" class="daf" value="${esc(was || today())}" data-was="${esc(was)}" min="${was && was < dayMin() ? was : dayMin()}" max="${was > today() ? was : today()}"${off ? ' disabled' : ''}><small role="status"${dayHint() && !off ? '' : ' hidden'}>${off ? '' : dayHint()}</small></label>`;
+function dayShow(i) { const e = dayBad(i.value, i.dataset.was), s = i.nextElementSibling; s.className = e ? 'red' : ''; s.textContent = e || dayHint(); s.hidden = !s.textContent; }
+// the day in the window; null — it may not be written, and it is said why. What was sent from this window already and never answered: the base says first whether it is there
+function dayOk(id) {
+  const i = $(id), was = i.dataset.was, v = i.value || (was ? '' : today()), e = v && Object.values(S.wr || {}).some(a => a.sent) ? '' : dayBad(v, was);
+  if (!e) return v; dayShow(i); toast(e, 1); return null;
+}
 // a ready file: saved with a link; on a phone it can also go straight to Telegram, mail or Files
 function fileSheet(blob, name) {
   if (S.file) URL.revokeObjectURL(S.file.url);
@@ -734,10 +753,10 @@ const NETN = { staff: 'xodimlar', products: 'mahsulotlar', clients: "do'konlar",
   orders: 'buyurtmalar', debts: 'qarzlar', pays: "to'lovlar", exps: 'xarajatlar', hands: 'topshirilgan pullar', cash: "qo'ldagi pul", stock: "ombor qoldig'i", receipts: 'kirimlar', costs: 'tannarxlar', rep: 'oy hisoboti', plan: 'reja', routes: 'marshrutlar',
   closed: 'yopilgan oylar', arch: 'arxiv hajmi', tg: 'Telegram ulanishlari', boxes: 'kassalar', boxrep: "kassa qoldig'i", moves: "pul ko'chirishlar", pnl: "o'tgan oy foydasi", sup: 'yetkazib beruvchilar', spays: "yetkazib beruvchi to'lovlari",
   woffs: 'hisobdan chiqarishlar', counts: 'sanoqlar', tasks: 'vazifalar', kpi: 'KPI', sal: 'ish haqi', reqs: "do'konlar xabarlari", shoptg: "do'konlar Telegrami", aging: 'qarz muddatlari', iss: 'kassa farqlari', eq: 'jihozlar', promo: 'aksiyalar',
-  wk: 'haftalik reja', watch: 'nazorat', alog: 'arxiv tarixi', chains: 'tarmoqlar', pins: 'borish vaqtlari', rpend: 'mashinadagi mollar', racc: 'qabul qilingan qaytarishlar', rstock: 'brak ombori', cols: 'inkassatsiya' };
+  wk: 'haftalik reja', watch: 'nazorat', alog: 'arxiv tarixi', chains: 'tarmoqlar', pins: 'borish vaqtlari', rpend: 'mashinadagi mollar', racc: 'qabul qilingan qaytarishlar', rstock: 'brak ombori', cols: 'inkassatsiya', fixes: 'tuzatishlar' };
 const netNames = l => { const n = [...new Set(l.map(k => NETN[k]).filter(Boolean))]; return n.slice(0, 2).join(', ') + (n.length > 2 ? ` va yana ${n.length - 2} ta` : ''); };
 // the lists the app opens and works without, as before their database update: the person is told, nothing stops
-const SOFT = new Set(['ref', 'opt', 'reasons', 'rets', 'rpend', 'racc', 'rstock', 'cols', 'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'hrep']);
+const SOFT = new Set(['ref', 'opt', 'reasons', 'rets', 'rpend', 'racc', 'rstock', 'cols', 'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'hrep', 'fixes']);
 // one list read once; gives back its error (never thrown) or null
 function readOne(k) {
   const n = ++NET.n, ep = NET.ep; NET.run.set(k, [n, Date.now()]);
@@ -816,7 +835,7 @@ async function netRetry(now) {
 // being written in, or something typed on the page is not saved yet
 const typed = i => i.matches('select') ? i.selectedIndex !== Math.max(0, [...i.options].findIndex(o => o.defaultSelected)) : /^(checkbox|radio)$/.test(i.type) ? i.checked !== i.defaultChecked : i.type !== 'search' && i.value !== i.defaultValue;
 // (what only chooses what the page shows — a date, a month, an agent — is not typing: drawn again, it keeps its choice)
-const FILT = /^(om_all|a_date|v_date|v_st|k_m|q_m|o_(from|to|fst|fag|fdr)|t_f(st|who)|eq_(w|st)|is_f(m|b|w2)|np_\w+|pr_d[12]|h_(from|to|ag|rs|sleep|icd)|c_(dist|cat|ag|day|st|fl))$/;
+const FILT = /^(om_all|a_date|v_date|v_st|k_m|q_m|o_(from|to|fst|fag|fdr)|t_f(st|who)|eq_(w|st)|is_f(m|b|w2)|np_\w+|pr_d[12]|h_(from|to|ag|rs|sleep|icd)|c_(dist|cat|ag|day|st|fl)|nz_d)$/;
 const netHold = () => { const f = $$('input, select, textarea', main).filter(i => !FILT.test(i.id)); return !sheet.hidden || wkHold() || f.includes(document.activeElement) || f.some(typed); };
 function netDraw() {
   if (!NET.on) return; clearTimeout(NET.lt); NET.lt = null;
@@ -826,7 +845,7 @@ function netDraw() {
 window.addEventListener('online', () => { netRetry(true); wCheck(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { netRetry(true); wCheck(true); } });
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'opt', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
-  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols'];
+  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols', 'fixes'];
 const pending = new Set(); let pTimer = null;
 // drawn again after a live update; on the weekly plan not while a day is being picked, the search typed or it saves:
 // then once that is done
@@ -856,12 +875,13 @@ function subscribe() {
       }
     });
   };
+  const fx = HAS.fix !== false ? ['fixes'] : [];   // what was changed in the documents (0032): its loader reads only while a page shows it
   mk('live', (on, ch) => {
     for (const t of ['clients', 'staff']) on(t, t, ...(isBoss() ? ['alog'] : []));   // a taking off brings its reason
     if (S.role === 'driver') on('orders', 'clients', ...(HAS.pin !== false ? ['pins'] : [])); // an order given to a driver brings its shop (and its time for the day) to him at once
     on('visits', 'visits', ...(HAS.kpi !== false ? ['kpi'] : []));
     on('orders', 'orders', 'debts', 'stock', 'rep', ...(HAS.task !== false ? ['kpi', 'sal'] : []), ...(HAS.aging !== false ? ['aging'] : []), ...(HAS.rep6 !== false ? ['hrep'] : [])); on('order_items', 'orders', 'debts', 'stock', 'rep');
-    on('payments', 'debts', 'pays', 'cash', 'rep', 'boxrep', ...(HAS.aging !== false ? ['aging'] : []), ...(HAS.rep6 !== false ? ['hrep'] : [])); on('handovers', 'hands', 'cash', 'boxrep'); on('expenses', 'exps', 'rep', 'boxrep', 'pnl', 'sal', ...(HAS.road !== false ? ['hrep'] : [])); on('plans', 'plan');
+    on('payments', 'debts', 'pays', 'cash', 'rep', 'boxrep', ...(HAS.aging !== false ? ['aging'] : []), ...(HAS.rep6 !== false ? ['hrep'] : [])); on('handovers', 'hands', 'cash', 'boxrep', ...fx); on('expenses', 'exps', 'rep', 'boxrep', 'pnl', 'sal', ...fx, ...(HAS.road !== false ? ['hrep'] : [])); on('plans', 'plan');
     on('routes', 'routes'); on('closed_months', 'closed'); on('tg_links', 'tg');
     on('receipts', 'receipts', 'stock', 'sup', 'costs', 'rep', 'pnl'); on('receipt_items', 'receipts', 'stock'); on('products', 'products', 'costs');
     if (isBoss()) ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'locations' }, p => {
@@ -877,7 +897,7 @@ function subscribe() {
     on('returns', 'rets', 'debts', 'stock', 'rep', ...(HAS.task !== false ? ['kpi', 'sal'] : []), ...(HAS.aging !== false ? ['aging'] : []), ...(HAS.rep6 !== false ? ['hrep'] : []), ...(HAS.qb !== false ? ['rpend', 'rstock'] : [])); on('return_items', 'rets', 'stock', ...(HAS.qb !== false ? ['rpend', 'rstock'] : [])); on('reasons', 'reasons');
     if (S.role === 'driver') on('returns', 'clients', ...(HAS.pin !== false ? ['pins'] : [])); // a return given to a driver brings its shop (and its time for the day) into the driver's list (and a week later takes it away)
   });
-  if (HAS.box !== false && isBoss()) mk('live-box', on => { on('cashboxes', 'boxes', 'boxrep'); on('cash_moves', 'moves', 'boxrep'); on('expense_categories', 'boxes'); });
+  if (HAS.box !== false && isBoss()) mk('live-box', on => { on('cashboxes', 'boxes', 'boxrep'); on('cash_moves', 'moves', 'boxrep', ...fx); on('expense_categories', 'boxes'); });
   if (HAS.shop !== false) mk('live-shop', on => { on('shop_requests', 'reqs'); });
   if (HAS.iss !== false && isBoss()) mk('live-iss', on => on('cash_issues', 'iss'));
   if (HAS.eq !== false) mk('live-eq', on => on('equipment', 'eq'));
@@ -892,7 +912,8 @@ function subscribe() {
   // an assignment reaches the driver (with its shop, its debt and its time for the day), its result the office (0022)
   if (HAS.col !== false && (isBoss() || S.role === 'driver')) mk('live-col', on => on('collections', 'cols', ...(S.role === 'driver' ? ['clients', 'debts', ...(HAS.pin !== false ? ['pins'] : [])] : [])));
   if (HAS.qb !== false && (isBoss() || S.role === 'driver')) mk('live-qb', on => { on('ret_accepts', 'rpend', 'racc', ...(isBoss() ? ['rstock', 'stock', 'rep', 'pnl'] : [])); if (isBoss()) on('ret_accept_items', 'rpend', 'racc', 'rstock', 'stock'); });
-  if (HAS.sup !== false && isBoss()) mk('live-sup', on => { on('suppliers', 'sup'); on('supplier_payments', 'sup', 'spays', 'boxrep'); on('write_offs', 'woffs', 'stock', 'rep', 'pnl'); on('stock_counts', 'counts', 'stock', 'rep', 'pnl'); });
+  if (HAS.fix !== false && isBoss()) mk('live-fix', on => on('debt_fixes', 'debts', 'aging', 'sup', 'fixes', ...(HAS.rep6 !== false ? ['hrep'] : [])));   // a correction of a debt
+  if (HAS.sup !== false && isBoss()) mk('live-sup', on => { on('suppliers', 'sup'); on('supplier_payments', 'sup', 'spays', 'boxrep', ...fx); on('write_offs', 'woffs', 'stock', 'rep', 'pnl'); on('stock_counts', 'counts', 'stock', 'rep', 'pnl'); });
 }
 
 /* ---------- start ---------- */
@@ -1104,6 +1125,7 @@ buttons({
 });
 changing({
   '#k_m': async t => { S.month = t.value; await load('pays', 'exps', 'hands', 'rep', 'plan', 'boxrep', 'moves', 'pnl', 'kpi', 'sal'); render(); },   // the month on screen: one for the money, the results and the salary
+  '.daf': t => dayShow(t),
 });
 
-export { wHalf, okDrop, sb, place, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, write, wAnswer, wMine, wAgo, wTold, wWhen, wSum, wItems, wWho, wDay, wSome, wSame, wPick, wSaw, wasIn, wCell, wCells, noDup, sameN, NOANS, toast, ask, openSheet, closeSheet, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, fileSheet, NET, newer, MO, TMP, load, readIn, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, SEEN, drawerClose, gpsLine, phRender, uploadPhoto };
+export { wHalf, okDrop, sb, place, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, write, wAnswer, wMine, wAgo, wTold, wWhen, wSum, wItems, wWho, wDay, wSome, wSame, wPick, wSaw, wasIn, wFresh, wCell, wCells, noDup, sameN, NOANS, toast, ask, openSheet, closeSheet, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, dayBad, dayFld, dayOk, fileSheet, NET, newer, MO, TMP, load, readIn, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, SEEN, drawerClose, gpsLine, phRender, uploadPhoto };

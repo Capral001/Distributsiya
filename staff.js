@@ -1,5 +1,5 @@
 import { $, esc, fm, fmi, amt, sum, ymd, today, tkDay, addDays, dFull, hm, tm, dayRange, opts, RL, monthName, monthSel, rate, S, D, HAS, rsn, M, VIEWS, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, isBoss, sName, cName, cAddr, hasLL, km, ymap, errText, noTbl, q, all, write, wPick, wSum, wWho, wDay, wSome, toast, ask, openSheet, closeSheet, shHead, busy, fillPhotos, lmap, pin, debtOf, isClosed, closedNote, MO, load, saved, ready, netDraw, render, SEEN } from './core.js';
+import { sb, isBoss, sName, cName, cAddr, hasLL, km, ymap, errText, noTbl, q, all, write, wPick, wSum, wWho, wDay, wSome, toast, ask, openSheet, closeSheet, shHead, busy, fillPhotos, lmap, pin, debtOf, isClosed, closedNote, wFresh, dayFld, dayOk, MO, load, saved, ready, netDraw, render, SEEN } from './core.js';
 import { vBadge, visitRow } from './orders.js';
 import { hasDepot, roadK } from './routes.js';
 import { onHand, delBtn, defBox, boxOpts, seeE, sumW } from './cash.js';
@@ -281,15 +281,15 @@ function salPaySheet(sid) {
   if (!ready(() => salPaySheet(sid), ['sal'], ['boxes'])) return;
   const r = D.sal.find(x => x.staff_id === sid), rest = r ? +r.total - +r.paid : 0;
   openSheet(`${shHead(`Ish haqi to'lash: ${sName(sid)}`)}<div class="sh-b"><p class="mut" style="margin:0">${monthName(S.month)} uchun · hisoblangan ${fm(r?.total || 0)}, to'langan ${fm(r?.paid || 0)} so'm</p>
-    <div class="row2"><label class="fld"><span>Summa, so'm</span><input id="spy_a" inputmode="numeric" value="${rest > 0.5 ? fmi(rest) : ''}"></label><label class="fld"><span>Sana</span><input type="date" id="spy_d" value="${today()}"></label></div>
+    <div class="row2"><label class="fld"><span>Summa, so'm</span><input id="spy_a" inputmode="numeric" value="${rest > 0.5 ? fmi(rest) : ''}"></label>${dayFld('spy_d')}</div>
     ${D.boxes.length ? `<label class="fld"><span>Qaysi kassadan</span><select id="spy_box">${boxOpts('', `${defBox('cash')?.name || 'Asosiy kassa'}`)}</select></label>` : ''}
     <label class="fld"><span>Izoh</span><input id="spy_n" placeholder="Masalan: avans"></label></div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="salPaySave" data-id="${esc(sid)}">To'lash</button></div>`);
 }
 async function salPaySave(sid, btn) {
   const a = amt($('#spy_a').value); if (!(a > 0)) return toast('Summani kiriting', 1);
-  const cat = D.ecats.find(c => /ish haqi/i.test(c.name))?.name || 'Ish haqi';
-  const p = { category: cat, amount: a, date: $('#spy_d').value || today(), staff_id: sid, salary_month: S.month, note: $('#spy_n').value.trim() || `${sName(sid)}: ${monthName(S.month)} ish haqi`, ...(D.boxes.length ? { cashbox_id: $('#spy_box').value || null } : {}) };
+  const cat = D.ecats.find(c => /ish haqi/i.test(c.name))?.name || 'Ish haqi', date = dayOk('#spy_d'); if (!date) return;
+  const p = { category: cat, amount: a, date, staff_id: sid, salary_month: S.month, note: $('#spy_n').value.trim() || `${sName(sid)}: ${monthName(S.month)} ish haqi`, ...(D.boxes.length ? { cashbox_id: $('#spy_box').value || null } : {}) };
   await busy(btn, () => write('salpay', { c: sid, s: a, p }, async () => {
     closeSheet(); toast(`To'landi: ${sName(sid)}, ${fm(a)} so'm`); await saved('sal', 'exps', 'boxrep', 'rep'); render(); }));
 }
@@ -375,7 +375,7 @@ buttons({
   tReopen: (id, b) => busy(b, () => write('taskst', { id, p: { status: 'open', done_at: null, done_note: null }, old: S.was, ok: 'Qayta ochildi' })),
   tDone: id => taskDoneSheet(id),
   tDoneSave: (id, b) => busy(b, () => write('taskdone', { id, p: { status: 'done', done_note: $('#td_note').value.trim() || null }, old: S.was, ok: 'Bajarildi deb belgilandi' })),
-  tUndo: (id, b) => busy(b, () => write('taskdone', { id, p: { status: 'open', done_note: null }, old: SEEN.tasks.find(x => x.id === id), ok: 'Bajarilmagan deb qaytarildi' })),
+  tUndo: (id, b) => busy(b, () => { const old = SEEN.tasks.find(x => x.id === id); wFresh('taskdone', old); return write('taskdone', { id, p: { status: 'open', done_note: null }, old, ok: 'Bajarilmagan deb qaytarildi' }); }),
   // salary
   salRule: id => salRuleSheet(id),
   salRuleSave: (id, b) => salRuleSave(id, b),

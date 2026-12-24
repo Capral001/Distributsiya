@@ -10,6 +10,7 @@ h2{font:600 22px/1.15 Spectral,Georgia,serif}
 h3{font-size:17px;font-weight:600}
 small,.mut{color:var(--mut)}small{font-size:13px}
 button,input,select,textarea{font:inherit;color:inherit}
+[hidden]{display:none!important}/* or any display below shows what the program has hidden */
 a{color:var(--acc)}
 header.top{background:var(--band);color:#fff;position:sticky;top:0;z-index:20}
 .tb{max-width:1240px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -186,7 +187,7 @@ tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 .hist div{display:grid;grid-template-columns:70px minmax(0,1fr) auto;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
 #ask{position:fixed;inset:0;z-index:60;background:rgba(10,12,30,.5);display:flex;align-items:center;justify-content:center;padding:16px}
 #ask>div{background:var(--bg);border-radius:16px;padding:20px;width:min(420px,100%);display:grid;gap:16px}
-#ask .r{display:flex;gap:10px;justify-content:flex-end}
+#ask .r{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}#ask .r .btn{white-space:normal;max-width:100%}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:70;display:grid;gap:8px;width:min(520px,calc(100% - 24px))}
 #toast div{background:var(--ink);color:var(--bg);border-radius:12px;padding:12px 16px;display:flex;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 8px 30px rgba(0,0,0,.25)}
 #toast div.e{background:var(--bad);color:#fff}
