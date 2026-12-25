@@ -1,7 +1,7 @@
 import { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, today, addDays, dFull, hm, tm, dayRange, opts, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
 import { sb, sheet, sbox, isBoss, isRahbar, sName, cName, noTbl, q, write, wSum, wItems, wDay, noDup, sameN, toast, errText, ask, openSheet, closeSheet, shHead, busy, wHalf, okDrop, fmq, dayFld, dayOk, NET, newer, load, readIn, netDraw, saved, ready, render } from './core.js';
 import { pShort, itemsOf, itemsHtml, readItems } from './orders.js';
-import { delBtn, defBox, boxOf, boxOpts, sumW, boxW, dfSum, fixHtml, fixFill, fixWhy, docFix, fixW } from './cash.js';
+import { delBtn, defBox, boxOf, boxOpts, sumW, boxW, dfSum, fixHtml, fixFill, fixWhy, docFix, fixW, boxAsk } from './cash.js';
 import { ACT_K } from './clients.js';
 // the goods taken back (0021): a quantity may have a fraction; grouped by shop, and the totals by product
 const qbTot = l => { const m = new Map(); for (const x of l) m.set(x.product_id, (m.get(x.product_id) || 0) + +x.qty); return m; };
@@ -216,8 +216,8 @@ async function spSave(sid, btn) {
   const date = dayOk('#sp_date'), old = S.was; if (!date) return;
   const p = { supplier_id: old ? $('#sp_sup').value : sid, amount: a, date, note: $('#sp_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#sp_box').value || null } : {}) };
   if (old) return docFix(btn, 'suppayfix', old.id, p, async () => { closeSheet(); toast("O'zgartirildi"); await saved('sup', 'spays', 'boxrep', 'fixes'); render(); });
-  await busy(btn, () => write('suppay', { c: sid, s: a, p }, async () => {
-    closeSheet(); toast(`To'lov saqlandi: ${supName(sid)}, ${fm(a)} so'm`); await saved('sup', 'spays', 'boxrep'); render(); }));
+  await busy(btn, async () => { if (await boxAsk('suppay', 'supplier_payments', p)) await write('suppay', { c: sid, s: a, p }, async () => {
+    closeSheet(); toast(`To'lov saqlandi: ${supName(sid)}, ${fm(a)} so'm`); await saved('sup', 'spays', 'boxrep'); render(); }); });
 }
 function recSheet() {
   if (!ready(recSheet, [], ['sup'])) return;
@@ -548,4 +548,4 @@ changing({
 });
 moneyFields('#pr_price, #pr_cost, #sp_amt');
 
-export { qbBy, drvCar, lowStock, supName, minT };
+export { qbBy, drvCar, lowStock, supName, minT, cent };

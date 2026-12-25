@@ -2,7 +2,7 @@ import { $, esc, fm, fmi, amt, sum, ymd, today, tkDay, addDays, dFull, hm, tm, d
 import { sb, isBoss, sName, cName, cAddr, hasLL, km, ymap, errText, noTbl, q, all, write, wPick, wSum, wWho, wDay, wSome, toast, ask, openSheet, closeSheet, shHead, busy, fillPhotos, lmap, pin, debtOf, isClosed, closedNote, wFresh, dayFld, dayOk, MO, load, saved, ready, netDraw, render, SEEN } from './core.js';
 import { vBadge, visitRow } from './orders.js';
 import { hasDepot, roadK } from './routes.js';
-import { onHand, delBtn, defBox, boxOpts, seeE, sumW } from './cash.js';
+import { onHand, delBtn, defBox, boxOpts, seeE, sumW, dfSum, openLeft, boxAsk } from './cash.js';
 
 /* office: visits by person and day */
 // distance moved by GPS, counted as on the server (track_km): GPS wobbles by tens of metres, so only a move of 40 m or
@@ -104,7 +104,7 @@ function archSheet(kind, id) {
   const st = kind === 'staff', x = st ? M.staff.get(id) : M.clients.get(id); if (!x) return;
   const w = [], shops = st ? D.clients.filter(c => c.active !== false && !c.merged_into && (c.agent_id === id || c.agent2_id === id || c.driver_id === id)).length : 0;
   if (!st && debtOf(id) > 0.5) w.push(`<p class="note" style="margin:0">Qarzi bor: <b>${fm(debtOf(id))}</b> so'm. Qarz o'chmaydi — «Qarzdor do'konlar»da qoladi, to'lovni olish mumkin.</p>`);
-  if (st && onHand(id) > 0.5) w.push(`<p class="red" style="margin:0">Qo'lida <b>${fm(onHand(id))}</b> so'm naqd bor: avval Kassa → «Qabul qildim». Shundan keyin arxivga olinadi.</p>`);
+  if (st && onHand(id) > 0.5) w.push(`<p class="red" style="margin:0">Qo'lida <b>${fm(onHand(id))}</b> so'm naqd bor: avval Kassa → «Qabul qildim».${openLeft(id) ? ` Shundan <b>${dfSum(openLeft(id))}</b> so'm — ochiq farq: olib kelmasa, rahbar «Farqlar»da «Yo'qolgan» deb yozadi.` : ''} Shundan keyin arxivga olinadi.</p>`);
   const open = st ? D.orders.filter(o => o.driver_id === id && ['new', 'confirmed', 'onway'].includes(o.status)).length : 0;
   if (open) w.push(`<p class="red" style="margin:0"><b>${fm(open)}</b> ta yetkazilmagan buyurtmasi bor: avval ularni boshqa dostavshikka bering (Buyurtmalar). Shundan keyin arxivga olinadi.</p>`);
   const rOpen = st ? (D.rets || []).filter(r => r.driver_id === id && r.status === 'new').length : 0;
@@ -290,8 +290,8 @@ async function salPaySave(sid, btn) {
   const a = amt($('#spy_a').value); if (!(a > 0)) return toast('Summani kiriting', 1);
   const cat = D.ecats.find(c => /ish haqi/i.test(c.name))?.name || 'Ish haqi', date = dayOk('#spy_d'); if (!date) return;
   const p = { category: cat, amount: a, date, staff_id: sid, salary_month: S.month, note: $('#spy_n').value.trim() || `${sName(sid)}: ${monthName(S.month)} ish haqi`, ...(D.boxes.length ? { cashbox_id: $('#spy_box').value || null } : {}) };
-  await busy(btn, () => write('salpay', { c: sid, s: a, p }, async () => {
-    closeSheet(); toast(`To'landi: ${sName(sid)}, ${fm(a)} so'm`); await saved('sal', 'exps', 'boxrep', 'rep'); render(); }));
+  await busy(btn, async () => { if (await boxAsk('salpay', 'expenses', p)) await write('salpay', { c: sid, s: a, p }, async () => {
+    closeSheet(); toast(`To'landi: ${sName(sid)}, ${fm(a)} so'm`); await saved('sal', 'exps', 'boxrep', 'rep'); render(); }); });
 }
 
 /* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */

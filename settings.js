@@ -3,7 +3,7 @@ import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, al
 import { chNorm } from './clients.js';
 import { badge, pShort, orderSheet } from './orders.js';
 import { pastOf } from './promos.js';
-import { boxName, IST, issDiff, issFine, fixBits, dfSum } from './cash.js';
+import { boxName, IST, issDiff, issFine, isBox, issWhere, issOf, moveWhy, fixBits, dfSum } from './cash.js';
 import { supName, minT } from './stock.js';
 /* reference lists: territories, shop categories, price types and their prices, reasons (office) */
 // key → table, its name in the app, its rows, the shops using a row (reasons are kept as text, so any can go)
@@ -16,6 +16,9 @@ const REF = {
   r_return: { tbl: 'reasons', kind: 'return', t: 'Qaytarish sababi', rows: () => D.reasons.filter(x => x.kind === 'return') },
   r_writeoff: { tbl: 'reasons', kind: 'writeoff', t: 'Hisobdan chiqarish sababi', rows: () => D.reasons.filter(x => x.kind === 'writeoff') },
   r_cash: { tbl: 'reasons', kind: 'cash', t: 'Kassa farqi sababi', rows: () => D.reasons.filter(x => x.kind === 'cash') },
+  r_hand: { tbl: 'reasons', kind: 'hand', t: 'Kam topshirish sababi', rows: () => D.reasons.filter(x => x.kind === 'hand') },
+  r_cout: { tbl: 'reasons', kind: 'cash_out', t: 'Pul olish sababi', rows: () => D.reasons.filter(x => x.kind === 'cash_out') },
+  r_cin: { tbl: 'reasons', kind: 'cash_in', t: 'Pul kiritish sababi', rows: () => D.reasons.filter(x => x.kind === 'cash_in') },
   exp_cats: { tbl: 'expense_categories', t: 'Xarajat turi', rows: () => D.ecats },
   boxes: { tbl: 'cashboxes', t: 'Kassa', rows: () => D.boxes },
   chains: { tbl: 'chains', t: 'Tarmoq', rows: () => D.chains, use: r => D.clients.filter(c => c.chain_id === r.id && !c.merged_into).length },
@@ -46,7 +49,7 @@ VIEWS.malumot = {
       <section class="sec"><h2>Narx turlari</h2><p class="sub">Har xil do'konlarga har xil narx: do'kon kartasida narx turini tanlaysiz (yoki «Mijozlar»da birdan ko'p do'konga). Narx turi yo'q do'kon asosiy narxni to'laydi.</p>${refList('price_types')}${priceGrid()}</section>
       ${HAS.chain ? `<section class="sec"><h2>Tarmoqlar</h2><p class="sub">Bir nechta filiali bor do'konlar (masalan, «Buka fitness»): do'kon kartasida tarmog'ini tanlaysiz. Har filialning qarzi, hisobi, mas'ul shaxsi va telefoni alohida; «Hisobotlar → Tarmoqlar»da — tarmoq bo'yicha jami va har filial.</p>${refList('chains')}</section>` : ''}
       <section class="sec"><h2>Sabablar</h2><p class="sub">Agent va dostavshik ro'yxatdan tanlaydi. Avval yozilganlar o'zgarmaydi: nomni o'zgartirsangiz, yangisi keyingi yozuvlarga qo'llanadi.</p>
-      <div class="grid2"><div><h3>Tashrif natijasi («Keldim»)</h3>${refList('r_visit')}</div><div><h3>Buyurtmani bekor qilish</h3>${refList('r_cancel')}</div><div><h3>Qaytarish sababi</h3>${refList('r_return')}</div>${HAS.sup ? `<div><h3>Hisobdan chiqarish sababi</h3>${refList('r_writeoff')}</div>` : ''}${HAS.iss ? `<div><h3>Kassa farqi sababi</h3>${refList('r_cash')}</div>` : ''}</div></section>
+      <div class="grid2"><div><h3>Tashrif natijasi («Keldim»)</h3>${refList('r_visit')}</div><div><h3>Buyurtmani bekor qilish</h3>${refList('r_cancel')}</div><div><h3>Qaytarish sababi</h3>${refList('r_return')}</div>${HAS.sup ? `<div><h3>Hisobdan chiqarish sababi</h3>${refList('r_writeoff')}</div>` : ''}${HAS.iss ? `<div><h3>Kassa farqi sababi</h3>${refList('r_cash')}</div>` : ''}${HAS.far ? `<div><h3>Kam topshirish sababi</h3>${refList('r_hand')}</div><div><h3>Kassadan pul olindi</h3>${refList('r_cout')}</div><div><h3>Kassaga pul kiritildi</h3>${refList('r_cin')}</div>` : ''}</div></section>
       ${D.boxes.length ? `<section class="sec"><h2>Pul</h2><p class="sub">Kassalar: pul turadigan joylar (naqd kassa, bank hisobi, Click, seyf). Xarajat turlari foyda hisobotida alohida qator bo'ladi; nomini o'zgartirsangiz, ochiq oylardagi xarajatlarda ham o'zgaradi.</p>
       <div class="grid2"><div><h3>Kassalar</h3>${refList('boxes')}</div><div><h3>Xarajat turlari</h3>${refList('exp_cats')}</div></div></section>` : ''}`;
   },
@@ -176,7 +179,7 @@ async function watchTick() {
   if (S.view === 'panel' && sheet.hidden && watchAlert() !== was) render();
 }
 const DOCN = { payments: "To'lov", expenses: 'Xarajat', handovers: 'Pul topshirish', cash_moves: "Kassalar o'rtasida o'tkazma", receipts: 'Kirim (ombor)',
-  supplier_payments: "Ta'minotchiga to'lov", write_offs: 'Hisobdan chiqarish', stock_counts: "Ombor sanog'i", cash_issues: 'Kassa farqi' };
+  supplier_payments: "Ta'minotchiga to'lov", write_offs: 'Hisobdan chiqarish', stock_counts: "Ombor sanog'i", cash_issues: 'Farq' };
 function docLine(r) {
   const d = r.doc || {}, bits = [];
   if (d.date) bits.push(dFull(d.date));
@@ -186,7 +189,9 @@ function docLine(r) {
   if (d.category) bits.push(d.category);
   if (d.method) bits.push(PM[d.method] || d.method);
   if (r.tbl === 'cash_moves') bits.push(`${d.from_id ? boxName(d.from_id) : 'tashqaridan'} → ${d.to_id ? boxName(d.to_id) : 'tashqariga'}`);
-  if (r.tbl === 'cash_issues') bits.push(`kutilgan ${fm(d.expected)}, sanalgan ${fm(d.actual)}`);
+  if (r.tbl === 'cash_issues') bits.push(issWhere(d), isBox(d) ? `kutilgan ${fm(d.expected)}, sanalgan ${fm(d.actual)}` : `topshirishi kerak edi ${fm(d.expected)}, topshirdi ${fm(d.actual)}`);
+  if (r.tbl === 'cash_moves' && d.reason_kind) bits.push(d.reason_kind);
+  if (r.tbl === 'handovers' && d.why_kind) bits.push(`kam topshirdi: ${d.why_kind}`);
   if (r.tbl === 'write_offs' && d.reason) bits.push(d.reason);
   if (r.tbl === 'receipts') bits.push(minT(d));
   if (d.note) bits.push(d.note);
@@ -203,13 +208,15 @@ function bkHtml() {
 }
 VIEWS.nazorat = {
   html() {
-    if (!$('#nz_ov')) Object.assign(OV, { open: false, l: null });   // the page is opened, not drawn again
+    if (!$('#nz_ov')) { Object.assign(OV, { open: false, l: null }); MVD.open = false; }   // the page is opened, not drawn again
     return `<div class="vh"><h1>Nazorat</h1></div>
       <section class="sec"><h2>Tungi tekshiruv</h2><p class="sub">Har kecha zaxira nusxadan keyin dastur o'zini o'zi tekshiradi: bir raqam turli yo'l bilan sanalganda teng chiqadimi, o'tgan oylar o'z-o'zidan o'zgarmadimi, bo'lishi mumkin bo'lmagan narsa (minus kassa, ikki marta yozilgan to'lov) yo'qmi. Natija ertalab Telegram'ingizga keladi va shu yerda turadi. Qizil — hisobda xato bo'lishi mumkin: xabarni dasturchiga yuboring. Sariq — ishda e'tibor kerak.</p><div id="nz_chk"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Zaxira nusxa</h2><div id="nz_bk">${bkHtml()}</div>
         <p class="sub">Nusxa har kecha 02:00 da GitHub'da (Distributsiya_zahira) olinadi va shu yerga xabar beradi. 36 soatdan eski bo'lsa, Panelda qizil ogohlantirish chiqadi: GitHub → Actions → «Kunlik zaxira»da xatoni ko'ring yoki «Run workflow» tugmasini bosing.</p></section>
       <section class="sec"><h2>Tuzatishlar</h2><p class="sub">Topshirilgan pul, xarajat, pul harakati yoki ta'minotchiga to'lov o'zgartirilganda, do'kon yoki ta'minotchi qarzi tuzatilganda, kirimdan mol qaytarilganda yoki kirim tuzatilganda shu yerda qoladi: kim, qachon, nima edi, nima bo'ldi, nega. Hech kim o'zgartira olmaydi.</p>
         <div class="tools"><label class="fld"><span>Kun</span><input type="date" id="nz_d" value="${esc(S.f.nz.d || today())}" max="${today()}"></label></div><div id="nz_fix"><p class="mut">Yuklanmoqda…</p></div></section>
+      <section class="sec"><h2>Pul olindi va kiritildi</h2><p class="sub">Yuqorida tanlangan kuni kassadan olingan va kassaga kiritilgan pul: kim, qachon, qancha, nega. Kassadan kassaga o'tkazilgani va sanoqdagi farqlar («Farqlar»da) kirmaydi. Ro'yxat faqat ochilganda o'qiladi.</p>
+        <details class="pctl" id="nz_mv"${MVD.open ? ' open' : ''}><summary>Ro'yxat</summary><div id="nz_mvl"><p class="mut">Yuklanmoqda…</p></div></details></section>
       <section class="sec"><h2>O'chirilgan yozuvlar</h2><p class="sub">To'lov, xarajat, pul topshirish, kassa va ombor hujjatlari o'chirilganda shu yerda butunligicha qoladi: kim, qachon, nimani, nega. Hech kim o'zgartira olmaydi.</p><div id="nz_del"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Arxiv tarixi</h2><p class="sub">Do'kon yoki xodim arxivga olinganda va qaytarilganda: kim, qachon, nega. Hech kim o'zgartira olmaydi.</p>${alogHtml()}</section>
       <section class="sec"><h2>Rasmsiz yetkazilganlar</h2><p class="sub">Ofis yetkazishni dostavshikning rasmisiz yopsa, sababi bilan shu yerda turadi (oxirgi 60 kun). Dostavshik rasm olishi majburiy: bu yerda ko'p bo'lsa, sababini so'rang.</p><div id="nz_np"><p class="mut">Yuklanmoqda…</p></div></section>
@@ -220,6 +227,7 @@ VIEWS.nazorat = {
   async after() {
     load('watch').then(() => { const k = $('#nz_bk'); if (k) k.innerHTML = bkHtml(); }, () => { });
     chkFill(); npFill(); fixDay();
+    const mv = $('#nz_mv'); mv.ontoggle = () => { if (mv.open === MVD.open) return; MVD.open = mv.open; mvFill(); }; mvFill();
     const ov = $('#nz_ov'); ov.ontoggle = () => { if (ov.open === OV.open) return; OV.open = ov.open; if (ov.open) ovFill(); };   // (drawn again by itself, it stays open and is not read again)
     const [dl, er] = await Promise.all([q(sb.from('deleted_docs').select('*').order('at', { ascending: false }).limit(300)).catch(e => e),
       q(sb.from('app_errors').select('*').order('last_at', { ascending: false }).limit(200)).catch(e => e)]);
@@ -233,6 +241,19 @@ VIEWS.nazorat = {
           <td><span style="word-break:break-word">${esc(r.msg)}</span>${r.stack ? `<details><summary class="mut">batafsil</summary><pre style="white-space:pre-wrap;font-size:11px;margin:4px 0 0">${esc(r.stack)}</pre></details>` : ''}</td><td class="n">${r.n}</td></tr>`).join('')}</tbody></table></div>`;
   },
 };
+
+// money taken out of the boxes and put in on the day chosen above (0035): read only while this part is open
+const MVD = { open: false, n: 0 };
+async function mvFill() {
+  if (!MVD.open) return; const n = ++MVD.n, d = S.f.nz.d || today(), [t1, t2] = dayRange(d);
+  let l; try { l = (await all(() => sb.from('cash_moves').select('*').gte('created_at', t1).lt('created_at', t2).order('created_at').order('id'))).filter(x => (!x.from_id || !x.to_id) && !issOf(x.id)).reverse(); } catch (e) { l = e; }
+  const el = $('#nz_mvl'); if (!el || n !== MVD.n) return;   // (asked again meanwhile: the later answer stands)
+  if (l instanceof Error) return void (el.innerHTML = `<p class="red">${esc(errText(l))}</p>`);
+  const t = out => sum(l.filter(x => !x.to_id === out), x => +x.amount);
+  el.innerHTML = !l.length ? `<p class="empty">${dFull(d)}: kassadan pul olinmagan va kiritilmagan</p>` : `<p class="sumline"><span>${dFull(d)}</span><span>Olindi: <b>${dfSum(t(true))}</b></span><span>Kiritildi: <b>${dfSum(t(false))}</b></span></p>
+    <div class="scroll"><table class="stack"><thead><tr><th>Soat</th><th>Kim</th><th>Nima</th><th class="n">Summa</th><th>Sababi</th></tr></thead><tbody>
+    ${l.map(x => `<tr><td>${tkHm(x.created_at)}</td><td>${x.created_by ? esc(sName(x.created_by)) : 'SQL Editor'}</td><td><b>${x.to_id ? 'Kiritildi' : 'Olindi'}</b>: ${esc(boxName(x.to_id || x.from_id))}${x.date === d ? '' : `<br><small class="mut">${dFull(x.date)} sanasi bilan</small>`}</td><td class="n"><b class="${x.to_id ? '' : 'red'}">${x.to_id ? '+' : '−'}${dfSum(x.amount)}</b></td><td>${moveWhy(x) || '<span class="mut">yozilmagan</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+}
 
 // the documents of money and the debts corrected on one day (0032): read only here, when the owner opens the page or chooses a day
 S.f.nz = { d: '' };
@@ -443,9 +464,9 @@ buttons({
     const mi = D.iss.filter(x => x.date.startsWith(m)), w = mi.filter(x => x.status !== 'resolved'), r = w.filter(x => x.status === 'new').length;
     const sh = sum(mi.filter(x => issDiff(x) < 0), x => -issDiff(x)), ov = sum(mi.filter(x => issDiff(x) > 0), x => issDiff(x)), fines = sum(mi, issFine);
     const line = x => { const d = issDiff(x), who = [x.driver_id && sName(x.driver_id), x.agent_id && sName(x.agent_id), x.taker_id && 'qabul qildi ' + sName(x.taker_id)].filter(Boolean).join(', ');
-      return `• ${dFull(x.date)}, ${boxName(x.cashbox_id)}: ${d < 0 ? 'kamomad' : 'ortiqcha'} ${fm(Math.abs(d))}${who ? ' — ' + who : ''} (${IST[x.status][1].toLowerCase()}${issFine(x) ? `, jarima ${fm(issFine(x))} — ${sName(x.fine_staff)}` : ''})`; };
+      return `• ${dFull(x.date)}, ${issWhere(x)}: ${!d ? 'pul olib kelingan' : `${d > 0 ? 'ortiqcha' : isBox(x) ? 'kamomad' : x.lost_id ? "yo'qolgan" : 'hali yetishmaydi'} ${fm(Math.abs(d))}`}${who ? ' — ' + who : ''} (${IST[x.status][1].toLowerCase()}${issFine(x) ? `, jarima ${fm(issFine(x))} — ${sName(x.fine_staff)}` : ''})`; };
     const top = [...mi].sort((a, b) => issDiff(a) - issDiff(b)).slice(0, 8);
-    const iw = mi.length ? `\n\nKassa farqlari, ${monthName(m)}: kamomad ${fm(sh)} so'm, ortiqcha ${fm(ov)} so'm${fines ? `, jarimalar ${fm(fines)} so'm` : ''}.\n${top.map(line).join('\n')}${mi.length > top.length ? `\n… yana ${mi.length - top.length} ta — «Kassa farqlari»da` : ''}${w.length ? `\nDiqqat: ${w.length} ta farq hal qilinmagan (${r} qizil, ${w.length - r} sariq). Yopilgandan keyin ham sabab, jarima va «hal qilindi» yoziladi.` : ''}` : '';
+    const iw = mi.length ? `\n\nFarqlar, ${monthName(m)}: kamomad ${fm(sh)} so'm, ortiqcha ${fm(ov)} so'm${fines ? `, jarimalar ${fm(fines)} so'm` : ''}.\n${top.map(line).join('\n')}${mi.length > top.length ? `\n… yana ${mi.length - top.length} ta — «Farqlar»da` : ''}${w.length ? `\nDiqqat: ${w.length} ta farq hal qilinmagan (${r} qizil, ${w.length - r} sariq). Yopilgandan keyin ham sabab, jarima va «hal qilindi» yoziladi.` : ''}` : '';
     if (!(await ask(`${monthName(m)} yopilsinmi? Shundan keyin bu oyning buyurtma, to'lov, xarajat, kirim va tashriflarini hech kim o'zgartira olmaydi, orqa sana bilan yozuv ham qo'shib bo'lmaydi. Kerak bo'lsa, oyni qayta ochishingiz mumkin.${iw}`))) return;
     await write('mclose', { id: m }, async (x, r, was) => { if (!was) toast(`${monthName(m)} yopildi`); await saved('closed'); await archFill(true); }); }),
   arOpen: (m, b) => busy(b, async () => { const old = SEEN.arch?.months.find(r => r.month === m);
@@ -502,7 +523,7 @@ buttons({
   tgsDel: (id, b) => busy(b, async () => { const cid = S.tgs?.cid; if (!(await ask("Bu odam do'kon botidan uzilsinmi?"))) return; await write('tgsdel', { id, c: cid }, async (x, y, was) => { if (!was) toast('Uzildi'); await saved('shoptg'); if (cid) tgShopSheet(cid); }); }),
 });
 changing({
-  '#nz_d': t => { S.f.nz.d = t.value; fixDay(); },
+  '#nz_d': t => { S.f.nz.d = t.value; fixDay(); mvFill(); },
 });
 loaders({
   // closed months are read-only; sizes and per-month counts only for the owner, and only on the Settings screen

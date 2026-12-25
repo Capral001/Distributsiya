@@ -38,7 +38,7 @@ const NPR = ['Dostavshikning telefoni ishlamadi', 'Dostavshik rasm ololmadi (kam
 // the reason sent: the one picked, or «Boshqa: » and the words typed for it ('' = no reason yet)
 const npOf = (s, x) => s === 'Boshqa' ? (x ? 'Boshqa: ' + x : '') : s;
 const RSN0 = { visit: VR, cancel: ["Do'kon yopiq", 'Mijoz rad etdi', "Pul yo'q", 'Mahsulot yetmadi', 'Manzil topilmadi', 'Boshqa'], return: ["Muddati o'tgan", 'Shikastlangan', 'Sifatsiz', 'Sotilmadi', "Noto'g'ri mahsulot", 'Boshqa'],
-  cash: ['Sanashda xato', "Qaytim noto'g'ri berilgan", "To'lov yozilmagan", 'Xarajat yozilmagan', "Pul yo'qolgan", 'Soxta pul', 'Boshqa'],
+  cash: ['Sanashda xato', "Qaytim noto'g'ri berilgan", "To'lov yozilmagan", 'Xarajat yozilmagan', "Pul yo'qolgan", 'Soxta pul', 'Boshqa'], hand: ['Boshqa'], cash_in: ['Boshqa'], cash_out: ['Boshqa'],   // (the lists of 0035: a name that is not in the base's list is refused there, «Boshqa» with words never)
   arch_client: ["Do'kon yopildi", "Ko'chib ketdi", 'Takror (ikkinchi karta)', 'Biz bilan ishlamaydi', 'Boshqa'], arch_staff: ['Ishdan ketdi', 'Vaqtincha ishlamaydi', 'Boshqa'] };
 const RST = { new: 'Kutilmoqda', done: 'Olindi', cancelled: 'Bekor qilingan' }, RK = { return: 'Qaytarish', exchange: 'Almashtirish' };
 const DIST = ['Bektemir', 'Chilonzor', 'Mirobod', "Mirzo Ulug'bek", 'Olmazor', 'Sergeli', 'Shayxontohur', 'Uchtepa', 'Yakkasaroy', 'Yangihayot', 'Yashnobod', 'Yunusobod', 'Toshkent viloyati'];
@@ -76,7 +76,7 @@ const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends, and stands at the bottom of the menu
-const VER = 'dist-v42';
+const VER = 'dist-v43';
 const NOREP = { sales: 0, n: 0, gross: null, exp: null, days: {}, prod: {}, ag: {}, ap: {}, pay: { cash: 0, transfer: 0, click: 0 }, paydays: {}, ret: 0, retn: 0, ret_ag: {} };
 const rsn = k => { const l = D.reasons.filter(r => r.kind === k && r.active).map(r => r.name); return l.length ? l : RSN0[k]; };
 D.rep = NOREP;

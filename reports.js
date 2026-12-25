@@ -2,7 +2,7 @@ import { esc, fm, sum, pad, today, addDays, dFull, hm, tm, opts, PM, monthName, 
 import { sb, sheet, isBoss, sName, cName, ptOf, noTbl, q, all, busy, debtOf, staffBy, fmq, isClosed, fileSheet, NET, newer, load, render, drawerClose } from './core.js';
 import { ST, pShort, itemsOf } from './orders.js';
 import { kmTxt, roadK } from './routes.js';
-import { colStT, colPlaceT, colNoGps, boxName, IST, issDiff, issFine, issRk, pingPut } from './cash.js';
+import { colStT, colPlaceT, colNoGps, boxName, IST, TUR, issTur, isBox, issRaw, issDiff, issFine, issRk, pingPut } from './cash.js';
 import { qbBy, supName, minT } from './stock.js';
 import { EQS, eqWhere } from './equip.js';
 import { pctS, prTables } from './promos.js';
@@ -32,7 +32,7 @@ const abc = (l, k = 's') => { const t = sum(l, x => x[k]) || 1; let c = 0; retur
 const pc1 = v => (v * 100).toFixed(1) + '%';
 const H_TABS0 = [['prod', 'Mahsulotlar'], ['agent', 'Agentlar'], ['client', "Do'konlar (ABC)"], ['area', 'Hududlar'], ['day', 'Kunlar'], ['cmp', 'Solishtirish'], ['rfm', "RFM (do'kon segmentlari)"],
   ['turn', "Do'konlar aylanmasi"], ['chain', 'Tarmoqlar'], ['debt', 'Qarzlar yoshi'], ['sleep', "Uxlab qolgan do'konlar"], ['ret', 'Qaytarishlar'], ['rq', 'Qaytgan mollar'], ['refuse', 'Buyurtmasiz tashriflar'], ['driver', 'Dostavshiklar'], ['ink', 'Inkassatsiya'], ['road', "Yo'l va yoqilg'i"],
-  ['move', 'Ombor harakati'], ['sup', 'Yetkazib beruvchilar'], ['equip', 'Jihozlar'], ['eff', 'Aksiya samarasi'], ['bonus', 'Aksiya va bonuslar'], ['perm', 'Ruxsat bilan berilganlar'], ['farq', 'Kassa farqlari']];
+  ['move', 'Ombor harakati'], ['sup', 'Yetkazib beruvchilar'], ['equip', 'Jihozlar'], ['eff', 'Aksiya samarasi'], ['bonus', 'Aksiya va bonuslar'], ['perm', 'Ruxsat bilan berilganlar'], ['farq', 'Farqlar']];
 // tabs that need a database update show once it is run: cash differences (0008), the rest (0009)
 const H_NEED = { chain: 'chain', farq: 'iss', turn: 'eq', refuse: 'eq', driver: 'eq', move: 'eq', sup: 'eq', equip: 'eq', bonus: 'promo', perm: 'promo', eff: 'promo', road: 'road', rq: 'qb', ink: 'col' };
 const hTabSet = id => { const f = S.f.h; if ((f.tab === 'refuse') !== (id === 'refuse')) f.ag = ''; f.tab = id; };
@@ -47,9 +47,9 @@ function hPrevP(f) {
   if (f.to > t && f.from <= t) r[1] = addDays(r[0], Math.round((new Date(t) - new Date(f.from)) / 864e5));
   return r;
 }
-// a cash difference as a row of a table, for the reports and the month's Excel file
-const ISS_H = ['Sana', 'Holat', 'Kassa', "Kerak edi, so'm", "Chiqdi, so'm", "Farq, so'm", 'Dostavshik', 'Agent', 'Kassani qabul qildi', 'Sabab', 'Sabab haqida', "Jarima, so'm", 'Jarima kimga', 'Jarima izohi'];
-const issRow = x => [dFull(x.date), IST[x.status][1], boxName(x.cashbox_id), +x.expected, +x.actual, issDiff(x), x.driver_id ? sName(x.driver_id) : '', x.agent_id ? sName(x.agent_id) : '',
+// a difference as a row of a table, for the reports and the month's Excel file. What is missing now of a handover's one is not what its first document says: columns of their own
+const ISS_H = ['Sana', 'Holat', 'Turi', 'Kassa', "Kerak edi, so'm", "Chiqdi, so'm", "Farq, so'm", "Hali yetishmaydi, so'm", "Yo'qolgan, so'm", 'Dostavshik', 'Agent', 'Kassani qabul qildi', 'Sabab', 'Sabab haqida', "Jarima, so'm", 'Jarima kimga', 'Jarima izohi'];
+const issRow = x => [dFull(x.date), IST[x.status][1], TUR[issTur(x)] || 'Farq', isBox(x) ? boxName(x.cashbox_id) : '', +x.expected, +x.actual, issRaw(x), +x.left_sum || '', +x.lost_sum || '', x.driver_id ? sName(x.driver_id) : '', x.agent_id ? sName(x.agent_id) : '',
   x.taker_id ? sName(x.taker_id) : '', issRk(x) || 'yozilmagan', x.reason || '', issFine(x) || '', x.fine && x.fine_staff ? sName(x.fine_staff) : '', x.fine ? x.fine_note || '' : ''];
 /* ---------- short conclusions over each report: what to look at first ---------- */
 // growth as "+12.3%" ("yangi" when there was nothing before)
@@ -349,9 +349,9 @@ function hTables() {
   if (HAS.road && RD.data && RD.k === rdKey()) { const E = rdTables(); for (const [k] of RDV) out['road_' + k] = E[k]; out.road = E[f.rk] || E.dr; }
   if (HAS.qb && QR.data && QR.k === rdKey()) { const E = qrTables(); for (const [k] of QRV) out['rq_' + k] = E[k]; out.rq = E[f.qv] || E.prod; }
   if (HAS.col && IC.data && IC.k === rdKey()) out.ink = icTable();
-  if (HAS.iss) out.farq = ['Kassa farqlari', ISS_H, D.iss.filter(x => x.date >= f.from && x.date <= f.to).map(x => Object.assign(issRow(x), { cls: 'iss-' + x.status, id: x.id }))];
-  if (out.farq) { const l = out.farq[2], sh = sum(l.filter(r => r[5] < 0), r => -r[5]), open = l.filter(r => r.cls !== 'iss-resolved').length;
-    out.farq.x = !l.length ? [['ok', "Shu davrda kassa farqi yo'q."]] : [[sh > 0.5 ? 'warn' : '', `${l.length} ta farq, kamomad jami ${fm(sh)} so'm.`], [open ? 'bad' : 'ok', open ? `${open} tasi hali hal qilinmagan.` : 'Hammasi hal qilingan.']]; }
+  if (HAS.iss) out.farq = ['Farqlar', ISS_H, D.iss.filter(x => x.date >= f.from && x.date <= f.to).map(x => Object.assign(issRow(x), { cls: 'iss-' + x.status, id: x.id, d: issDiff(x), f: issFine(x) }))];
+  if (out.farq) { const l = out.farq[2], sh = sum(l.filter(r => r.d < 0), r => -r.d), open = l.filter(r => r.cls !== 'iss-resolved').length;
+    out.farq.x = !l.length ? [['ok', "Shu davrda farq yo'q."]] : [[sh > 0.5 ? 'warn' : '', `${l.length} ta farq, kamomad jami ${fm(sh)} so'm.`], [open ? 'bad' : 'ok', open ? `${open} tasi hali hal qilinmagan.` : 'Hammasi hal qilingan.']]; }
   return out;
 }
 
@@ -706,8 +706,8 @@ VIEWS.hisobot = {
       : f.tab === 'sup' ? sl([['Olingan mol', sum(cur[2], r => r[2])], ["To'langan", sum(cur[2], r => r[3])], ...fxs(4), ['Qarzimiz', sum(cur[2], r => r[5]), 'red']]) : '';
     const fwait = T.farq ? T.farq[2].filter(r => r.cls === 'iss-new' || (S.role === 'rahbar' && r.cls === 'iss-explained')).length : 0;
     const fq = f.tab === 'farq' && cur, ISB = { Qizil: 'bad', Sariq: 'warn', Yashil: 'ok' }, fn = c => fq ? cur[2].filter(r => r[1] === c).length : 0;
-    const fsum = fq ? `<p class="sumline"><span>Kamomad: <b class="red">${fm(sum(cur[2].filter(r => r[5] < 0), r => -r[5]))}</b></span><span>Ortiqcha: <b>${fm(sum(cur[2].filter(r => r[5] > 0), r => r[5]))}</b></span>
-      <span>Qizil: <b class="${fn('Qizil') ? 'red' : ''}">${fn('Qizil')}</b></span><span>Sariq: <b>${fn('Sariq')}</b></span><span>Yashil: <b>${fn('Yashil')}</b></span><span>Jarimalar: <b>${fm(sum(cur[2], r => r[11]))}</b></span></p>` : '';
+    const fsum = fq ? `<p class="sumline"><span>Kamomad: <b class="red">${fm(sum(cur[2].filter(r => r.d < 0), r => -r.d))}</b></span><span>Ortiqcha: <b>${fm(sum(cur[2].filter(r => r.d > 0), r => r.d))}</b></span>
+      <span>Qizil: <b class="${fn('Qizil') ? 'red' : ''}">${fn('Qizil')}</b></span><span>Sariq: <b>${fn('Sariq')}</b></span><span>Yashil: <b>${fn('Yashil')}</b></span><span>Jarimalar: <b>${fm(sum(cur[2], r => r.f))}</b></span></p>` : '';
     return `<div class="vh"><h1>Hisobotlar</h1><button class="btn" data-a="hRe" title="Serverdan qayta olish">Yangilash</button><button class="btn" data-a="hXls">Excel</button></div>
       ${period ? `<div class="tools"><div class="seg" role="group" aria-label="Davr">${H_PER.map(([k, t]) => `<button data-a="hPer" data-id="${k}" class="${f.r === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <label class="fld"><span>Dan</span><input type="date" id="h_from" value="${esc(f.from)}"></label><label class="fld"><span>Gacha</span><input type="date" id="h_to" value="${esc(f.to)}"></label></div>` : ''}
@@ -731,7 +731,7 @@ VIEWS.hisobot = {
       move: "Davr boshidagi qoldiq + kirimlar − chiqimlar = davr oxiridagi qoldiq, har mahsulot bo'yicha (sotilgan — yetkazilgan va yo'ldagi buyurtmalar).",
       sup: "Har yetkazib beruvchi: davr boshidagi qarzimiz + olingan mol − to'langan ± tuzatildi (rahbar tuzatgan). Qatorni bosing — solishtirma dalolatnoma.",
       eff: "Shu davr oldingi davr bilan (xuddi «Solishtirish»dagidek; bugundan keyingi kunlar hisobga kirmaydi, oldingi davr ham shuncha kunga qisqaradi). Aksiyali buyurtma — bonus yoki chegirma berilgani. Aksiya xarajati — bonus tannarxi + chegirma. «Aksiya olgan do'konlar o'sishi» — ikkala davrda ham mol olgan do'konlardan shu davrda aksiya olganlari savdosi qanchaga o'zgargani, «olmaganlar» — qolganlariniki. Farqi ularning oldingi savdosiga ko'paytirilsa — taxminiy qo'shimcha savdo (taxminiy: mavsum, yangi mahsulot va boshqa sabablar ham ta'sir qiladi). Qarz — do'konlar qarzi yig'indisi (oldindan to'laganlar qarzni kamaytirmaydi, avans alohida). Undirish muddati — o'rtacha qarz ÷ kunlik savdo: do'konlar necha kunlik savdoni qarz qilib turgani; oshsa — pul sekinroq qaytmoqda. To'lash — davr buyurtmalari summasining qancha qismi to'langan va to'liq to'langanlari o'rtacha necha kunda (to'lov va qaytarish eng eski qarzni yopadi). Shu davr bugungi holatda, oldingi davr esa o'zining boshidan shuncha kun o'tgandagi holatda olinadi — ikkala davr buyurtmalari bir xil «yoshda» solishtiriladi. Aksiyali va boshqa buyurtmalarni solishtiring. Agent, supervayzer va hudud — do'konning hozirgi agenti va hududi bo'yicha. «Jami» qatoridagi foiz va kunlar qatorlar yig'indisi emas, hammasi bo'yicha qayta hisoblanadi. Mahsulotlarda solishtirish — shu mahsulotni ikkala davrda ham olgan do'konlar ichida, shu mahsulot bor aksiyali buyurtma olganlari va qolganlari.",
-      equip: "Do'konlardagi va ombordagi jihozlar, bugungi holat. Qatorni bosing — jihoz kartasi va tarixi.", farq: "Shu davrdagi kassa farqlari. Qatorni bosing — ko'rish va o'zgartirish (o'zgartirish va jarima — rahbar). Qizil — sababi yozilmagan, sariq — rahbar tekshiruvini kutmoqda, yashil — hal qilingan. Statistika: «Kassa farqlari» bo'limida." }[f.tab] || ''}</p>`;
+      equip: "Do'konlardagi va ombordagi jihozlar, bugungi holat. Qatorni bosing — jihoz kartasi va tarixi.", farq: "Shu davrdagi farqlar: kassani sanaganda va pul topshirishda. «Farq» — hujjatdagi farq, «Hali yetishmaydi» — shundan hozir ham olib kelinmagani, «Yo'qolgan» — rahbar foydadan ayirgani; yuqoridagi «Kamomad»ga keyin olib kelingan pul kirmaydi. Qatorni bosing — ko'rish va o'zgartirish (o'zgartirish va jarima — rahbar). Qizil — sababi yozilmagan, sariq — rahbar tekshiruvini kutmoqda, yashil — hal qilingan. Statistika: «Farqlar» bo'limida." }[f.tab] || ''}</p>`;
   },
 };
 async function hXls(btn) {
@@ -934,8 +934,9 @@ async function monthBook(m) {
   sheets.push({ name: 'Agentlar', rows: [['Agent', "Reja, so'm", "Savdo, so'm", "Qaytarishlar, so'm", "Sof savdo, so'm", 'Bajarilish (sof savdo), %', 'Buyurtmalar', 'AKB (mijozlar)'],
     ...agIds.map(id => { const g = F.ag[id] || { n: 0, s: 0, akb: 0 }, t = +plan?.agents?.[id] || 0, rt = +F.ret_ag?.[id] || 0; return [id === '-' ? 'Ofis (agentsiz)' : sName(id), t || '', R(+g.s), R(rt), R(+g.s - rt), t ? R((+g.s - rt) / t * 100) : '', +g.n, +g.akb]; })] });
   const drIds = [...new Set([...staffBy('driver').map(d => d.id), ...done.map(o => o.driver_id).filter(Boolean)])];
-  sheets.push({ name: 'Dostavshiklar', rows: [['Dostavshik', 'Yetkazgan buyurtmalar', "Summa, so'm", "Naqd olgan, so'm", "Topshirgan, so'm"],
-    ...drIds.map(id => { const os = done.filter(o => o.driver_id === id); return [sName(id), os.length, S1(os, o => o.total), S1(pays.filter(p => p.staff_id === id && p.method === 'cash'), p => p.amount), S1(hands.filter(h => h.staff_id === id), h => h.amount)]; })] });
+  const lost = hands.some(h => h.lost);   // written off by the owner: it is among what left his hands, though nobody took it
+  sheets.push({ name: 'Dostavshiklar', rows: [['Dostavshik', 'Yetkazgan buyurtmalar', "Summa, so'm", "Naqd olgan, so'm", "Topshirgan, so'm", ...(lost ? ["Yo'qolgan (foydadan ayrilgan), so'm"] : [])],
+    ...drIds.map(id => { const os = done.filter(o => o.driver_id === id); return [sName(id), os.length, S1(os, o => o.total), S1(pays.filter(p => p.staff_id === id && p.method === 'cash'), p => p.amount), S1(hands.filter(h => h.staff_id === id && !h.lost), h => h.amount), ...(lost ? [S1(hands.filter(h => h.staff_id === id && h.lost), h => h.amount) || ''] : [])]; })] });
   const bq = o => sum(itemsOf(o), i => i.bonus || 0);
   sheets.push({ name: 'Buyurtmalar', rows: [['№', 'Sana', 'Mijoz', 'Tuman', 'Agent', 'Dostavshik', 'Holat', "Summa, so'm", ...P.map(p => p.short || p.name), 'Bonus (bepul)', 'Yetkazilgan', 'Izoh'],
     ...orders.map(o => [o.no, dFull(o.date), cl(o.client_id).name || '—', cl(o.client_id).district || '', o.agent_id ? sName(o.agent_id) : 'Ofis', o.driver_id ? sName(o.driver_id) : '', ST[o.status] || o.status, R(+o.total), ...P.map(p => pq(o, p.id) || ''), bq(o) || '', o.delivered_at ? tm(o.delivered_at) : '', [o.note, o.manual && `Ruxsat bilan${+o.disc_pct ? ': ' + pctS(o.disc_pct) + '% chegirma' : ''}${o.manual_note ? ' (' + o.manual_note + ')' : ''}`, o.cancel_reason && 'Bekor qilish sababi: ' + o.cancel_reason].filter(Boolean).join(' · ')]),
@@ -943,12 +944,12 @@ async function monthBook(m) {
   sheets.push({ name: "To'lovlar", rows: [['Sana', 'Vaqt', 'Mijoz', 'Usul', 'Kim qabul qildi', "Summa, so'm", 'Izoh'],
     ...pays.map(p => [dFull(p.date), hm(p.created_at), cl(p.client_id).name || '—', PM[p.method] || p.method, p.staff_id ? sName(p.staff_id) : 'Ofis', R(+p.amount), p.note || '']), total(7, [5], [S1(pays, p => p.amount)])] });
   const mi = D.iss.filter(x => x.date >= d1 && x.date < d2);
-  if (HAS.iss && mi.length) sheets.push({ name: 'Kassa farqlari', rows: [ISS_H, ...mi.map(x => issRow(x).map(v => typeof v === 'number' ? R(v) : v)),
-    total(14, [5, 11], [R(sum(mi, issDiff)), R(sum(mi, issFine))])] });
+  if (HAS.iss && mi.length) sheets.push({ name: 'Farqlar', rows: [ISS_H, ...mi.map(x => issRow(x).map(v => typeof v === 'number' ? R(v) : v)),
+    total(17, [6, 7, 8, 14], [R(sum(mi, issRaw)), R(sum(mi, x => +x.left_sum || 0)), R(sum(mi, x => +x.lost_sum || 0)), R(sum(mi, issFine))])] });
   sheets.push({ name: 'Xarajatlar', rows: [['Sana', 'Turi', "Summa, so'm", 'Izoh', 'Kiritgan'],
     ...exps.map(e => [dFull(e.date), e.category, R(+e.amount), e.note || '', e.created_by ? sName(e.created_by) : '']), total(5, [2], [S1(exps, e => e.amount)])] });
   sheets.push({ name: 'Kassa topshirish', rows: [['Sana', 'Xodim', "Summa, so'm", 'Izoh', 'Qabul qilgan'],
-    ...hands.map(h => [dFull(h.date), sName(h.staff_id), R(+h.amount), h.note || '', h.created_by ? sName(h.created_by) : '']), total(5, [2], [S1(hands, h => h.amount)])] });
+    ...hands.map(h => [dFull(h.date), sName(h.staff_id), R(+h.amount), [h.why_kind && `Kam topshirdi: ${h.why_kind}${h.why ? ' — ' + h.why : ''}`, h.note].filter(Boolean).join('. '), h.created_by ? sName(h.created_by) : '']), total(5, [2], [S1(hands, h => h.amount)])] });
   const rq = (r, pid) => sum((r.receipt_items || []).filter(i => i.product_id === pid), i => i.qty);
   sheets.push({ name: 'Kirimlar', rows: [['Sana', 'Izoh', ...P.map(p => p.short || p.name), 'Kiritgan'],
     ...recs.map(r => [dFull(r.date), [minT(r, recs), r.note].filter(Boolean).join('. '), ...P.map(p => rq(r, p.id) || ''), r.created_by ? sName(r.created_by) : '']), { bold: true, v: ['Jami', '', ...P.map(p => sum(recs, r => rq(r, p.id)) || ''), ''] }] });
