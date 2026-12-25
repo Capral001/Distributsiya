@@ -1,6 +1,6 @@
 import { $, $$, esc, fm, fmi, amt, sum, today, tkDay, dFull, hm, tm, opts, RST, DAYS, DAYN, isoDay, daysTxt, PM, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing } from './base.js';
 import { sb, sbox, isBoss, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, hasLL, parseLoc, ymap, errText, noTbl, q, all, newId, write, wPick, wCell, wCells, wasIn, noDup, wWho, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, stamp, toBlob, fillPhotos, lmap, debtOf, staffBy, fmq, fileSheet, NET, newer, load, readIn, saved, ready, render, SEEN } from './core.js';
-import { ST, telA } from './orders.js';
+import { ST, telA, roomOf, roomTxt } from './orders.js';
 import { llOf, ynav } from './routes.js';
 import { eqOfShop } from './equip.js';
 import { archLine } from './staff.js';
@@ -155,6 +155,7 @@ function chainSheet(id) {
   </div><div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Yopish</button></div>`);
 }
 // a shop's chain («Tarmoq»), by name ('' when it has none)
+const LIM0 = "0 — bu do'konga buyurtmani faqat ofis yozadi, sababi bilan. Do'kon oldindan to'lagan bo'lsa, agent ham yozadi — avansi yetguncha.";
 const chName = c => (c?.chain_id && M.chains.get(c.chain_id)?.name) || '';
 const cCard = (c, vis, ord) => { const dv = debtOf(c.id), days = cDays(c, S.role === 'agent' ? S.me.id : null), cat = S.role === 'driver' ? '' : M.cats.get(c.category_id)?.name;
   return `<button class="card${c.active === false ? ' stale' : ''}" data-a="cEdit" data-id="${esc(c.id)}"><div class="t"><b>${esc(c.name)}</b><span>${c.active === false && !c.merged_into ? '<span class="bdg bad">Arxivda</span> ' : ''}${c.ctype ? `<span class="tag">${esc(c.ctype)}</span> ` : ''}${vis.has(c.id) ? '<span class="bdg ok">Borildi</span> ' : ''}${ord.has(c.id) ? '<span class="bdg ok">Buyurtma</span> ' : ''}${c.kind === 'active' ? '<span class="tag">Yetkazish</span> ' : c.kind === 'fixed' ? '<span class="tag">Doimiy</span> ' : ''}${hasLL(c) ? '' : '<span class="bdg warn">Joylashuvsiz</span>'}${c.approved === false ? ' <span class="bdg warn">Tasdiqlanmagan</span>' : ''}${c.merged_into ? ' <span class="bdg">Birlashtirilgan</span>' : ''}</span></div>
@@ -323,8 +324,8 @@ function clientSheet(id) {
       <div class="fld"><span>Agentning tashrif kunlari</span>${dayBox('c_d1', c.visit_days)}</div>
       <div class="fld"><span>Ikkinchi agentning tashrif kunlari</span>${dayBox('c_d2', c.visit_days2)}</div>
       <div class="row2"><label class="fld"><span>Doimiy dostavshik</span><select id="c_drv">${opts(drivers.map(s => [s.id, s.name]), c.driver_id || '', "Yo'q")}</select></label><label class="fld"><span>Narx turi</span><select id="c_pt">${opts(D.ptypes.filter(t => t.active || t.id === c.price_type_id).map(t => [t.id, t.name]), c.price_type_id || '', 'Asosiy narx')}</select></label></div>
-      <div class="row2"><label class="fld"><span>Qarz limiti, so'm (bo'sh — limitsiz)</span><input id="c_lim" inputmode="numeric" value="${c.debt_limit != null ? fmi(c.debt_limit) : ''}"></label></div>`
-      : `${myDays.length ? `<p class="mut" style="margin:0">Tashrif kunlarim: <b>${daysTxt(myDays)}</b></p>` : ''}${ptOf(c) ? `<p class="mut" style="margin:0">Narx turi: ${esc(ptOf(c).name)}</p>` : ''}${c.debt_limit != null ? `<p class="mut" style="margin:0">Qarz limiti: ${fm(c.debt_limit)} so'm</p>` : ''}`}
+      <div class="row2"><label class="fld"><span>Qarz limiti, so'm (bo'sh — limitsiz)</span><input id="c_lim" inputmode="numeric" value="${c.debt_limit != null ? fmi(c.debt_limit) : ''}"><small class="mut">${LIM0}${id && roomOf(id) != null ? ` ${roomTxt(roomOf(id))}.` : ''}</small></label></div>`
+      : `${myDays.length ? `<p class="mut" style="margin:0">Tashrif kunlarim: <b>${daysTxt(myDays)}</b></p>` : ''}${ptOf(c) ? `<p class="mut" style="margin:0">Narx turi: ${esc(ptOf(c).name)}</p>` : ''}${c.debt_limit != null ? `<p class="mut" style="margin:0">Qarz limiti: ${fm(c.debt_limit)} so'm${roomOf(id) != null ? `; ${roomTxt(roomOf(id)).toLowerCase()}` : ''}</p>` : ''}`}
     ${HAS.opt && id ? coHtml(id, boss) : ''}
     <div class="fld"><span>${R('Joylashuv')}${locked ? " (o'zgartirish faqat ofisda)" : ''}</span>
       <div class="tools" style="margin:0"><input id="c_loc" value="${hasLL(c) ? `${(+c.lat).toFixed(6)}, ${(+c.lng).toFixed(6)}` : ''}" placeholder="${need ? "«Hozirgi joyim» — do'kon ichida" : '41.311, 69.279 yoki Yandex havolasi'}"${locked || need ? ' readonly' : ''}>${locked ? '' : '<button class="btn" data-a="cHere">Hozirgi joyim</button>'}</div>
@@ -444,7 +445,7 @@ function bulkSheet() {
     <div class="row2"><label class="fld"><span>Agent</span>${sel('b_ag', staffBy('agent').map(s => [s.id, s.name]), 'Agentsiz')}</label><label class="fld"><span>Ikkinchi agent</span>${sel('b_ag2', staffBy('agent').map(s => [s.id, s.name]), "Yo'q")}</label></div>
     <div class="row2"><label class="fld"><span>Doimiy dostavshik</span>${sel('b_dr', staffBy('driver').map(s => [s.id, s.name]), "Yo'q")}</label><label class="fld"><span>Hudud</span>${sel('b_ds', terrNames().map(n => [n, n]))}</label></div>
     <div class="row2"><label class="fld"><span>Toifa</span>${sel('b_cat', D.cats.filter(x => x.active).map(x => [x.id, x.name]), 'Toifasiz')}</label><label class="fld"><span>Narx turi</span>${sel('b_pt', D.ptypes.filter(x => x.active).map(x => [x.id, x.name]), 'Asosiy narx')}</label></div>
-    <div class="row2"><div class="fld"><span><label class="chk" style="min-height:0"><input type="checkbox" id="b_limx"> Qarz limitini o'zgartirish</label></span><input id="b_lim" inputmode="numeric" placeholder="bo'sh — limitsiz"></div></div>
+    <div class="row2"><div class="fld"><span><label class="chk" style="min-height:0"><input type="checkbox" id="b_limx"> Qarz limitini o'zgartirish</label></span><input id="b_lim" inputmode="numeric" placeholder="bo'sh — limitsiz"><small class="mut">${LIM0}</small></div></div>
     <div class="fld"><span><label class="chk" style="min-height:0"><input type="checkbox" id="b_dx"> Agentning tashrif kunlarini o'zgartirish</label></span><div class="days">${DAYS.map((d, i) => `<label class="chk"><input type="checkbox" class="b_d" value="${i + 1}"> ${d}</label>`).join('')}</div></div></div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="cBulkGo">Qo'llash</button></div>`); S.was = new Map(l.map(c => [c.id, c]));
 }

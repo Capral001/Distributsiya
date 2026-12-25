@@ -4,7 +4,7 @@ import { drvRetCard, rtOrders } from './returns.js';
 import { pendingOf, retsOf, colsOf, pinLine, routeOf, stopNo, routeHtml, routeMap } from './routes.js';
 import { drvColCard } from './cash.js';
 import { drvCar, lowStock } from './stock.js';
-import { promoCtx, promoShow, savedNotes, savedPromo, promoCtl, promoForm } from './promos.js';
+import { promoCtx, promoShow, savedNotes, savedPromo, promoCtl, promoForm, pastOf, mnFld, MN_T, LOCK_M, lockOf } from './promos.js';
 import { planTot } from './plan.js';
 import { notifyShop, reqsHtml, tgCard } from './settings.js';
 const vBadge = v => v.verified ? `<span class="bdg ok">GPS ✓ ${fmDist(v.distance_m)}</span>` : `<span class="bdg bad">GPS tasdiqlanmagan${v.distance_m != null ? ' · ' + fmDist(v.distance_m) : ''}</span>`;
@@ -91,7 +91,7 @@ const badge = s => `<span class="bdg b-${esc(s)}">${esc(ST[s] || s)}</span>`;
 const pShort = id => M.products.get(id)?.short || M.products.get(id)?.name || '—';
 const itemsOf = o => o?.order_items || [];
 const itemsLine = o => itemsOf(o).map(i => +i.qty ? `${pShort(i.product_id)} × ${fm(i.qty)}${+i.bonus ? ` + ${fm(i.bonus)} bonus` : ''}` : `${pShort(i.product_id)} × ${fm(i.bonus)} bonus`).join(', ');
-const mMark = o => o?.manual ? ' <span class="bdg warn" title="Chegirma yoki bonus ruxsat bilan berilgan">Ruxsat bilan</span>' : '';
+const mMark = o => o?.manual ? ' <span class="bdg warn" title="Chegirma, bonus yoki past narx ruxsat bilan berilgan">Ruxsat bilan</span>' : '';
 const telA = p => p ? `<a href="tel:${esc(String(p).replace(/[^\d+]/g, ''))}">${esc(p)}</a>` : '';
 const navLinks = c => hasLL(c) ? `<a href="${esc(`https://yandex.uz/maps/?rtext=~${c.lat},${c.lng}&rtt=auto`)}" target="_blank" rel="noopener">Yo'l: Yandex</a><a href="${esc(`https://www.google.com/maps/dir/?api=1&destination=${c.lat},${c.lng}&travelmode=driving`)}" target="_blank" rel="noopener">Google</a>` : '<span class="mut">Joylashuvi kiritilmagan</span>';
 function setRange(r) {
@@ -179,9 +179,9 @@ VIEWS.yetkazish = {
 /* order editor */
 function pickHtml() {
   const d = S.od;
-  if (d.client_id) { const c = M.clients.get(d.client_id), dv = d.nd ? 0 : debtOf(d.client_id), pt = S.role === 'driver' ? null : ptOf(c), over = c?.debt_limit != null && dv > +c.debt_limit + 0.5;
+  if (d.client_id) { const c = M.clients.get(d.client_id), dv = d.nd ? 0 : debtOf(d.client_id), pt = S.role === 'driver' ? null : ptOf(c);
     return `<div class="chip"><div><b>${esc(c?.name || '—')}</b><small>${esc(cAddr(c))}${c?.phone ? ' · ' + esc(c.phone) : ''}</small>${pt ? `<small>Narx turi: ${esc(pt.name)}</small>` : ''}${!d.id && !d.ret && !d.pay && tmpOf(d.client_id) ? '<small class="grn"><b>Bu do\'konga hozirgina buyurtma yozildi</b> (ro\'yxat hali yangilanmagan)</small>' : ''}
-      ${dv > 0.5 ? `<small class="red">Qarzi: ${fm(dv)} so'm${c?.debt_limit != null ? ` · limit ${fm(c.debt_limit)}` : ''}</small>` : ''}${over && !d.ret ?`<small class="red"><b>Qarz limitdan oshgan${S.role === 'agent' ? ": buyurtma qabul qilinmaydi, avval qarzni undiring" : ''}</b></small>` : ''}</div>${d.ro ? '' : '<button class="btn sm" type="button" data-a="oPick" data-id="">O\'zgartirish</button>'}</div>`; }
+      ${dv > 0.5 ? `<small class="red">Qarzi: ${fm(dv)} so'm${c?.debt_limit != null ? ` · limit ${fm(c.debt_limit).replace(/ /g, '\u00a0')}` : ''}</small>` : ''}</div>${d.ro ? '' : '<button class="btn sm" type="button" data-a="oPick" data-id="">O\'zgartirish</button>'}</div>`; }
   return `<input type="search" id="o_cq" placeholder="Do'kon nomi, telefon yoki manzil" value="${esc(d.pick)}" autocomplete="off" aria-label="Mijozni qidirish"><div class="plist" id="o_clist">${clistHtml()}</div>`;
 }
 function clistHtml() {
@@ -197,7 +197,7 @@ function clistHtml() {
     : '<p class="mut" style="padding:10px 12px;margin:0">Topilmadi. Yangi do\'konni «Mijozlar» bo\'limida qo\'shing.</p>';
 }
 // stock: the warehouse quantity instead of the price; cost (with stock): an editable purchase price, filled with the current cost
-function itemsHtml(list, { editPrice = false, ro = false, only = false, stock = false, cost = false, bonus = false, notes = null, brak = false, opt = false } = {}) {
+function itemsHtml(list, { editPrice = false, ro = false, only = false, stock = false, cost = false, bonus = false, notes = null, brak = false, opt = false, low = false } = {}) {
   const map = new Map(list.map(i => [i.product_id, i]));
   const cid = S.od?.client_id, np = stock && !cost;
   return `<div class="items">${D.products.filter(p => only ? map.has(p.id) : p.active || map.has(p.id)).map(p => { const it = map.get(p.id), qv = +it?.qty || 0, base = priceOf(p.id, cid), pr = it ? +it.price : base, s = D.stock.get(p.id);
@@ -206,27 +206,38 @@ function itemsHtml(list, { editPrice = false, ro = false, only = false, stock = 
     // a saved wholesale line, opened by whoever may write prices, keeps its wholesale price, the threshold it reached and its
     // usual price (for that shop only)
     const sv = oc && editPrice && it?.price_kind === 'optom' && it.base_price != null && it.opt_min != null ? ` data-sv="${+it.base_price}|${+it.opt_min}|${+it.reg_price || ''}|${esc(cid || '')}"` : '';
-    return `<div class="it${qv || +it?.bonus ? ' has' : ''}${np ? ' np' : ''}" data-p="${esc(p.id)}"${och ? ` data-opt="${och}"` : ''}${sv}><div class="it-n"><b>${esc(p.name)}</b><small>${brak ? `Brakda: ${fmq(D.rstock.get(p.id)?.b || 0)} ${esc(p.unit || 'dona')}` : stock ? `Omborda: ${fm(s ? s.in - s.out : 0)} ${esc(p.unit || 'dona')}` : `<span class="bp">${fm(only && it ? pr : base)}</span> so'm / ${esc(p.unit || 'dona')}`}</small>${stock || cost ? '' : `<small class="bn">${notes?.get(p.id) || ''}</small>`}${oc ? '<label class="ochk" hidden><input type="checkbox" class="oc"> <span></span></label><small class="oh"></small>' : ''}${bonus ? `<label class="bql">Bonus: <input class="bq" inputmode="numeric" aria-label="Bonus soni" value="${+it?.bonus || ''}" placeholder="0"></label>` : ''}</div>
+    return `<div class="it${qv || +it?.bonus ? ' has' : ''}${np ? ' np' : ''}" data-p="${esc(p.id)}"${och ? ` data-opt="${och}"` : ''}${sv}><div class="it-n"><b>${esc(p.name)}</b><small>${brak ? `Brakda: ${fmq(D.rstock.get(p.id)?.b || 0)} ${esc(p.unit || 'dona')}` : stock ? `Omborda: ${fm(s ? s.in - s.out : 0)} ${esc(p.unit || 'dona')}` : `<span class="bp">${fm(only && it ? pr : base)}</span> so'm / ${esc(p.unit || 'dona')}`}</small>${stock || cost ? '' : `<small class="bn">${notes?.get(p.id) || ''}</small>${low ? '<small class="lw red"></small>' : ''}${S.od?.keep ? '<small class="hn mut"></small>' : ''}`}${oc ? '<label class="ochk" hidden><input type="checkbox" class="oc"> <span></span></label><small class="oh"></small>' : ''}${bonus ? `<label class="bql">Bonus: <input class="bq" inputmode="numeric" aria-label="Bonus soni" value="${+it?.bonus || ''}" placeholder="0"></label>` : ''}</div>
       ${np ? '' : cost ? `<input class="pr" inputmode="numeric" aria-label="Xarid narxi" placeholder="narx" value="${D.costs.get(p.id) ? fmi(D.costs.get(p.id)) : ''}">`
-        : `<input class="pr" inputmode="numeric" aria-label="Narx" value="${fmi(pr)}"${editPrice && !ro ? '' : ` readonly tabindex="-1"${pr % 1 ? ` data-v="${pr}"` : ''}`}>`}
+        : `<input class="pr" inputmode="numeric" aria-label="Narx" value="${fmi(pr)}"${editPrice && !ro ? '' : ' readonly tabindex="-1"'}${pr % 1 && (low || ro || !editPrice) ? ` data-v="${pr}"` : ''}>`}
       <div class="step"><button type="button" data-a="qm" aria-label="Kamaytirish"${ro ? ' disabled' : ''}>−</button><input class="q" inputmode="numeric" aria-label="Soni" value="${qv || ''}" placeholder="0"${ro ? ' readonly' : ''}><button type="button" data-a="qp" aria-label="Ko'paytirish"${ro ? ' disabled' : ''}>+</button></div></div>`; }).join('')}</div>`;
 }
-const readItems = (keepZero = false) => { const bm = !!$('#o_bm')?.checked; return $$('.it', sbox).map(r => ({ product_id: r.dataset.p, qty: num($('.q', r).value), price: amt0($('.pr', r)?.value), ...(bm ? { bonus: num($('.bq', r)?.value) } : {}), ...(r.dataset.ou ? { opt: r.dataset.ou === '1' } : {}) })).filter(i => keepZero || i.qty > 0 || i.bonus > 0); };
+// (an order's price with tiyins is shown rounded and sent as it is: sent rounded down, it would be below the shop's own)
+const prOf = r => { const i = $('.pr', r); return amt0($('.lw', r) ? i.dataset.v ?? i.value : i?.value); };
+const readItems = (keepZero = false) => { const bm = !!$('#o_bm')?.checked; return $$('.it', sbox).map(r => ({ product_id: r.dataset.p, qty: num($('.q', r).value), price: prOf(r), ...(bm ? { bonus: num($('.bq', r)?.value) } : {}), ...(r.dataset.ou ? { opt: r.dataset.ou === '1' } : {}) })).filter(i => keepZero || i.qty > 0 || i.bonus > 0); };
+// a price the office has put by hand in the order of an agent who does not write prices: it stays while there is no more of the goods than there was, more of
+// them get today's price (the base does the same, 0033; an older one, whose orders have no low_by, puts today's price always). One between the wholesale and the usual
+// one (opt_due: the wholesale it stands instead of) holds while the wholesale threshold is reached. null: this line has none, or the order is for another shop now
+const handOf = r => { const d = S.od, l = d.keep && 'low_by' in d.o && d.o.client_id === d.client_id ? itemsOf(d.o).find(i => i.product_id === r.dataset.p) : null; return l && (l.price_kind ? l.price_kind === 'qolda' || l.price_kind === 'optom' && l.opt_due != null : l.reg_price != null) ? l : null; };
 // the wholesale choice on each line of the order being written: offered once the line reaches its threshold (on by itself;
 // the agent may turn it off and sell at the usual price), a hint while it does not; the price follows the choice, unless
 // the office wrote its own by hand
 function optSync() {
-  if (!S.od || S.od.ro || S.od.ret || S.dl || !HAS.opt) return;
+  if (!S.od || S.od.ro || S.od.ret || S.dl) return;
   const cid = S.od.client_id, near = (a, b) => b != null && Math.abs(a - b) < 0.005, nbs = n => (fm(n) + " so'm").replace(/ /g, '\u00a0');
   for (const r of $$('.it', sbox)) {
-    const oc = $('.oc', r); if (!oc) continue;
+    const oc = $('.oc', r), hl = handOf(r), qv = num($('.q', r).value), fits = hl && qv <= +hl.qty, hand = fits && (hl.price_kind !== 'optom' || qv >= +hl.opt_min); if (!oc && !S.od.keep) continue;
     // a kept line (see itemsHtml) of the same shop; below its threshold in the owner's fix of a delivered order it goes back to
     // its own usual price, as the delivery would have
     const pid = r.dataset.p, pi = $('.pr', r), s0 = r.dataset.sv?.split('|'), sv = s0 && s0[3] === cid ? s0.slice(0, 3).map(Number) : null;
-    const base = sv && sv[2] && S.od.o?.status === 'delivered' ? sv[2] : priceOf(pid, cid);
-    const v = sv ? sv[0] : cid ? optOf(pid, cid) : null, x = optPick(num($('.q', r).value), sv ? sv[1] : optMin(pid, cid), v, base, r.dataset.opt);
-    oc.parentElement.hidden = !x.ok; oc.checked = x.use; oc.nextElementSibling.textContent = v != null ? `Optom narx: ${nbs(v)}` : '';
-    $('.oh', r).textContent = x.need ? `Yana ${fm(x.need)} ${M.products.get(pid)?.unit || 'dona'} — optom: ${nbs(v)}` : '';
+    const own = hl && +(hl.base_price ?? hl.price), un = M.products.get(pid)?.unit || 'dona', base = hand ? own : sv && sv[2] && S.od.o?.status === 'delivered' ? sv[2] : priceOf(pid, cid);
+    const v = !oc || hand ? null : sv ? sv[0] : cid ? optOf(pid, cid) : null, x = optPick(qv, sv ? sv[1] : optMin(pid, cid), v, base, r.dataset.opt);
+    // the office's price between the two, the line below its threshold: that price is what it comes back to
+    const h = fits && !hand && !x.ok && +hl.opt_min <= optMin(pid, cid) ? optPick(qv, +hl.opt_min, own, base) : x;
+    if (oc) {
+      oc.parentElement.hidden = !x.ok; oc.checked = x.use; oc.nextElementSibling.textContent = v != null ? `Optom narx: ${nbs(v)}` : '';
+      $('.oh', r).textContent = h.need ? `Yana ${fm(h.need)} ${un} — optom: ${nbs(h === x ? v : own)}` : '';
+    }
+    if ($('.hn', r)) $('.hn', r).textContent = hand ? "Narxni ofis qo'ygan" : hl && !fits ? `Ofis narxi ${nbs(own)} — ${fm(hl.qty)} ${un}gacha edi` : '';
     if (v == null) delete r.dataset.ou; else r.dataset.ou = x.use ? '1' : '0';
     // the price moves only when the choice, the shop's price or the wholesale price changed (a price typed by hand stays)
     const key = `${x.use ? 1 : 0}|${base}|${v}`; if (!pi || r.dataset.ak === key) continue;
@@ -238,12 +249,68 @@ function optSync() {
     }
   }
 }
+/* the three limits of an order — price, the shop's limit, the day (0033, task № Б2). The base decides, the window only tells beforehand: its lists may be old.
+   A refusal brings the exact number (details, limSays): it is shown at once, and with the reason the order is written from this very window */
+// the lowest price of a line without a reason: the shop's own, or the wholesale one once its threshold is reached (the base's due_price). kept: a line nobody has
+// touched keeps its price whatever the price list says now; low: it is sold below
+function lowOf(r) {
+  const d = S.od, pid = r.dataset.p, cid = d.client_id, qv = num($('.q', r).value), pi = $('.pr', r), p = amt0(pi.dataset.v ?? pi.value), ou = r.dataset.ou;
+  const l = d.o?.client_id === cid ? itemsOf(d.o).find(i => i.product_id === pid) : null, b = l && +(l.base_price ?? l.price);
+  const due = priceOf(pid, cid), op = d.old ? null : optOf(pid, cid), s = d.low?.[pid], own = op != null && qv >= optMin(pid, cid) ? op : due, said = s && s.cid === cid && s.qv === qv;
+  const kept = !!l && !said && p === b && qv <= +l.qty && (l.price_kind === 'optom' ? qv >= +l.opt_min && ou !== '0' : (p !== due || due <= 0) && ou !== '1'), least = said ? s.v : own;
+  return { qv, p, least, kept, low: qv > 0 && !!cid && !kept && p < least - 0.004 };
+}
+// under such a line: the shop's price, and there the office writes the reason (one for the whole order: the field of the discounts comes here)
+function lowShow() {
+  const f = $('#o_mnf'); let at = null, n = 0;
+  for (const r of $$('.it', sbox)) {
+    const lw = $('.lw', r); if (!lw) continue;   // an agent who does not write prices: the base puts them
+    const x = lowOf(r); lw.textContent = !x.low ? '' : x.p === 0 ? "Narx 0 bo'lmaydi" : `${isBoss() ? "Do'kon narxi:" : 'Kamida'} ${sumN(x.least)}`;
+    if (x.low && x.p > 0) { n++; at = at || r; }
+  }
+  if (!f) return; if (S.od.o?.status === 'delivered') at = null;   // there the reason of the fix does for it
+  S.od.home = S.od.home || f.parentElement; const to = at || S.od.home; if (f.parentElement !== to) to.append(f);
+  $('span', f).textContent = at ? `Arzon narx sababi (majburiy${n > 1 ? ', hamma arzon qatorlar uchun bitta' : ''})` : MN_T; $('small', f).hidden = !at || isRahbar();
+}
+const sumN = v => wSum(v).replace(/ /g, '\u00a0');   // a sum is never broken between two lines
+// how much more may be ordered by a shop: the number of the base, as the list brought it. null: no limit, or not known — then nothing is said (the list has not
+// come since this phone wrote something, or the base is older)
+const roomOf = cid => D.room.has(cid) && (NET.ok.get('debts') || 0) > (NET.due.get('debts') ?? -1) ? D.room.get(cid) : null;
+const roomTxt = v => v == null ? '' : v > 0 ? `Yana ${sumN(v)}ga buyurtma yozish mumkin` : "Limit to'lgan";
+// how much this order may be: that number, or the one of the last refusal; an order that waits already is counted in it, so its own sum is given back to it
+function limOf() {
+  const d = S.od; if (!d || d.ro || !d.client_id || !ACTIVE.includes(isBoss() ? $('#o_st')?.value : 'new')) return null;
+  const own = d.o?.client_id === d.client_id && ACTIVE.includes(d.o.status) ? +d.o.total : null, s = d.room, v = roomOf(d.client_id);
+  if (s && s.cid === d.client_id && s.of === D.room) return { room: s.v, own };
+  return v == null ? null : { room: v + (own || 0), own };
+}
+// over the limit by how much (0: it fits). An order that waits already may stay as big as it was; its sum has grown — it is as a new one, whatever it has grown of.
+// (rounded to a tiyin, as the base keeps it)
+const limOver = (x, t) => { const s = Math.round(t * 100) / 100; return x && s > Math.max(x.room, x.own ?? -Infinity) + 0.004 ? s - x.room : 0; };
+function limShow(t) {
+  const el = $('#o_lim'), ov = $('#o_over'); if (!el) return;
+  const x = limOf(), n = limOver(x, t), ag = !isBoss(), most = x && Math.max(x.room, x.own || 0), zero = +M.clients.get(S.od.client_id)?.debt_limit === 0;
+  el.className = x && most <= 0 ? 'red' : 'mut';
+  el.textContent = !x ? '' : most > 0 ? (x.own != null ? `Limit bo'yicha bu buyurtma ko'pi bilan ${sumN(most)} bo'lishi mumkin` : roomTxt(most))
+    : !ag ? roomTxt(0) : zero ? "Bu do'konning limiti 0: unga buyurtmani faqat ofis yozadi. Ofisga ayting" : "Limit to'lgan: do'kon qarzini to'lagach yozing yoki ofisga ayting";
+  ov.hidden = !n; $('#o_ovt').textContent = n ? `Limitdan ${sumN(n)} oshadi${ag ? ': kamaytiring yoki ofisga ayting' : ''}` : ''; $('#o_tot')?.classList.toggle('red', !!n);
+}
+// the base has refused by one of the three limits: its number is newer than the lists of this phone. What is typed stays, and the field that is wanted is ready
+function limSays(e) {
+  const d = S.od, v = e?.details, m = e?.message || ''; if (!d || !$('#o_lim') || v == null) return;
+  if (/^(Do'kon limiti|Bu do'konning limiti)/.test(m) && Number.isFinite(+v)) { d.room = { cid: d.client_id, v: +v, of: D.room }; recalc(); $('#o_lr')?.focus(); }
+  else if (/^Buyurtma sanasi/.test(m)) { $('#o_date').max = v; $('#o_date').focus(); }
+  else { const n = m.match(/^«(.+)»: narx (kamida|do'kon narxidan)/)?.[1], r = n && $$('.it', sbox).find(x => M.products.get(x.dataset.p)?.name === n); if (!r || !Number.isFinite(+v)) return;
+    d.low = { ...d.low, [r.dataset.p]: { cid: d.client_id, qv: num($('.q', r).value), v: +v } }; recalc(); (isBoss() ? $('#o_mn') : $('.pr', r))?.focus(); }
+}
+// a saved order over the limit: why and by how much — the office only; the others are told that the office did it (the CTO, 25.12.2026)
+const limNote = o => !(+o?.limit_over > 0) ? '' : !isBoss() ? 'Ofis limitdan oshirib yozgan' : `Limitdan ${sumN(o.limit_over)} oshgan${o.limit_by ? ` (${sName(o.limit_by)}, ${wWhen(o.limit_at)})` : ''}. Sababi: ${o.limit_note || '—'}`;
 function recalc() {
   optSync();
   let t = 0; const pc = promoCtx();
   if (pc) t = promoShow(pc);
   else for (const r of $$('.it', sbox)) { const qv = num($('.q', r).value), pi = $('.pr', r); r.classList.toggle('has', qv !== 0); t += qv * (amt0(pi?.dataset.v ?? pi?.value) || 0); } // data-v: a price with tiyins, shown rounded
-  const el = $('#o_tot'); if (el) el.textContent = fm(t);
+  const el = $('#o_tot'); if (el) el.textContent = fm(t); if ($('#o_lim')) { lowShow(); limShow(t); }
   const rest = $('#d_rest'); if (rest) { const r = t - (amt0($('#pc')?.value) || 0) - (amt0($('#pt')?.value) || 0) - (amt0($('#pk')?.value) || 0);
     rest.innerHTML = r > 0.5 ? `Qarzga qoladi: <b class="red">${fm(r)} so'm</b>` : r < -0.5 ? `Ortiqcha to'lov (eski qarzga): <b class="grn">${fm(-r)} so'm</b>` : '<b class="grn">To\'liq to\'landi</b>'; }
   return t;
@@ -253,26 +320,30 @@ function orderSheet(id, preset = {}) {
   // only the owner changes an order with something given by permission; a supervisor only reads
   const lockM = !!o?.manual && S.role === 'operator';
   // a delivered order is fixed only by the owner, with a reason (the operator and the rest only read it)
-  const ro = (ag && !!o && (o.status !== 'new' || o.agent_id !== S.me.id)) || S.role === 'supervisor' || lockM || (!!o && o.status === 'delivered' && !isRahbar());
+  let ro = (ag && !!o && (o.status !== 'new' || o.agent_id !== S.me.id)) || S.role === 'supervisor' || lockM || (!!o && o.status === 'delivered' && !isRahbar());
   // the prices of the window come from these lists. The office sends the price it sees, so they must be up to date; an
   // agent's price is worked out by the server: the lists of the morning are enough (unless he may write prices himself),
   // and a new order needs no promotions or wholesale terms (a written one does: it is sent back with what it was given)
   const again = () => orderSheet(id, preset), own = ag && !D.settings.agent_price, pl = ['ref', ...(own && !o ? [] : ['opt', 'promo']), 'products', 'clients'];
   if (!tmpWait(o, again) || (!ro && !ready(again, own ? [] : pl, own ? pl : []))) return;
+  // what the office has given in an agent's order the base does not let him change (0033): the window opens for reading at once and says so. He may still cancel his own, with a reason
+  const lock = ro ? '' : lockOf(o); ro = ro || !!lock;
   S.od = { id: o?.id || '', client_id: o?.client_id || preset.client_id || '', pcid: o?.client_id || preset.client_id || '', pick: '', ro, req: o ? '' : preset.req || '', o };
   const oldO = !!o && itemsOf(o).length > 0 && !itemsOf(o).some(i => i.base_price != null); // written before promotions: stays without them
-  const editPrice = !ag || !!D.settings.agent_price, pOn = HAS.promo && !ro && !oldO;
+  const editPrice = !ag || !!D.settings.agent_price, pOn = HAS.promo && !ro && !oldO, far = addDays(today(), 7); S.od.old = oldO; S.od.keep = !!o && !ro && !editPrice;
   // on screen the price before discounts (the line keeps it); a saved order shows what it got; an agent who cannot set
-  // prices gets today's price from the server, so they see that one
+  // prices gets today's price from the server, so they see that one (keep: a price the office put by hand they see too, handOf)
   const lines = itemsOf(o).map(i => ({ ...i, price: ro ? i.price : !editPrice ? priceOf(i.product_id, o.client_id) : i.base_price ?? i.price }));
   openSheet(`${shHead(o ? 'Buyurtma ' + o.no : 'Yangi buyurtma')}<div class="sh-b">
-    ${o ? `<div>${badge(o.status)}</div>` : ''}
-    <div class="fld"><span>Mijoz</span><div class="pick" id="o_pick">${pickHtml()}</div></div>
-    <div class="row2"><label class="fld"><span>Sana</span><input type="date" id="o_date" value="${esc(o?.date || today())}"${S.role === 'agent' && !(o?.date < today()) ? ` min="${today()}"` : ''}${ro ? ' readonly' : ''}></label>
+    ${o ? `<div>${badge(o.status)}</div>` : ''}${lock ? `<p class="note" id="o_lock" style="margin:0">${esc(lock)}</p>` : ''}
+    <div class="fld"><span>Mijoz</span><div class="pick" id="o_pick">${pickHtml()}</div>${ro ? '' : '<b id="o_lim" class="mut" aria-live="polite"></b>'}</div>
+    <div class="row2"><label class="fld"><span>Sana</span><input type="date" id="o_date" value="${esc(o?.date || today())}"${ro ? '' : ` max="${o?.date > far ? o.date : far}"`}${S.role === 'agent' && !(o?.date < today()) ? ` min="${today()}"` : ''}${ro ? ' readonly' : ''}></label>
     ${isBoss() ? `<label class="fld"><span>Holat</span><select id="o_st"${ro || o?.status === 'delivered' ? ' disabled' : ''}>${opts(Object.entries(ST).filter(([k]) => (k !== 'delivered' && k !== 'cancelled') || o?.status === k), o?.status || 'new')}</select></label>` : ''}</div>
     ${isBoss() ? `<div class="row2"><label class="fld"><span>Agent</span><select id="o_ag"${ro ? ' disabled' : ''}>${opts(staffBy('agent').map(s => [s.id, s.name]), o?.agent_id || '', "Mijozning agenti")}</select></label><label class="fld"><span>Dostavshik</span><select id="o_dr"${ro ? ' disabled' : ''}>${opts(staffBy('driver').map(s => [s.id, s.name]), o ? o.driver_id || '' : M.clients.get(preset.client_id)?.driver_id || '', 'Biriktirilmagan')}</select></label></div>` : ''}
-    <div class="fld"><span>Mahsulotlar</span>${itemsHtml(lines, { editPrice, ro, bonus: pOn && isBoss(), notes: ro ? savedNotes(o) : null, opt: HAS.opt && !ro && !oldO })}</div>
-    ${HAS.promo ? `<div id="o_promo" class="promo" aria-live="polite">${ro ? savedPromo(o) : ''}</div>${pOn ? promoCtl(o) : ''}` : ''}${lockM ? '<p class="note" style="margin:0">Bu buyurtmada ruxsat bilan chegirma yoki bonus bor: uni faqat rahbar o\'zgartiradi yoki o\'chiradi.</p>' : ''}
+    <div class="fld"><span>Mahsulotlar</span>${itemsHtml(lines, { editPrice, ro, bonus: pOn && isBoss(), notes: ro ? savedNotes(o) : null, opt: HAS.opt && !ro && !oldO, low: editPrice && !ro })}</div>
+    ${ro ? '' : `<div id="o_over" class="over" role="status" hidden><b class="red" id="o_ovt"></b>${isBoss() ? '<label class="fld"><span>Limitdan oshirish sababi (majburiy)</span><input id="o_lr" maxlength="300" autocomplete="off" placeholder="Nega oshiriladi"></label>' : ''}</div>`}
+    ${limNote(o) ? `<p class="note" id="o_limn" style="margin:0">${esc(limNote(o))}</p>` : ''}
+    ${HAS.promo ? `<div id="o_promo" class="promo" aria-live="polite">${ro ? savedPromo(o) : ''}</div>${pOn ? promoCtl(o) : ''}` : ''}${!pOn && isBoss() && !ro ? `<div hidden>${mnFld(o)}</div>` : ''}${!ro && itemsOf(o).some(pastOf) ? `<p class="mut" style="margin:0;font-size:13px">${savedPromo(o)}</p>` : ''}${lockM ? `<p class="note" style="margin:0">${LOCK_M}</p>` : ''}
     ${S.od.req ? `<p class="note" style="margin:0">Telegram'dan xabar: «${esc(preset.note || '')}». Mahsulotlarni shunga qarab kiriting; saqlangach, do'konga «Buyurtmangiz yozildi» xabari boradi.</p>` : ''}
     <label class="fld"><span>Izoh</span><textarea id="o_note" rows="2"${ro ? ' readonly' : ''}>${esc(o?.note || (preset.req ? 'Telegram: ' + (preset.note || '') : ''))}</textarea></label>
     ${o?.status === 'cancelled' && o.cancel_reason ? `<p class="note red">Bekor qilish sababi: ${esc(o.cancel_reason)}</p>` : ''}
@@ -283,7 +354,7 @@ function orderSheet(id, preset = {}) {
     ${o ? `<p class="mut" style="font-size:13px;margin:0">Yaratildi: ${tm(o.created_at)}${o.created_by ? ' · ' + esc(sName(o.created_by)) : ''}${o.updated_at ? `<br>Oxirgi o'zgarish: ${tm(o.updated_at)}${o.updated_by ? ' · ' + esc(sName(o.updated_by)) : ''}` : ''}${o.delivered_at ? `<br>Yetkazildi: ${tm(o.delivered_at)}${o.delivered_by ? ' · ' + esc(sName(o.delivered_by)) : ''}` : ''}</p>` : ''}
   </div><div class="sh-f"><span class="tot">Jami: <b id="o_tot">0</b> so'm</span>
     ${o && isBoss() && o.status !== 'delivered' && !lockM ? `<button class="btn danger" data-a="oDel" data-id="${esc(o.id)}">O'chirish</button>` : ''}
-    ${o && ((ag && !ro && o.status === 'new') || (isBoss() && !lockM && ACTIVE.includes(o.status)) || (isRahbar() && o.status === 'delivered')) ? `<button class="btn danger" data-a="oCancel" data-id="${esc(o.id)}">Bekor qilish</button>` : ''}
+    ${o && ((ag && (lock ? o.created_by === S.me.id : !ro) && o.status === 'new') || (isBoss() && !lockM && ACTIVE.includes(o.status)) || (isRahbar() && o.status === 'delivered')) ? `<button class="btn danger" data-a="oCancel" data-id="${esc(o.id)}">Bekor qilish</button>` : ''}
     ${o && isBoss() && ACTIVE.includes(o.status) ? `<button class="btn" data-a="dOpen" data-id="${esc(o.id)}">Yetkazildi…</button>` : ''}
     ${o && o.status === 'delivered' && (isBoss() || (ag && o.agent_id === S.me.id)) ? `<button class="btn" data-a="oRet" data-id="${esc(o.id)}">Qaytarish</button>` : ''}
     ${ro ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="oSave">Saqlash</button>`}</div>`);
@@ -302,7 +373,11 @@ async function oSave(btn) {
   if (items.some(i => Number.isNaN(i.price))) return toast("Narxni to'g'ri yozing: masalan 12000 yoki 12 000", 1);
   if (!items.length) return toast('Kamida bitta mahsulot sonini kiriting', 1);
   // seen: the version this window showed; if someone changed the order since, the server refuses (no silent overwrite)
-  const dt = $('#o_date').value || today(), p = { id: d.id || null, client_id: d.client_id, date: S.role === 'agent' && !d.id && dt < today() ? today() : dt, items, note: $('#o_note').value.trim(), ...(d.id ? d.o ? { seen: d.o.updated_at || d.o.created_at } : {} : { seen: NOT_SEEN }) };
+  // the day: a new order of an agent whose window was opened before midnight goes without one, and the base puts its own today — if it had been written already
+  // and only the answer was lost, it keeps its day
+  const far = addDays(today(), 7), was = d.o?.date || '', dt = $('#o_date').value || was, wait = isBoss() ? ACTIVE.includes($('#o_st').value) : true;
+  if (dt > far && (dt !== was || wait && !ACTIVE.includes(d.o.status) && d.o.status !== 'delivered')) { $('#o_date').focus(); return toast(`Buyurtma sanasi 7 kundan uzoq bo'lmasin: eng kechi ${dFull(far)}`, 1); }
+  const p = { id: d.id || null, client_id: d.client_id, date: S.role === 'agent' && !d.id && dt < today() ? null : dt || null, items, note: $('#o_note').value.trim(), ...(d.id ? d.o ? { seen: d.o.updated_at || d.o.created_at } : {} : { seen: NOT_SEEN }) };
   if ($('#o_fix')) { p.reason = $('#o_fix').value.trim(); if (!p.reason) { $('#o_fix').focus(); return toast('Tuzatish sababini yozing', 1); } }
   if (isBoss()) Object.assign(p, { agent_id: $('#o_ag').value, driver_id: $('#o_dr').value, status: $('#o_st').value });
   const pf = promoForm();
@@ -311,14 +386,19 @@ async function oSave(btn) {
     if (isBoss() && (pf.disc_pct > 0 || pf.promos.length || pf.bonus_manual) && !pf.manual_note) { $('#o_mn')?.focus(); return toast('Chegirma yoki bonus nega berilganini izohda yozing', 1); }
     Object.assign(p, pf);
   }
+  // the reasons go only when they are asked for on the screen: what is typed in a field that is hidden now is not said to the base
+  if (isBoss()) { const own = d.o?.status === 'delivered', gave = pf && (pf.disc_pct > 0 || pf.promos.length || pf.bonus_manual), l = $$('.it', sbox).map(r => ({ r, ...lowOf(r) }));
+    p.manual_note = gave || !own && l.some(x => x.low) || l.some(x => x.kept && x.qv > 0 && itemsOf(d.o).some(i => i.product_id === x.r.dataset.p && pastOf(i))) ? $('#o_mn')?.value.trim() || '' : '';
+    if ((!$('#o_over').hidden || !limOf()) && $('#o_lr').value.trim()) p.limit_note = $('#o_lr').value.trim(); }   // (or how much is left is not known now: one that is not needed the base leaves out)
   await busy(btn, async () => {
     // for a shop's Telegram message the order is written and the message closed in one step (never two orders for it)
     const w = { c: d.client_id, s: recalc(), p, req: d.req, ...(d.id ? { id: d.id } : {}), ...(d.req ? { rpc: 'order_from_request' } : {}) };
-    await write(d.id ? 'oedit' : 'order', w, async oid => {
+    await write(d.id ? 'oedit' : 'order', w, async (oid, row) => {
+    const day = p.date || row?.date || w.day || today();
     // it is in the database: the list shows it at once, even if it cannot be read again now
-    tmpOrder({ ...(d.o || { status: 'new', created_at: new Date().toISOString(), created_by: S.me.id, driver_id: null }), id: oid, client_id: p.client_id, date: p.date, note: p.note, total: recalc(), order_items: items.map(i => ({ ...i })),
+    tmpOrder({ ...(d.o || { status: 'new', created_at: new Date().toISOString(), created_by: S.me.id, driver_id: null }), id: oid, client_id: p.client_id, date: day, note: p.note, total: recalc(), order_items: items.map(i => ({ ...i })),
       ...(isBoss() ? { agent_id: p.agent_id || M.clients.get(p.client_id)?.agent_id || null, driver_id: p.driver_id || null, status: p.driver_id && (p.status || 'new') === 'new' ? 'confirmed' : p.status || d.o?.status || 'new' } : { agent_id: d.o?.agent_id || S.me.id }) });
-    if (S.role === 'agent' && !d.id && p.date !== S.f.a.date) S.f.a.date = p.date;
+    if (S.role === 'agent' && !d.id && day !== S.f.a.date) S.f.a.date = day;
     closeSheet(); toast(d.id ? 'Buyurtma saqlandi' : 'Buyurtma yozildi'); render(); await saved('orders', 'debts', 'stock', ...(d.req ? ['reqs'] : [])); render();
     });
   });
@@ -415,7 +495,7 @@ const ver = o => o.updated_at || o.created_at;
 // not compared: gifts and discounts of the promotions, a price that this person does not write
 const RANK = { new: 0, confirmed: 1, onway: 2, delivered: 3 }, prs = l => [JSON.stringify([...l].sort()), l.map(id => D.promos.find(p => p.id === id)?.name || '?').join(', ')];
 function seeO(x, p) {
-  const row = 'created_at' in x, l = x.items || x.order_items || [], o = { Mijoz: [x.client_id, cName(x.client_id)], Mahsulotlar: wItems(l), Sana: wDay(x.date), Izoh: x.note || '' };
+  const row = 'created_at' in x, l = x.items || x.order_items || [], o = { Mijoz: [x.client_id, cName(x.client_id)], Mahsulotlar: wItems(l), Sana: x.date || row ? wDay(x.date) : undefined, Izoh: x.note || '' };
   if (x.far) return { ...(p ? seeO(p, p) : {}), ...o };   // read from the shop's history: it has only these
   o.Agent = !row && !('agent_id' in x) || !row && !x.agent_id && x.status === 'delivered' ? undefined : wWho(x.agent_id || (row ? '' : M.clients.get(x.client_id)?.agent_id));   // left out: the server puts the shop's agent
    o.Dostavshik = 'driver_id' in x ? wWho(x.driver_id) : undefined;
@@ -425,6 +505,10 @@ function seeO(x, p) {
   if (x.promos || x.promos_forced) o.Aksiyalar = prs(x.promos || x.promos_forced);
   if ('bonus_manual' in x) { const v = x.bonus_manual ? l.filter(i => +i.bonus).map(i => [i.product_id, +i.bonus]).sort((a, b) => a[0] < b[0] ? -1 : 1) : []; o.Bonus = [[!!x.bonus_manual, v], x.bonus_manual ? wItems(v.map(([product_id, qty]) => ({ product_id, qty })))[1] || "qo'lda" : 'aksiya bo\'yicha']; }
   if (row || isBoss() && (x.disc_pct > 0 || x.promos?.length || x.bonus_manual)) o['Chegirma sababi'] = x.manual_note || '';
+  // (a reason the base did not need — the limit was enough after all, the price was the shop's own — is not kept: that is no difference)
+  else if (x.manual_note) o['Narx sababi'] = x.manual_note;
+  if (row) o['Narx sababi'] = x.manual_note || p?.manual_note || '';
+  if (row || x.limit_note) o['Limit sababi'] = x.limit_note || p?.limit_note || '';
   if (row || x.reason) o['Tuzatish sababi'] = (row ? x.status === 'cancelled' ? x.cancel_reason : x.fix_note : x.reason) || '';
   // the status: an order goes on its way by itself (a driver takes it); that is not somebody's change of what was typed
   if (row || x.status) { const to = y => y.status === 'new' && y.driver_id ? 'confirmed' : y.status, s = row && p?.status && x.updated_by && x.updated_by !== S.me.id && RANK[x.status] > RANK[to(p)] ? to(p) : to(x); o.Holat = [s, ST[s] || s]; }
@@ -437,8 +521,10 @@ const givenTxt = (l, p) => { const n = p.ids.length - l.length; return `Dostavsh
 const orderTxt = o => [cName(o.client_id), o.no, wSum(o.total)].filter(Boolean).join(', ');
 // brought to what is typed now, as a change of the order that is there. write() asks for it only when a person has pressed, and only
 // when the order holds exactly what this window itself sent: this is the version he saw. Changed since — not even then
-const orderRedo = (w, o) => ['new', 'confirmed', 'delivered'].includes(o.status) && (o.updated_by || o.created_by) === S.me.id ? { rpc: 'save_order', arg: { p: { ...w.p, id: o.id, seen: ver(o) } } } : null;
-const orderW = { rpc: 'save_order', tbl: 'orders', sel: '*, order_items(*)', lists: ['orders', 'debts', 'stock'], see: seeO, loose: ['Optom'], ver, txt: orderTxt, redo: orderRedo, open: id => orderSheet(id) };
+// (a reason of the limit is written only with a new excess: another one typed over it alone would be left out without a word, so it is not promised;
+// an order with something given by permission is changed only by the owner: an operator is told what is written in it)
+const orderRedo = (w, o) => ['new', 'confirmed', 'delivered'].includes(o.status) && !(o.manual && S.role === 'operator') && (o.updated_by || o.created_by) === S.me.id && !(o.limit_note && w.p.limit_note && o.limit_note !== w.p.limit_note && w.s <= +o.total) ? (w.day = o.date, { rpc: 'save_order', arg: { p: { ...w.p, id: o.id, seen: ver(o) } } }) : null;   // w.day: the day it has; one that is not named stays
+const orderW = { rpc: 'save_order', tbl: 'orders', sel: '*, order_items(*)', lists: ['orders', 'debts', 'stock'], see: seeO, loose: ['Optom', 'Narx sababi', 'Limit sababi'], says: limSays, ver, txt: orderTxt, redo: orderRedo, open: id => orderSheet(id) };
 const bag = l => JSON.stringify(wItems(l)[0]);
 const ordW = { step: 1, tbl: 'orders', rpc: 'set_order_status', at: ver, txt: orderTxt };
 writes({
@@ -479,13 +565,13 @@ buttons({
   oPick(id) {
     // pcid: the shop whose prices are on screen (set when the sheet opens, kept while no shop is chosen)
     const old = S.od.pcid || ''; S.od.client_id = id; if (id) S.od.pcid = id;
-    S.od.pick = ''; $('#o_pick').innerHTML = pickHtml(); if (!id) $('#o_cq')?.focus();
+    S.od.pick = ''; $('#o_pick').innerHTML = pickHtml(); if (!id) { $('#o_cq')?.focus(); limShow(0); }
     const a = $('#p_amt'); if (a && id && !S.od.nd && !a.value && debtOf(id) > 0.5) a.value = fmi(debtOf(id));
     if (S.od.ret && !S.od.id && !S.od.order_id) rtOrders(id);
     if (!id) return;
     // the new shop's price list: prices still at the old shop's price change, prices typed by hand stay
     for (const r of $$('.it', sbox)) { const pid = r.dataset.p, pi = $('.pr', r), bp = $('.bp', r); if (!pi) continue;
-      if (Math.abs((amt0(pi.value) || 0) - priceOf(pid, old)) < 0.5) { pi.value = fmi(priceOf(pid, id)); delete pi.dataset.v; } if (bp) bp.textContent = fm(priceOf(pid, id)); }
+      if (Math.abs((amt0(pi.value) || 0) - priceOf(pid, old)) < 0.5) { const v = priceOf(pid, id); pi.value = fmi(v); if (v % 1 && (pi.readOnly || $('.lw', r))) pi.dataset.v = v; else delete pi.dataset.v; } if (bp) bp.textContent = fm(priceOf(pid, id)); }
     const dr = $('#o_dr'), c = M.clients.get(id); if (dr && !dr.value && c?.driver_id && staffBy('driver').some(s => s.id === c.driver_id)) { dr.value = c.driver_id; const st = $('#o_st'); if (st?.value === 'new') { st.value = 'confirmed'; st.dataset.auto = '1'; } }
     if ($('#o_tot')) recalc(); },
   qm(id, b) { const i = $('.q', b.closest('.it')); i.value = Math.max(0, num(i.value) - 1) || ''; recalc(); },
@@ -532,7 +618,7 @@ loaders({
 typing({
   '#ck_q': t => { if (S.ck) { S.ck.q = t.value; ckList(); } },
   '#o_cq': t => { if (S.od) { S.od.pick = t.value; $('#o_clist').innerHTML = clistHtml(); } },
-  '.it .q, .it .pr, .it .bq, #o_disc, #pc, #pt, #pk': () => $('#pl_tot') ? planTot() : recalc(),   // the rows of an order, a return, a receipt and of the plan are one editor
+  '.it .q, .it .pr, .it .bq, #o_disc, #pc, #pt, #pk': t => { if (t.matches('.pr')) delete t.dataset.v; $('#pl_tot') ? planTot() : recalc(); },   // the rows of an order, a return, a receipt and of the plan are one editor
   '#o_q': t => { S.f.o.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { render(); const i = $('#o_q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); },
 });
 changing({
@@ -543,11 +629,11 @@ changing({
   // a driver picked for a «Yangi» order confirms it; cleared again (before «Saqlash»), it is «Yangi» again
   '#o_dr': t => { if ($('#o_st')) { const st = $('#o_st'); if (t.value && st.value === 'new') { st.value = 'confirmed'; st.dataset.auto = '1'; } else if (!t.value && st.dataset.auto && st.value === 'confirmed') { st.value = 'new'; delete st.dataset.auto; } } },
   '.oc': t => { const r = t.closest('.it'); if (r) r.dataset.opt = t.checked ? '1' : '0'; recalc(); },
-  '.o_pf, #o_date': () => recalc(),
+  '.o_pf, #o_date, #o_st': () => recalc(),
   '#o_bm': t => { $('.items', sbox)?.classList.toggle('bm', t.checked); recalc(); },
   '#ck_res': t => { if (S.ck) S.ck.res = t.value; },
   '#ck_note': t => { if (S.ck) S.ck.note = t.value; },
 });
 moneyFields('#pc, #pt, #pk');
 
-export { vBadge, visitRow, ckOpen, ST, ACTIVE, badge, pShort, itemsOf, telA, navLinks, setRange, pickHtml, itemsHtml, readItems, recalc, orderSheet };
+export { vBadge, visitRow, ckOpen, ST, ACTIVE, badge, pShort, itemsOf, telA, navLinks, setRange, pickHtml, itemsHtml, readItems, recalc, orderSheet, roomOf, roomTxt, limNote };

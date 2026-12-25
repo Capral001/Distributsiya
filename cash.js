@@ -793,9 +793,10 @@ buttons({
     const why = await ask(`${x.from_id ? boxName(x.from_id) : 'Tashqaridan'} → ${x.to_id ? boxName(x.to_id) : 'tashqariga'}, ${fm(x.amount)} so'm: yozuv o'chirilsinmi?`, 1); if (!why) return;
     await write('movedel', { id, s: x.amount, p: { why }, ok: "O'chirildi" }); }),
 });
+D.room = new Map();   // how much more may be ordered by the shop's limit: the base counts it (0033), the program only shows it; no row — no limit, or an older base
 loaders({
   // a function also gives at most 1000 rows a request: read it page by page
-  debts: async () => { const n = NET.n, l = await all(() => sb.rpc('client_debts').order('client_id')); if (!newer('debts', n)) return; D.debt = new Map(l.map(r => [r.client_id, +r.debt])); D.lastOrd = new Map(l.map(r => [r.client_id, r.last_order])); },
+  debts: async () => { const n = NET.n, l = await all(() => sb.rpc('client_debts').order('client_id')); if (!newer('debts', n)) return; D.debt = new Map(l.map(r => [r.client_id, +r.debt])); D.room = new Map(l.filter(r => r.room != null).map(r => [r.client_id, +r.room])); D.lastOrd = new Map(l.map(r => [r.client_id, r.last_order])); },
   // money: the office gets the month on screen, a driver only their own payments of today
   pays: async () => {
     if (!isBoss() && S.role !== 'driver') return; const n = NET.n, m = S.month;

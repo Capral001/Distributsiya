@@ -840,6 +840,16 @@ function npShops() {
   return D.clients.filter(c => c.active !== false && !c.merged_into && (ptOf(c) || own.has(c.id))).sort((a, b) => a.name.localeCompare(b.name))
     .map(c => ({ c, row: [c.name, c.district || '—', c.agent_id ? sName(c.agent_id) : '—', ptOf(c)?.name || '—', (own.get(c.id) || []).join('; ') || '—'] }));
 }
+// the lines sold below the shop's own price in this period (0033), whatever has become of their orders: they come in the same answer. A supervisor gets no sums
+const npPast = R => [["Sana", '№', "Do'kon", 'Agent', 'Mahsulot', 'Miqdor', "Narx, so'm", "Do'kon narxi, so'm", ...(R.rev && S.f.np.rev ? ["Farq, so'm"] : []), 'Sababi', 'Kim yozdi', 'Holat'],
+  ...(R.past || []).map(x => Object.assign([dFull(x.d), x.no, cName(x.c), x.a ? sName(x.a) : 'Ofis', M.products.get(x.p)?.name || '—', +x.q, +x.pr, +x.du, ...(R.rev && S.f.np.rev ? [+x.s] : []), x.note || '—', x.by ? sName(x.by) : '—', ST[x.st] || x.st], { id: x.id }))];
+function npPastHtml(R) {
+  if (!R.past) return '';   // an older base
+  const [h, ...l] = npPast(R), n = i => typeof l[0]?.[i] === 'number', live = R.past.filter(x => x.st !== 'cancelled');
+  return `<section class="sec" id="np_past"><h2>Narxdan past berilgan buyurtmalar · ${l.length} ta</h2><p class="sub">Ofis do'kon narxidan past yozgan qatorlar, sababi bilan (yetkazilmagan va bekor qilinganlari ham, holati bilan)${R.rev && S.f.np.rev && live.length ? `; bekor qilinmaganlarida farq jami <b style="white-space:nowrap">${fm(sum(live, x => +x.s))} so'm</b>` : ''}${S.role === 'supervisor' ? "; faqat o'z agentlaringiz" : ''}.</p>
+    ${l.length ? `<div class="scroll"><table class="stack"><thead><tr>${h.map((x, i) => `<th${n(i) ? ' class="n"' : ''}>${esc(x)}</th>`).join('')}</tr></thead><tbody>
+    ${l.slice(0, 300).map(r => `<tr class="click" data-a="ordOpen" data-id="${esc(r.id)}">${r.map((v, i) => `<td${n(i) ? ' class="n"' : ''}>${n(i) ? fmq(v) : esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${l.length > 300 ? `<p class="mut">Birinchi 300 tasi ko'rsatildi: davrni toraytiring yoki «Excel»ni bosing.</p>` : ''}` : '<p class="mut">Bu davrda yo\'q.</p>'}</section>`;
+}
 VIEWS.narx = {
   html() {
     npLoad();   // first: a new period or another user drops the answer kept before
@@ -869,6 +879,7 @@ VIEWS.narx = {
       ${rows.length > 1 ? `<tfoot><tr>${C.map((c, i) => `<td${i ? ' class="n"' : ''}>${i ? npCell(c, T) : 'Jami'}</td>`).join('')}</tr></tfoot>` : ''}</table></div>
       <p class="mut" style="font-size:13px">Foizlar — narx turi yozilgan miqdordan; yashil yoki qizil son — oldingi davrga nisbatan o'zgarish (foiz punktlarda). Miqdor — sotilgan blok va dona (aksiya bonusi kirmaydi, qaytarishlar ayirilmagan).${rev ? " O'rtacha narx — tushum ÷ miqdor (bitta mahsulot tanlanganda)." : ''}
         «Optomga ≤10 yetmadi» — optom chegarasiga 10 tagacha yetmay oddiy yoki maxsus narxda sotilgan qatorlar; «Optom mumkin edi» — chegaraga yetgan, lekin oddiy yoki maxsus narxda sotilganlar (ikkalasi ham hozirgi optom narx va chegara bo'yicha).</p>
+      ${npPastHtml(R)}
       <section class="sec"><h2>Qoidalar</h2><p class="sub">Optom narx — mahsulotning buyurtmadagi miqdori chegaraga yetsa; agent oddiy narxni ham tanlashi mumkin. Do'konga alohida chegara — do'kon kartasida. Bir nechta narx to'g'ri kelsa, eng pasti olinadi.${boss ? " O'zgartirish: «Ma'lumotnomalar → Narx turlari»." : ''}</p>
       <div class="scroll"><table class="stack"><thead><tr>${rl[0].map((h, i) => `<th${i ? ' class="n"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>
       ${rl.slice(1).map(r => `<tr>${r.map((v, i) => `<td${i ? ' class="n"' : ''}>${typeof v === 'number' ? fm(v) : esc(v || '—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
@@ -884,6 +895,7 @@ async function npXls(btn) {
     const sheets = npCuts().map(([k, t]) => { const C = npCols(k), rows = npRows(k);
       return { name: t, rows: [npXh(C), ...rows.map(r => npXr(C, r)), ...(rows.length > 1 ? [{ bold: true, v: ['Jami', ...npXr(C, npTot(k)).slice(1)] }] : [])] }; });
     sheets.push({ name: 'Qoidalar', rows: npRules() }, { name: "Maxsus shartli do'konlar", rows: [["Do'kon", 'Hudud', 'Agent', 'Narx turi', "O'z optom chegarasi"], ...npShops().map(x => x.row)] });
+    if (R.past) sheets.push({ name: 'Narxdan past', rows: npPast(R).map(r => [...r]) });
     sheets.unshift({ name: 'Xulosa', rows: [[`Narx siyosati ${dFull(f.from)}–${dFull(f.to)}${R.p1 ? `, taqqoslash ${dFull(R.p1)}–${dFull(R.p2)}` : ''}`],
       ...(pn ? [[`Hududlar, supervayzerlar, agentlar va do'kon turi — faqat «${pn}»`]] : []), ...(R.rev && !f.rev ? [['Tushumsiz']] : []), ...npXul().map(([, t]) => [t])] });
     fileSheet(await xlsx(sheets), `Narx_siyosati_${f.from}_${f.to}.xlsx`);

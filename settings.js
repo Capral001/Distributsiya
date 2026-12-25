@@ -1,7 +1,8 @@
 import { $, $$, esc, fm, fmi, amt, sum, today, tkHm, tkDay, addDays, dFull, hm, tm, dayRange, RL, PM, monthName, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders, changing } from './base.js';
-import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, write, wCell, wCells, wasIn, wFresh, noDup, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, ALL, render, SEEN } from './core.js';
+import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, write, wCell, wCells, wasIn, wFresh, wSum, noDup, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, ALL, render, SEEN } from './core.js';
 import { chNorm } from './clients.js';
-import { badge, orderSheet } from './orders.js';
+import { badge, pShort, orderSheet } from './orders.js';
+import { pastOf } from './promos.js';
 import { boxName, IST, issDiff, issFine, fixBits } from './cash.js';
 import { supName } from './stock.js';
 /* reference lists: territories, shop categories, price types and their prices, reasons (office) */
@@ -138,6 +139,7 @@ VIEWS.sozlama = {
       <label class="fld"><span>Ombor (marshrut boshlanadigan joy)</span><input id="z_dep" value="${hasLL({ lat: s.depot_lat, lng: s.depot_lng }) ? `${s.depot_lat}, ${s.depot_lng}` : ''}" placeholder="41.2995, 69.2401 yoki Yandex havolasi"></label>
       <label class="chk"><input type="checkbox" id="z_ph"${s.photo_deliver !== false ? ' checked' : ''}> Dostavshik yetkazishda rasm olishi majburiy</label>
       <label class="chk"><input type="checkbox" id="z_ap"${s.agent_price ? ' checked' : ''}> Agent narxni o'zgartira oladi</label>
+      <p class="mut" style="margin:-6px 0 0;font-size:13px">Faqat yuqoriga. Pastroq narx — chegirmaga ruxsat bilan («Aksiyalar → Ruxsatlar»).</p>
       <div><button class="btn pri" data-a="zSave">Saqlash</button></div></div>
       <section class="sec" style="margin-top:36px"><h2>Telegram bot</h2>${tgAdmin()}</section>
       <section class="sec" style="margin-top:36px"><h2>Arxiv va joy</h2><div id="arch"><p class="mut">Yuklanmoqda…</p></div></section>
@@ -200,6 +202,7 @@ function bkHtml() {
 }
 VIEWS.nazorat = {
   html() {
+    if (!$('#nz_ov')) Object.assign(OV, { open: false, l: null });   // the page is opened, not drawn again
     return `<div class="vh"><h1>Nazorat</h1></div>
       <section class="sec"><h2>Tungi tekshiruv</h2><p class="sub">Har kecha zaxira nusxadan keyin dastur o'zini o'zi tekshiradi: bir raqam turli yo'l bilan sanalganda teng chiqadimi, o'tgan oylar o'z-o'zidan o'zgarmadimi, bo'lishi mumkin bo'lmagan narsa (minus kassa, ikki marta yozilgan to'lov) yo'qmi. Natija ertalab Telegram'ingizga keladi va shu yerda turadi. Qizil — hisobda xato bo'lishi mumkin: xabarni dasturchiga yuboring. Sariq — ishda e'tibor kerak.</p><div id="nz_chk"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Zaxira nusxa</h2><div id="nz_bk">${bkHtml()}</div>
@@ -209,11 +212,14 @@ VIEWS.nazorat = {
       <section class="sec"><h2>O'chirilgan yozuvlar</h2><p class="sub">To'lov, xarajat, pul topshirish, kassa va ombor hujjatlari o'chirilganda shu yerda butunligicha qoladi: kim, qachon, nimani, nega. Hech kim o'zgartira olmaydi.</p><div id="nz_del"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Arxiv tarixi</h2><p class="sub">Do'kon yoki xodim arxivga olinganda va qaytarilganda: kim, qachon, nega. Hech kim o'zgartira olmaydi.</p>${alogHtml()}</section>
       <section class="sec"><h2>Rasmsiz yetkazilganlar</h2><p class="sub">Ofis yetkazishni dostavshikning rasmisiz yopsa, sababi bilan shu yerda turadi (oxirgi 60 kun). Dostavshik rasm olishi majburiy: bu yerda ko'p bo'lsa, sababini so'rang.</p><div id="nz_np"><p class="mut">Yuklanmoqda…</p></div></section>
+      <section class="sec"><h2>Limitdan oshgan va arzon buyurtmalar</h2><p class="sub">Ofis do'kon limitidan oshirib yoki do'kon narxidan past yozgan buyurtmalar, sababi bilan (sanasi oxirgi 60 kunda). Ro'yxat faqat ochilganda o'qiladi.</p>
+        <details class="pctl" id="nz_ov"${OV.open ? ' open' : ''}><summary>Ro'yxat</summary><div id="nz_ovl">${ovHtml()}</div></details></section>
       <section class="sec"><h2>Telefonlardagi xatolar</h2><p class="sub">Ilova xodimning telefonida xato bersa, shu yerga yoziladi (60 kun saqlanadi). Bir xil xato bir soat ichida bir qatorda sanaladi.</p><div id="nz_err"><p class="mut">Yuklanmoqda…</p></div></section>`;
   },
   async after() {
     load('watch').then(() => { const k = $('#nz_bk'); if (k) k.innerHTML = bkHtml(); }, () => { });
     chkFill(); npFill(); fixDay();
+    const ov = $('#nz_ov'); ov.ontoggle = () => { if (ov.open === OV.open) return; OV.open = ov.open; if (ov.open) ovFill(); };   // (drawn again by itself, it stays open and is not read again)
     const [dl, er] = await Promise.all([q(sb.from('deleted_docs').select('*').order('at', { ascending: false }).limit(300)).catch(e => e),
       q(sb.from('app_errors').select('*').order('last_at', { ascending: false }).limit(200)).catch(e => e)]);
     const a = $('#nz_del'), b = $('#nz_err'); if (!a || !b) return;
@@ -237,6 +243,27 @@ async function fixDay() {
     : `<div class="scroll"><table class="stack"><thead><tr><th>Soat</th><th>Kim</th><th>Hujjat</th><th>Nima o'zgardi</th><th>Sababi</th></tr></thead><tbody>
       ${l.map(r => `<tr><td>${tkHm(r.created_at)}</td><td>${r.created_by ? esc(sName(r.created_by)) : 'SQL Editor'}</td><td>${r.tbl ? `<b>${esc(DOCN[r.tbl] || r.tbl)}</b><br>${docLine(r)}`
         : `<b>Qarz tuzatildi</b><br>${dFull(r.date)} · ${esc(r.client_id ? cName(r.client_id) : supName(r.supplier_id))}`}</td><td>${r.tbl ? fixBits(r) : `Qarz: <s>${fm(r.debt_was)}</s> → <b>${fm(+r.debt_was + +r.amount)}</b>`}</td><td>${esc(r.reason)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+// orders over the shop's limit and lines below its price (0033): read only when the owner opens this part, and once each time (risk 2а: no new reading for an open page)
+const OV = { open: false, l: null };
+async function ovFill() {
+  const sel = 'id, no, date, client_id, agent_id, status, total, limit_over, limit_note, limit_by, low_by, manual_note, order_items(*)', d1 = addDays(today(), -60), at = OV.n = (OV.n || 0) + 1;
+  const rows = f => q(f(sb.from('orders').select(sel).gte('date', d1)).order('date', { ascending: false }).order('created_at', { ascending: false }).limit(300)); OV.l = null; ovPut();
+  let l; try { const r = await Promise.all([rows(b => b.gt('limit_over', 0)), rows(b => b.neq('low_by', '00000000-0000-0000-0000-000000000000'))]);   // (neq: is there anybody at all)
+    l = [...new Map(r.flat().map(o => [o.id, o])).values()].sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : String(b.no).localeCompare(String(a.no), undefined, { numeric: true })); if (r.some(x => x.length === 300)) l.full = true; } catch (e) { l = e; }
+  if (OV.n === at) { OV.l = l; ovPut(); }
+}
+const ovPut = () => { const el = $('#nz_ovl'); if (el) el.innerHTML = ovHtml(); };
+function ovHtml() {
+  const l = OV.l; if (!l) return '<p class="mut">Yuklanmoqda…</p>';
+  if (l instanceof Error) return noTbl(l) || /bazani yangilash/i.test(l.message) ? '<p class="mut">Bazani yangilash kerak (33-chegara.sql).</p>' : `<p class="red">${esc(errText(l))}</p>`;
+  if (!l.length) return "<p class=\"empty\">Oxirgi 60 kunda bunday buyurtma yo'q</p>";
+  const row = (o, what, who, why) => `<tr class="click" data-a="ordOpen" data-id="${esc(o.id)}"><td>${dFull(o.date)}</td><td><b>${esc(o.no)}</b> · ${esc(cName(o.client_id))} ${badge(o.status)}</td><td>${o.agent_id ? esc(sName(o.agent_id)) : 'Ofis'}</td><td class="n">${fm(o.total)}</td><td>${what}</td><td>${who ? esc(sName(who)) : '—'}</td><td>${esc(why || '—')}</td></tr>`;
+  return `${l.full ? '<p class="mut">Oxirgi 300 tasi ko\'rsatildi.</p>' : ''}<div class="scroll"><table class="stack"><thead><tr><th>Sana</th><th>Buyurtma</th><th>Agent</th><th class="n">Summa</th><th>Nima</th><th>Kim yozdi</th><th>Sababi</th></tr></thead><tbody>
+    ${l.map(o => { const low = (o.order_items || []).filter(pastOf);
+      return (+o.limit_over > 0 ? row(o, `<b>Limitdan ${wSum(o.limit_over)} oshgan</b>`, o.limit_by, o.limit_note) : '')
+        + (low.length ? row(o, `<b>Arzon narx:</b> ${low.map(i => `${esc(pShort(i.product_id))} × ${fm(i.qty)} — ${wSum(i.base_price ?? i.price)} (do'kon narxi ${wSum(i.reg_price)})`).join('; ')}`, o.low_by, o.manual_note) : ''); }).join('')}</tbody></table></div>`;
 }
 
 // the nightly check (0029): the last answer with what it found, the owner's Telegram, every rule, the history

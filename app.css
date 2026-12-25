@@ -277,6 +277,10 @@ tr.click.on td{background:rgba(120,130,255,.14)}
 .it-n .bn:empty{display:none}
 .it-n .ochk{display:flex;gap:6px;align-items:center;font-size:13px;min-height:36px;color:var(--ok);font-weight:600;cursor:pointer}.it-n .ochk[hidden]{display:none}
 .it-n .oh{color:var(--warn);font-size:13px}.it-n .oh:empty{display:none}
+.it-n .lw{font-size:13px;font-weight:600}.it-n .lw:empty,#o_lim:empty{display:none}
+.it>.fld{grid-column:1/-1}
+.over{display:grid;gap:10px;border:1px solid var(--bad);border-radius:12px;padding:10px 12px}
+#o_lim{font-size:14px;font-weight:600}
 .bql{display:none;font-size:13px;margin-top:4px;gap:6px;align-items:center}
 .items.bm .bql{display:flex}
 .bql .bq{width:84px;min-height:34px;padding:4px 8px}

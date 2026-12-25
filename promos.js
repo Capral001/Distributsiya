@@ -1,5 +1,5 @@
 import { $, $$, esc, fm, fmi, num, amt0, sum, today, addDays, dFull, tm, opts, RL, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing } from './base.js';
-import { sb, sheet, sbox, isBoss, sName, cName, ptOf, priceOf, noTbl, q, all, write, wSaw, wWho, wDay, toast, ask, openSheet, closeSheet, shHead, busy, saved, ready, render } from './core.js';
+import { sb, sheet, sbox, isBoss, sName, cName, ptOf, priceOf, noTbl, q, all, write, wSaw, wWho, wDay, wSum, toast, ask, openSheet, closeSheet, shHead, busy, saved, ready, render } from './core.js';
 import { ST, pShort, itemsOf, orderSheet } from './orders.js';
 import { pc1, hiOf, cntBy, xulBox } from './reports.js';
 
@@ -110,11 +110,17 @@ function promoHints(cid, pool, lines, forced, res) {
 const savedNotes = o => new Map(itemsOf(o).map(i => [i.product_id, [+i.bonus ? `<b>+${fm(i.bonus)} bonus</b>` : '',
   i.base_price != null && +i.qty && +i.price < +i.base_price - 0.004 ? `${pctS((1 - i.price / i.base_price) * 100)}% chegirma (${fm(i.base_price)} o'rniga)` : '',
   i.price_kind === 'optom' ? 'Optom narx' : i.opt_min != null && i.price_kind ? `Optom emas: ${fm(i.opt_min)} ${esc(M.products.get(i.product_id)?.unit || 'dona')}dan kam olindi` : ''].filter(Boolean).join(' · ')]));
+// a line sold below the price the shop was due that day (the base's past_narx): beside it stands that price
+const pastOf = i => +i.qty > 0 && (i.price_kind ?? 'qolda') === 'qolda' && i.reg_price != null && +(i.base_price ?? i.price) < +i.reg_price;
 function savedPromo(o) {
   if (!o?.manual) return '';
-  const g = D.grants.find(x => x.id === o.grant_id), what = [+o.disc_pct ? `${pctS(o.disc_pct)}% chegirma` : '', ...(o.promos_forced || []).map(id => `«${D.promos.find(p => p.id === id)?.name || 'aksiya'}» shartsiz`), o.bonus_manual ? "bonus qo'lda" : ''].filter(Boolean).join(', ');
+  const g = D.grants.find(x => x.id === o.grant_id), what = [+o.disc_pct ? `${pctS(o.disc_pct)}% chegirma` : '', ...(o.promos_forced || []).map(id => `«${D.promos.find(p => p.id === id)?.name || 'aksiya'}» shartsiz`), o.bonus_manual ? "bonus qo'lda" : '',
+    ...itemsOf(o).filter(pastOf).map(i => `${pShort(i.product_id)} — ${wSum(i.base_price ?? i.price)} (do'kon narxi ${wSum(i.reg_price)})`)].filter(Boolean).join(', ');
   return `<b>Ruxsat bilan:</b> ${esc(what)}${o.manual_note ? ` · Sababi: ${esc(o.manual_note)}` : ''}${g ? ` · Ruxsat bergan: ${esc(sName(g.created_by))}` : ''}`;
 }
+// why: one field for a discount, free goods and a price below the shop's own (the base keeps one reason); for a low price it moves under its line (orders.js: lowShow)
+const MN_T = 'Sababi (chegirma, bonus yoki past narx berilsa majburiy)';
+const mnFld = o => `<label class="fld" id="o_mnf"><span>${MN_T}</span><textarea id="o_mn" rows="2" placeholder="Nega berildi">${esc(o?.manual_note || '')}</textarea><small class="mut" hidden>Saqlangach, bu buyurtmani faqat rahbar o'zgartiradi.</small></label>`;
 // the order editor's choices beyond the promotions: the office's own, or an agent's permissions
 function promoCtl(o) {
   const boss = isBoss(), td = today();
@@ -127,9 +133,21 @@ function promoCtl(o) {
   return `<details class="pctl"${o?.manual ? ' open' : ''}><summary>${boss ? 'Chegirma va bonus (aksiyadan tashqari)' : 'Ruxsat bilan chegirma yoki aksiya'}</summary>
     ${boss || maxP ? `<label class="fld"><span>Chegirma, %${boss ? '' : ` (ruxsatingiz: ${pctS(maxP)}% gacha)`}</span><input id="o_disc" inputmode="decimal" value="${+o?.disc_pct ? pctS(o.disc_pct) : ''}" placeholder="0"></label>` : ''}
     ${canF.length ? `<div class="fld"><span>Shartlari to'g'ri kelmasa ham berish</span>${canF.map(p => `<label class="chk"><input type="checkbox" class="o_pf" value="${esc(p.id)}"${forced.includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>` : ''}
-    ${boss ? `<label class="chk"><input type="checkbox" id="o_bm"${o?.bonus_manual ? ' checked' : ''}> Bonusni qo'lda yozish (aksiyalar hisoblanmaydi)</label>
-      <label class="fld"><span>Sababi (chegirma yoki bonus berilsa majburiy)</span><textarea id="o_mn" rows="2" placeholder="Nega berildi">${esc(o?.manual_note || '')}</textarea></label>`
+    ${boss ? `<label class="chk"><input type="checkbox" id="o_bm"${o?.bonus_manual ? ' checked' : ''}> Bonusni qo'lda yozish (aksiyalar hisoblanmaydi)</label>${mnFld(o)}`
       : `<p class="mut" style="margin:0;font-size:13px">Ruxsat: ${esc(mine.map(g => `${g.kind === 'pct' ? pctS(g.max_pct) + '% gacha' : g.promo_id ? '«' + (D.promos.find(p => p.id === g.promo_id)?.name || 'aksiya') + '»' : 'istalgan aksiya'}, ${dFull(g.d2)} gacha${g.clients ? `, ${g.clients.length} ta do'konga` : ''} — ${g.note}`).join('; '))}. Bunday buyurtma «Ruxsat bilan» deb belgilanadi va ofis ko'radi.</p>`}</details>`;
+}
+// why an agent does not change this new order of his, in the words of the base (save_order, 0033); '' — he does. What the office has given (a discount, a promotion outside its
+// conditions, free goods by hand) only the office changes; what he gave by a permission of his own he does, while his permissions still allow as much
+const LOCK_M = "Bu buyurtmada ruxsat bilan chegirma, bonus yoki past narx bor: uni faqat rahbar o'zgartiradi yoki o'chiradi.";
+function lockOf(o) {
+  if (!o || S.role !== 'agent') return '';
+  const pct = +o.disc_pct || 0, forced = o.promos_forced || [], what = [pct ? 'chegirma' : '', forced.length ? 'aksiya' : '', o.bonus_manual ? 'bonus' : ''].filter(Boolean).join(', '), only = "o'zgartirish faqat ofis orqali.";
+  if (what) {
+    const mine = D.grants.filter(g => g.staff_id === S.me.id), ok = mine.filter(g => grLive(g) && (!g.clients || g.clients.includes(o.client_id)));
+    if (o.bonus_manual || !mine.some(g => g.id === o.grant_id)) return `Bu buyurtmada ofis ${what} bergan: ${only}`;
+    if (pct && !ok.some(g => g.kind === 'pct' && +g.max_pct >= pct) || forced.some(id => !ok.some(g => g.kind === 'promo' && (!g.promo_id || g.promo_id === id)))) return `Bu buyurtmadagi ${what} sizga berilgan ruxsat bilan yozilgan, bu ruxsat endi amalda emas: ${only}`;
+  }
+  return o.manual && o.created_by !== S.me.id ? LOCK_M : '';
 }
 function promoForm() {
   if (!HAS.promo || !S.od || S.od.ro || !$('#o_promo')) return null;
@@ -225,14 +243,14 @@ function prTables(R) {
   const cost = sum(P, x => x.c + x.a) + dG, tb = hiOf(P, x => x.c + x.a);
   T1.x = !P.length && dG < 0.5 ? [['', "Bu davrda aksiya yoki bonus berilmagan."]] : [['', `Aksiya xarajati: ${fm(cost)} so'm — bonus tannarxi ${fm(sum(P, x => x.c))}, chegirma ${fm(dA + dG)}${dG > 0.5 ? ` (shundan ruxsat bilan ${fm(dG)})` : ''}; ${fm(sum(P, x => x.q))} dona bepul.`],
     ...(tb && P.length > 1 ? [['', `Eng ko'p xarajat: ${pm(tb.id)} — ${fm(tb.c + tb.a)} so'm (${pc1((tb.c + tb.a) / (cost || 1))}).`]] : []),
-    ...(mn.length ? [['warn', `Ruxsat bilan (shartsiz yoki qo'lda) berilgan buyurtmalar: ${mn.length} ta — sababi «Ruxsat bilan berilganlar»da.`]] : []),
+    ...(mn.length ? [['warn', `Ruxsat bilan (shartsiz, qo'lda yoki past narxda) berilgan buyurtmalar: ${mn.length} ta — sababi «Ruxsat bilan berilganlar»da.`]] : []),
     ['', "Aksiya savdo va qarzga qanday ta'sir qilgani — «Aksiya samarasi» bo'limida."]];
   const ag = cntBy(mn, m => m.ag ? sName(m.ag) : 'Ofis');
   const T2x = !mn.length ? [['ok', "Bu davrda ruxsat bilan berilgan buyurtma yo'q."]] : [['', `${mn.length} ta buyurtma, jami ${fm(sum(mn, m => +m.s))} so'm.`], ...(ag[0] ? [['', `Eng ko'p: ${ag[0][0]} — ${ag[0][1]} ta.`]] : [])];
   return [T1,
     Object.assign(['Ruxsat bilan berilganlar', ['Sana', '№', "Do'kon", 'Agent', 'Nima berildi', "Summa, so'm", 'Sababi', 'Ruxsat bergan', 'Holat'],
-      R.manual.map(m => Object.assign([dFull(m.d), m.no, cName(m.c), m.ag ? sName(m.ag) : 'Ofis', [+m.pct ? pctS(m.pct) + '% chegirma' : '', ...(m.pf || []).map(id => `«${pm(id)}» shartsiz`), m.bm ? "bonus qo'lda" : ''].filter(Boolean).join(', '),
-        +m.s, m.note || '', m.by ? sName(m.by) : '', ST[m.st] || m.st], { id: m.id, a: 'ordOpen' }))], { x: T2x })];
+      R.manual.map(m => Object.assign([dFull(m.d), m.no, cName(m.c), m.ag ? sName(m.ag) : 'Ofis', [+m.pct ? pctS(m.pct) + '% chegirma' : '', ...(m.pf || []).map(id => `«${pm(id)}» shartsiz`), m.bm ? "bonus qo'lda" : '', +m.np ? `narx pastga${+m.np > 1 ? ` (${m.np} qator)` : ''}` : ''].filter(Boolean).join(', '),
+        +m.s, m.note || '', [...new Set([m.by, m.lb].filter(Boolean))].map(sName).join(', '), ST[m.st] || m.st], { id: m.id, a: 'ordOpen' }))], { x: T2x })];
 }
 function prManual() {
   const f = S.f.pr, k = f.d1 + '|' + f.d2;
@@ -241,7 +259,7 @@ function prManual() {
   if (S.prv.err) return tools + `<p class="note red">${esc(S.prv.err)}</p>`;
   if (!S.prv.data) return tools + '<p class="mut">Yuklanmoqda…</p>';
   const [, T] = prTables(S.prv.data);
-  return tools + `<p class="mut" style="margin-top:0;font-size:14px">Chegirma, shartsiz aksiya yoki qo'lda bonus berilgan buyurtmalar (bekor qilinganlari ham, holati bilan), sababi bilan. Ularni faqat rahbar o'zgartiradi.</p>` + xulBox(T.x)
+  return tools + `<p class="mut" style="margin-top:0;font-size:14px">Chegirma, shartsiz aksiya, qo'lda bonus yoki past narx berilgan buyurtmalar (bekor qilinganlari ham, holati bilan), sababi bilan. Ularni faqat rahbar o'zgartiradi.</p>` + xulBox(T.x)
     + (T[2].length ? `<table class="stack"><thead><tr>${T[1].map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${T[2].map(r => `<tr class="click" data-a="ordOpen" data-id="${esc(r.id)}">${r.map((v, i) => `<td${i === 5 ? ' class="n"' : ''}>${i === 5 ? fm(v) : esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="empty">Bu davrda yo\'q</p>');
 }
 
@@ -426,4 +444,4 @@ changing({
   '#pr_d1, #pr_d2': t => { if (t.value) { S.f.pr[t.id.slice(3)] = t.value; S.prv = null; render(); } },
 });
 
-export { pctS, promoCtx, promoShow, savedNotes, savedPromo, promoCtl, promoForm, prTables };
+export { pctS, promoCtx, promoShow, pastOf, savedNotes, savedPromo, MN_T, mnFld, promoCtl, promoForm, LOCK_M, lockOf, prTables };
