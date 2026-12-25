@@ -1,6 +1,6 @@
 import { WRITE, $, $$, esc, fm, fmi, num, amt0, sum, tkNow, today, addDays, dFull, hm, tm, fmDist, dayRange, opts, NPR, npOf, isoDay, S, D, HAS, rsn, M, VIEWS, tkDay, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
 import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, optMin, optOf, optPick, hasLL, km, distM, radius, all, write, wAnswer, wMine, wAgo, wSum, wItems, wWho, wDay, wWhen, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, render, gpsLine, phRender, uploadPhoto, SEEN } from './core.js';
-import { drvRetCard, rtOrders } from './returns.js';
+import { drvRetCard, rTog, rtOrders, rtOver, rqTeam, rqLine } from './returns.js';
 import { pendingOf, retsOf, colsOf, pinLine, routeOf, stopNo, routeHtml, routeMap } from './routes.js';
 import { drvColCard } from './cash.js';
 import { drvCar, lowStock } from './stock.js';
@@ -127,7 +127,7 @@ VIEWS.buyurtma = {
     const sv = S.role === 'supervisor';
     // whose each ticked order was when its row was last on the screen (oAssign): one that a filter or the map hides keeps what was shown
     const drs = new Map(f.map ? [] : shown.map(o => [o.id, o.driver_id ?? null])); S.selDr = new Map([...S.sel].filter(id => drs.has(id) || S.selDr.has(id)).map(id => [id, (drs.has(id) ? drs : S.selDr).get(id)]));
-    return `<div class="vh"><h1>Buyurtmalar</h1>${sv ? '' : '<button class="btn pri" data-a="oNew">+ Yangi buyurtma</button>'}</div>${sv ? '' : reqsHtml() + lowStock()}
+    return `<div class="vh"><h1>Buyurtmalar</h1>${sv ? '' : '<button class="btn pri" data-a="oNew">+ Yangi buyurtma</button>'}</div>${sv ? rqTeam() : reqsHtml() + rqLine() + lowStock()}
       <div class="tools${f.open ? '' : ' folded'}"><div class="seg" role="group" aria-label="Davr">${[['today', 'Bugun'], ['yest', 'Kecha'], ['week', 'Shu hafta'], ['month', 'Shu oy']].map(([k, t]) => `<button data-a="oRange" data-id="${k}" class="${f.r === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <button class="btn ftog" data-a="oFold" aria-expanded="${f.open ? 'true' : 'false'}">${f.open ? 'Filtrlarni yopish' : 'Filtrlar'}${[!f.r, f.st, f.ag, f.dr].filter(Boolean).length ? ` · ${[!f.r, f.st, f.ag, f.dr].filter(Boolean).length}` : ''}</button>
       <label class="fld fold"><span>Dan</span><input type="date" id="o_from" value="${esc(f.from)}"></label><label class="fld fold"><span>Gacha</span><input type="date" id="o_to" value="${esc(f.to)}"></label>
@@ -163,7 +163,7 @@ VIEWS.yetkazish = {
       : D.orders.filter(o => o.driver_id === me && o.status === 'delivered' && new Date(o.delivered_at) >= t0);
     const goods = {}; for (const o of l) for (const i of itemsOf(o)) goods[i.product_id] = (goods[i.product_id] || 0) + +i.qty + +(i.bonus || 0);
     // the goods to take back are stops of the same route: at one shop, the order and the return come one after the other
-    const rl = act ? retsOf(me) : [], cl = act ? colsOf(me) : [], sn = id => stopNo(me, id) ?? 1e4;
+    const rl = act ? rTog(retsOf(me)) : [], cl = act ? colsOf(me) : [], sn = id => stopNo(me, id) ?? 1e4;
     const jobs = [...l.map((x, i) => ({ k: 'o', x, i })), ...rl.map((x, i) => ({ k: 'r', x, i: 1e5 + i })), ...cl.map((x, i) => ({ k: 'c', x, i: 2e5 + i }))];
     if (act) jobs.sort((a, b) => sn(a.x.client_id) - sn(b.x.client_id) || a.i - b.i);
     return `<div class="vh"><h1>Yetkazish</h1></div><div class="tools"><div class="seg" role="group"><button data-a="dTab" data-id="act" class="${act ? 'on' : ''}">Yetkazilishi kerak</button><button data-a="dTab" data-id="done" class="${act ? '' : 'on'}">Bugun yetkazilgan</button></div></div>
@@ -314,6 +314,7 @@ function recalc() {
   if (pc) t = promoShow(pc);
   else for (const r of $$('.it', sbox)) { const qv = num($('.q', r).value), pi = $('.pr', r); r.classList.toggle('has', qv !== 0); t += qv * (amt0(pi?.dataset.v ?? pi?.value) || 0); } // data-v: a price with tiyins, shown rounded
   const el = $('#o_tot'); if (el) el.textContent = fm(t); if ($('#o_lim')) { lowShow(); limShow(t); }
+  if (S.od?.ret) rtOver();
   const rest = $('#d_rest'); if (rest) { const r = t - (amt0($('#pc')?.value) || 0) - (amt0($('#pt')?.value) || 0) - (amt0($('#pk')?.value) || 0);
     rest.innerHTML = r > 0.5 ? `Qarzga qoladi: <b class="red">${fm(r)} so'm</b>` : r < -0.5 ? `Ortiqcha to'lov (eski qarzga): <b class="grn">${fm(-r)} so'm</b>` : '<b class="grn">To\'liq to\'landi</b>'; }
   return t;
@@ -359,7 +360,7 @@ function orderSheet(id, preset = {}) {
     ${o && isBoss() && o.status !== 'delivered' && !lockM ? `<button class="btn danger" data-a="oDel" data-id="${esc(o.id)}">O'chirish</button>` : ''}
     ${o && ((ag && (lock ? o.created_by === S.me.id : !ro) && o.status === 'new') || (isBoss() && !lockM && ACTIVE.includes(o.status)) || (isRahbar() && o.status === 'delivered')) ? `<button class="btn danger" data-a="oCancel" data-id="${esc(o.id)}">Bekor qilish</button>` : ''}
     ${o && isBoss() && ACTIVE.includes(o.status) ? `<button class="btn" data-a="dOpen" data-id="${esc(o.id)}">Yetkazildi…</button>` : ''}
-    ${o && o.status === 'delivered' && (isBoss() || (ag && o.agent_id === S.me.id)) ? `<button class="btn" data-a="oRet" data-id="${esc(o.id)}">Qaytarish</button>` : ''}
+    ${o && o.status === 'delivered' && isBoss() ? `<button class="btn" data-a="oRet" data-id="${esc(o.id)}">Qaytarish</button>` : ''}
     ${ro ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="oSave">Saqlash</button>`}</div>`);
   if (o?.bonus_manual && !ro) $('.items', sbox)?.classList.add('bm');
   recalc();
@@ -436,7 +437,7 @@ function deliverSheet(id, was = null) {
     <div class="fld"><span>${need ? 'Topshirish rasmi (majburiy)' : 'Topshirish rasmi'} — faqat kamerada shu zahoti</span><div class="cam" id="ph_cam"></div></div>
     ${isBoss() && D.settings.photo_deliver !== false ? `<div class="fld"><label for="d_np">Rasm olinmasa — sababi (majburiy)</label><select id="d_np">${opts(NPR.map(x => [x, x]), '', 'Sababni tanlang')}</select><input id="d_npo" maxlength="250" placeholder="Qanday sabab? (majburiy)" aria-label="Boshqa sabab" hidden></div>` : ''}
     <div class="fld"><span>Topshirilgan miqdor (o'zgargan bo'lsa tuzating)</span>${itemsHtml(itemsOf(o), { only: true, notes: savedNotes(o) })}</div>
-    ${HAS.promo ? `<div id="o_promo" class="promo" aria-live="polite"></div>${o.manual ? `<p class="mut" style="margin:0;font-size:13px">${savedPromo(o)}</p>` : ''}` : ''}
+    ${itemsOf(o).some(i => i.base_price != null) ? `<div id="o_promo" class="promo" aria-live="polite"></div>${o.manual ? `<p class="mut" style="margin:0;font-size:13px">${savedPromo(o)}</p>` : ''}` : ''}
     <div class="fld"><span>Olingan pul</span><div class="pays">
       <label class="fld"><span>Naqd</span><input id="pc" inputmode="numeric" placeholder="0"></label>
       ${isBoss() ? `<label class="fld"><span>O'tkazma</span><input id="pt" inputmode="numeric" placeholder="0"></label>
@@ -570,7 +571,7 @@ buttons({
     const old = S.od.pcid || ''; S.od.client_id = id; if (id) S.od.pcid = id;
     S.od.pick = ''; $('#o_pick').innerHTML = pickHtml(); if (!id) { $('#o_cq')?.focus(); limShow(0); }
     const a = $('#p_amt'); if (a && id && !S.od.nd && !a.value && debtOf(id) > 0.5) a.value = fmi(debtOf(id));
-    if (S.od.ret && !S.od.id && !S.od.order_id) rtOrders(id);
+    if (S.od.ret && !S.od.id) rtOrders(id);
     if (!id) return;
     // the new shop's price list: prices still at the old shop's price change, prices typed by hand stay
     for (const r of $$('.it', sbox)) { const pid = r.dataset.p, pi = $('.pr', r), bp = $('.bp', r); if (!pi) continue;

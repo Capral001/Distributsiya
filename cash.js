@@ -94,6 +94,7 @@ function colOfficeHtml() {
 const colBadge = cid => { const x = colOpenOf(cid); return x ? `<br><span class="bdg warn">Inkassatsiyada: ${esc(sName(x.driver_id))} · ${fm(x.amount)}</span>` : ''; };
 // the office picks the shops (the whole debt unless changed), the driver and the day
 function colNewSheet(cid = '') {
+  if (!ready(() => colNewSheet(cid), [], ['debts', 'cols'])) return;   // without the errands a shop that has one already looks free
   const drv = staffBy('driver'); if (!drv.length) return toast("Faol dostavshik yo'q", 1);
   S.cn = { sel: new Set(cid && !colOpenOf(cid) && debtOf(cid) > 0.5 ? [cid] : []), amt: new Map() };
   openSheet(`${shHead('Inkassatsiya topshirish')}<div class="sh-b">
@@ -221,7 +222,7 @@ const delMinus = async (tbl, x) => { const t = await boxMinus([], takes(tbl, x))
 async function boxAsk(kind, tbl, now, was) { if (S.wr?.[kind]?.sent) return true; const t = await boxMinus(takes(tbl, now), takes(tbl, was)); return !t || ask(`${t} Yozilsinmi?`); }
 async function moveSheet(kind, bid = '', x = null) {
   // a count needs the month's figures of the box (is it its opening sum?); the others only the list of boxes
-  if (!ready(() => { const y = x && D.moves.find(m => m.id === x.id); if (!x || y) moveSheet(kind, bid, y || null); }, [...(kind === 'fix' ? ['boxes', 'boxrep'] : []), ...(x ? ['moves'] : [])], ['boxes', 'reasons'])) return;
+  if (!ready(() => { const y = x && D.moves.find(m => m.id === x.id); if (!x || y) moveSheet(kind, bid, y || null); }, [...(kind === 'fix' ? ['boxes', 'boxrep'] : []), ...(x ? ['moves'] : [])], ['boxes', 'reasons', ...(kind === 'fix' ? ['iss'] : [])])) return;   // (a count: whether its difference is a case)
   const kn = MO.boxrep === S.month, bal = id => (D.boxrep.get(id) || { b1: 0 }).b1, lo = D.boxes.filter(b => b.active || b.id === x?.from_id || b.id === x?.to_id).map(b => [b.id, `${b.name} · ${kn ? fm(bal(b.id)) : '—'}`]);
   // a count is checked against the box's balance today, worked out on the server; a box with no money and nothing
   // in or out this month or before gets its opening sum

@@ -58,14 +58,14 @@ function promoCalc(cid, pool, lines, { disc = 0, forced = [], bm = false } = {})
 }
 // what the free goods and discounts on screen are worked out from: the order being delivered, or the order editor's choices
 function promoCtx() {
-  if (!HAS.promo) return null;
+  // a delivery is counted by the order's own terms: whether the list of promotions has come to this phone does not matter
   if (S.dl && $('#ph_cam')) {
     const o = S.dl.o; if (!o || !itemsOf(o).some(i => i.base_price != null)) return null; // an order from before promotions stays as it was
     return { cid: o.client_id, pool: o.promo_snap || [], disc: +o.disc_pct || 0, forced: o.promos_forced || [], bm: !!o.bonus_manual, dl: true,
       base: new Map(itemsOf(o).map(i => [i.product_id, +(i.base_price ?? i.price)])), bon: new Map(itemsOf(o).map(i => [i.product_id, +i.bonus || 0])),
       rev: new Map(itemsOf(o).filter(i => i.price_kind === 'optom' && i.reg_price != null && i.opt_min != null).map(i => [i.product_id, [+i.opt_min, +i.reg_price]])) };
   }
-  if (!S.od || S.od.ret || S.od.ro || !$('#o_promo')) return null;
+  if (!HAS.promo || !S.od || S.od.ret || S.od.ro || !$('#o_promo')) return null;
   const forced = $$('.o_pf', sbox).filter(x => x.checked).map(x => x.value);
   return { cid: S.od.client_id || S.od.pcid, pool: promoPool(S.od.o, forced), disc: num($('#o_disc')?.value), forced, bm: !!$('#o_bm')?.checked };
 }

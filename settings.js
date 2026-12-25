@@ -122,6 +122,7 @@ function reqsHtml() {
     <p class="mut" style="font-size:13px">«Buyurtma yozish»: buyurtma saqlangach, do'konga Telegram'da «Buyurtmangiz yozildi» xabari boradi. «Yopish»: buyurtmasiz yopiladi.</p></section>`;
 }
 function tgShopSheet(cid) {
+  if (!ready(() => tgShopSheet(cid), [], ['shoptg'])) return;   // «nobody is linked» is said by the list only
   const c = M.clients.get(cid), l = D.shopTg.get(cid) || [], bot = D.settings.tg_bot; if (!c) return;
   openSheet(`${shHead('Telegram: ' + c.name)}<div class="sh-b">
     <p class="mut" style="margin:0">Do'kon egasi yoki sotuvchisi botga ulansa: qarzini, so'nggi buyurtmalarini, oy bo'yicha solishtirmani va narxlarni o'zi ko'radi; mol yetkazilganda va to'lov qabul qilinganda xabar oladi; buyurtmani botga yozib yuboradi (u sizga «Buyurtmalar»da chiqadi).</p>

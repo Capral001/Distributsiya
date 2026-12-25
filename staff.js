@@ -101,6 +101,7 @@ function staffSheet(id) {
 const archLine = id => { const r = M.alog?.get(id);
   return r && r.action === 'archive' ? `${dFull(tkDay(r.at))} · ${r.reason}${r.note ? ` (${r.note})` : ''}${r.actor ? ` · ${sName(r.actor)}` : ''}` : "sababi yozilmagan (oldin o'chirilgan)"; };
 function archSheet(kind, id) {
+  if (!ready(() => archSheet(kind, id), [], kind === 'staff' ? ['orders', 'rets', 'cash', 'iss'] : ['debts'])) return;   // what stands in the way is told by these
   const st = kind === 'staff', x = st ? M.staff.get(id) : M.clients.get(id); if (!x) return;
   const w = [], shops = st ? D.clients.filter(c => c.active !== false && !c.merged_into && (c.agent_id === id || c.agent2_id === id || c.driver_id === id)).length : 0;
   if (!st && debtOf(id) > 0.5) w.push(`<p class="note" style="margin:0">Qarzi bor: <b>${fm(debtOf(id))}</b> so'm. Qarz o'chmaydi — «Qarzdor do'konlar»da qoladi, to'lovni olish mumkin.</p>`);

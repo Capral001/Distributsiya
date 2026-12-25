@@ -749,14 +749,14 @@ const newer = (k, n) => n > NET.lo && n >= (NET.at.get(k) || 0) && !!NET.at.set(
 // the month each list of one month on screen is of; the orders this phone has written that the list does not know yet
 const MO = {}, TMP = new Map();
 // their names for the warning
-const NETN = { staff: 'xodimlar', products: 'mahsulotlar', clients: "do'konlar", settings: 'sozlamalar', ref: 'narx turlari va toifalar', opt: 'optom shartlari', reasons: 'sabablar', rets: 'qaytarishlar', visits: 'tashriflar', locs: 'GPS izlari',
+const NETN = { staff: 'xodimlar', products: 'mahsulotlar', clients: "do'konlar", settings: 'sozlamalar', ref: 'narx turlari va toifalar', opt: 'optom shartlari', reasons: 'sabablar', rets: 'qaytarishlar', rreq: "qaytarish so'rovlari", visits: 'tashriflar', locs: 'GPS izlari',
   orders: 'buyurtmalar', debts: 'qarzlar', pays: "to'lovlar", exps: 'xarajatlar', hands: 'topshirilgan pullar', cash: "qo'ldagi pul", stock: "ombor qoldig'i", receipts: 'kirimlar', costs: 'tannarxlar', rep: 'oy hisoboti', plan: 'reja', routes: 'marshrutlar',
   closed: 'yopilgan oylar', arch: 'arxiv hajmi', tg: 'Telegram ulanishlari', boxes: 'kassalar', boxrep: "kassa qoldig'i", moves: "pul ko'chirishlar", pnl: "o'tgan oy foydasi", sup: 'yetkazib beruvchilar', spays: "yetkazib beruvchi to'lovlari",
   woffs: 'hisobdan chiqarishlar', counts: 'sanoqlar', tasks: 'vazifalar', kpi: 'KPI', sal: 'ish haqi', reqs: "do'konlar xabarlari", shoptg: "do'konlar Telegrami", aging: 'qarz muddatlari', iss: 'farqlar', eq: 'jihozlar', promo: 'aksiyalar',
   wk: 'haftalik reja', watch: 'nazorat', alog: 'arxiv tarixi', chains: 'tarmoqlar', pins: 'borish vaqtlari', rpend: 'mashinadagi mollar', racc: 'qabul qilingan qaytarishlar', rstock: 'brak ombori', cols: 'inkassatsiya', fixes: 'tuzatishlar', ping: 'qarzlar' };
 const netNames = l => { const n = [...new Set(l.map(k => NETN[k]).filter(Boolean))]; return n.slice(0, 2).join(', ') + (n.length > 2 ? ` va yana ${n.length - 2} ta` : ''); };
 // the lists the app opens and works without, as before their database update: the person is told, nothing stops
-const SOFT = new Set(['ref', 'opt', 'reasons', 'rets', 'rpend', 'racc', 'rstock', 'cols', 'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'hrep', 'fixes']);
+const SOFT = new Set(['ref', 'opt', 'reasons', 'rets', 'rreq', 'rpend', 'racc', 'rstock', 'cols', 'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'hrep', 'fixes']);
 // one list read once; gives back its error (never thrown) or null
 function readOne(k) {
   const n = ++NET.n, ep = NET.ep; NET.run.set(k, [n, Date.now()]);
@@ -794,8 +794,9 @@ function tmpWait(o, again) {
 }
 // A window that writes back what the lists show opens only when they have come (SD-01): at once when nothing is missing;
 // else they are read once more, and it opens then, or the person is told. strict: they must be up to date; had: enough
-// that they came once since the app was opened (an agent goes on writing orders with the lists of the morning)
-const lack = (strict, had) => [...strict.filter(k => NET.bad.has(k) || (NET.ok.get(k) || 0) <= (NET.due.get(k) ?? -1) || /^(sal|boxrep|plan)$/.test(k) && MO[k] !== S.month), ...had.filter(k => NET.bad.has(k) && !NET.ok.has(k))];
+// that they came once since the app was opened (an agent goes on writing orders with the lists of the morning). One that has
+// not come yet since then is missing whether its reading has failed or is still on its way: an empty list is not «there is none»
+const lack = (strict, had) => [...strict.filter(k => NET.bad.has(k) || (NET.ok.get(k) || 0) <= (NET.due.get(k) ?? 0) || /^(sal|boxrep|plan)$/.test(k) && MO[k] !== S.month), ...had.filter(k => !NET.ok.has(k))];
 // skip: opens the window without the strict lists that do not come
 function ready(again, strict, had = [], skip = null) {
   const l = lack(strict, had); if (!l.length) return true;
@@ -803,7 +804,7 @@ function ready(again, strict, had = [], skip = null) {
   const was = sbox.firstChild, v = S.view, ep = NET.ep, d = S.gate = toastEl(`Ro'yxat yuklanmoqda: ${netNames(l)}…`, 0, 12e3);
   readIn(l).then(() => {
     d.remove(); if (ep !== NET.ep || S.gate !== d) return; S.gate = null;
-    if (sbox.firstChild !== was || S.view !== v || S.win?.size || !$('#ask').hidden) return;   // the person went on to something else meanwhile
+    if (sbox.firstChild !== was || v && S.view !== v || S.win?.size || !$('#ask').hidden) return;   // the person went on to something else meanwhile
     const m = lack(strict, had);
     const er = m.map(k => NET.err.get(k)).find(Boolean);   // not the internet's fault: said as it is
     if (m.length && skip && m.every(k => strict.includes(k))) skip();
@@ -844,7 +845,7 @@ function netDraw() {
 }
 window.addEventListener('online', () => { netRetry(true); wCheck(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { netRetry(true); wCheck(true); } });
-const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'opt', 'reasons', 'rets', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
+const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'opt', 'reasons', 'rets', 'rreq', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
   'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols', 'fixes'];
 const pending = new Set(); let pTimer = null;
 // drawn again after a live update; on the weekly plan not while a day is being picked, the search typed or it saves:
@@ -901,6 +902,7 @@ function subscribe() {
     on('returns', 'rets', 'debts', 'stock', 'rep', ...(HAS.task !== false ? ['kpi', 'sal'] : []), ...(HAS.aging !== false ? ['aging'] : []), ...(HAS.rep6 !== false ? ['hrep'] : []), ...(HAS.qb !== false ? ['rpend', 'rstock'] : [])); on('return_items', 'rets', 'stock', ...(HAS.qb !== false ? ['rpend', 'rstock'] : [])); on('reasons', 'reasons');
     if (S.role === 'driver') on('returns', 'clients', ...(HAS.pin !== false ? ['pins'] : [])); // a return given to a driver brings its shop (and its time for the day) into the driver's list (and a week later takes it away)
   });
+  if (HAS.rreq !== false && S.role !== 'driver') mk('live-rreq', on => on('return_requests', 'rreq'));   // an agent's request, and what became of it (0036)
   if (HAS.box !== false && isBoss()) mk('live-box', on => { on('cashboxes', 'boxes', 'boxrep'); on('cash_moves', 'moves', 'boxrep', ...fx); on('expense_categories', 'boxes'); });
   if (HAS.shop !== false) mk('live-shop', on => { on('shop_requests', 'reqs'); });
   if (HAS.iss !== false && isBoss()) mk('live-iss', on => on('cash_issues', 'iss'));
@@ -1049,7 +1051,7 @@ function menuGroups(list) {
   const out = list.map(([id, t, ks]) => [id, t, ks.filter(k => have.has(k)).map(k => [k, have.get(k)])]).filter(g => g[2].length);
   return { out, rest: [...have].filter(([k]) => !used.has(k)) };
 }
-const mBadge = k => { const n = k === 'farq' ? issWait().length : 0; return n ? `<span class="cnt bad" title="E'tibor kutayotgan farqlar">${n}</span>` : ''; };
+const mBadge = k => { const n = k === 'farq' ? issWait().length : k === 'qaytarish' && isBoss() ? D.rreq.filter(x => x.status === 'new').length : 0; return n ? `<span class="cnt bad" title="${k === 'farq' ? "E'tibor kutayotgan farqlar" : "Kutayotgan qaytarish so'rovlari"}">${n}</span>` : ''; };
 function menuRender() {
   if (!S.role) return menuClear();
   document.body.classList.add('menu'); $('#burger').hidden = false;

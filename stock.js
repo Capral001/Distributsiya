@@ -316,7 +316,7 @@ async function mnSave(btn) {
 }
 // goods written off: spoiled, damaged, lost; out of stock, and a loss at purchase cost
 function woSheet(brak = false) {
-  if (!ready(() => woSheet(brak), brak ? ['rstock'] : [], ['reasons', 'sup'])) return;
+  if (!ready(() => woSheet(brak), brak ? ['rstock'] : [], ['reasons', 'sup', 'stock'])) return;
   const rs = D.reasons.filter(r => r.kind === 'writeoff' && r.active);
   const bl = brak ? D.products.filter(p => (D.rstock.get(p.id)?.b || 0) > 1e-9) : [];
   if (brak && !bl.length) return toast("Brak omborida mol yo'q", 1);
@@ -340,7 +340,7 @@ async function woSave(btn, brak = false) {
 }
 // a stock count: what is really in the warehouse; the difference corrects the stock
 function cntSheet() {
-  if (!ready(cntSheet, [], ['counts', 'rpend'])) return;
+  if (!ready(cntSheet, [], ['counts', 'rpend', 'rets', 'orders', 'stock'])) return;   // (what is in the vans is asked and told by these)
   const none = !D.counts.length, first = none && ![...D.stock.values()].some(s => s.in);
   // orders given to drivers: their goods may be in the van already or still on the shelf; the count asks (finding 6)
   const dro = D.orders.filter(o => !o.archive && (o.status === 'onway' || (o.status === 'confirmed' && o.driver_id)));
