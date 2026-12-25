@@ -2,7 +2,7 @@ import CFG from './config.js';
 import { $, $$, esc, fm, fmi, amt, setSkew, today, addDays, dayRange, opts, RL, DIST, DEPOT, monthName, DEV, S, D, HAS, VER, M, VIEWS, A, LOAD, WRITE, READS, LATER, STAY, buttons, changing, tkNow, tkHm, tkDay, dFull } from './base.js';
 import { setRange } from './orders.js';
 import { wkHold, yqGps } from './routes.js';
-import { issWait } from './cash.js';
+import { issWait, PING } from './cash.js';
 import { hTabs } from './reports.js';
 import { watchTick, tgLive } from './settings.js';
 
@@ -753,7 +753,7 @@ const NETN = { staff: 'xodimlar', products: 'mahsulotlar', clients: "do'konlar",
   orders: 'buyurtmalar', debts: 'qarzlar', pays: "to'lovlar", exps: 'xarajatlar', hands: 'topshirilgan pullar', cash: "qo'ldagi pul", stock: "ombor qoldig'i", receipts: 'kirimlar', costs: 'tannarxlar', rep: 'oy hisoboti', plan: 'reja', routes: 'marshrutlar',
   closed: 'yopilgan oylar', arch: 'arxiv hajmi', tg: 'Telegram ulanishlari', boxes: 'kassalar', boxrep: "kassa qoldig'i", moves: "pul ko'chirishlar", pnl: "o'tgan oy foydasi", sup: 'yetkazib beruvchilar', spays: "yetkazib beruvchi to'lovlari",
   woffs: 'hisobdan chiqarishlar', counts: 'sanoqlar', tasks: 'vazifalar', kpi: 'KPI', sal: 'ish haqi', reqs: "do'konlar xabarlari", shoptg: "do'konlar Telegrami", aging: 'qarz muddatlari', iss: 'kassa farqlari', eq: 'jihozlar', promo: 'aksiyalar',
-  wk: 'haftalik reja', watch: 'nazorat', alog: 'arxiv tarixi', chains: 'tarmoqlar', pins: 'borish vaqtlari', rpend: 'mashinadagi mollar', racc: 'qabul qilingan qaytarishlar', rstock: 'brak ombori', cols: 'inkassatsiya', fixes: 'tuzatishlar' };
+  wk: 'haftalik reja', watch: 'nazorat', alog: 'arxiv tarixi', chains: 'tarmoqlar', pins: 'borish vaqtlari', rpend: 'mashinadagi mollar', racc: 'qabul qilingan qaytarishlar', rstock: 'brak ombori', cols: 'inkassatsiya', fixes: 'tuzatishlar', ping: 'qarzlar' };
 const netNames = l => { const n = [...new Set(l.map(k => NETN[k]).filter(Boolean))]; return n.slice(0, 2).join(', ') + (n.length > 2 ? ` va yana ${n.length - 2} ta` : ''); };
 // the lists the app opens and works without, as before their database update: the person is told, nothing stops
 const SOFT = new Set(['ref', 'opt', 'reasons', 'rets', 'rpend', 'racc', 'rstock', 'cols', 'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'hrep', 'fixes']);
@@ -863,9 +863,13 @@ async function drvTick() {
 // of their own, opened only when they loaded: a channel that names a missing table stops all its live updates.
 const LIVE = { bad: new Set(), t: null, r: null };
 function subscribe() {
-  const mk = (name, f) => {
+  // own: a table the base may not have and the phone cannot know of. Its state is not watched: nothing is said, and the lists are not read again for its sake (the line
+  // breaks for all the channels at once, and the others see to that). The others stand and this one is refused three times over: there is no such table, asked no more
+  const mk = (name, f, own) => {
+    let no = 0;
     const ch = sb.channel(name), on = (t, ...ks) => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => ks.forEach(reloadSoon)); f(on, ch);
     ch.subscribe(st => {
+      if (own) { if (st === 'SUBSCRIBED') no = 0; else if (st === 'CHANNEL_ERROR' && !LIVE.bad.size && ++no > 2) ch.unsubscribe(); return; }
       if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') {
         LIVE.bad.add(name);
         if (!LIVE.t) LIVE.t = setTimeout(() => { LIVE.t = null; if (LIVE.bad.size) logErr({ message: "Jonli yangilanish 2 daqiqadan ko'p uzilib qoldi", stack: [...LIVE.bad].join(', ') }, 'live'); }, 12e4);
@@ -913,6 +917,8 @@ function subscribe() {
   if (HAS.col !== false && (isBoss() || S.role === 'driver')) mk('live-col', on => on('collections', 'cols', ...(S.role === 'driver' ? ['clients', 'debts', ...(HAS.pin !== false ? ['pins'] : [])] : [])));
   if (HAS.qb !== false && (isBoss() || S.role === 'driver')) mk('live-qb', on => { on('ret_accepts', 'rpend', 'racc', ...(isBoss() ? ['rstock', 'stock', 'rep', 'pnl'] : [])); if (isBoss()) on('ret_accept_items', 'rpend', 'racc', 'rstock', 'stock'); });
   if (HAS.fix !== false && isBoss()) mk('live-fix', on => on('debt_fixes', 'debts', 'aging', 'sup', 'fixes', ...(HAS.rep6 !== false ? ['hrep'] : [])));   // a correction of a debt
+  // the same one reaches who names the debt to the shop — its agent, his supervisor (0034): the signal says only which shop, and only that shop's debt is read again
+  if (S.role === 'agent' || S.role === 'supervisor') mk('live-ping', (on, ch) => ch.on('postgres_changes', { event: '*', schema: 'public', table: 'debt_pings' }, p => { const c = p.new?.client_id; if (c) { PING.add(c); reloadSoon('ping'); } }), true);
   if (HAS.sup !== false && isBoss()) mk('live-sup', on => { on('suppliers', 'sup'); on('supplier_payments', 'sup', 'spays', 'boxrep', ...fx); on('write_offs', 'woffs', 'stock', 'rep', 'pnl'); on('stock_counts', 'counts', 'stock', 'rep', 'pnl'); });
 }
 

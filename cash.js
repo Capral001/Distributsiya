@@ -1,7 +1,7 @@
 import { $, esc, fm, fmi, num, amt, sum, today, addDays, dFull, tkHm, tm, fmDist, dayRange, opts, RL, PM, EXP, monthName, shiftMonth, monthSel, DEV, S, D, HAS, NOREP, rsn, M, VIEWS, tkDay, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
 import { sb, isBoss, sName, cName, cAddr, noTbl, q, all, newId, write, wPick, wSum, wWho, wDay, toast, ask, openSheet, closeSheet, shHead, busy, wMine, simPos, debtOf, staffBy, fmq, isClosed, closedNote, dayBad, dayFld, dayOk, NET, newer, MO, load, readIn, saved, ready, netDraw, render } from './core.js';
 import { hereOnce } from './clients.js';
-import { telA, navLinks, pickHtml } from './orders.js';
+import { telA, navLinks, pickHtml, limFresh } from './orders.js';
 import { pendingOf, colsOf, pinLine } from './routes.js';
 import { RD } from './reports.js';
 import { notifyShop } from './settings.js';
@@ -531,17 +531,19 @@ VIEWS.hisob = {
   },
   after: () => fixFill(),
 };
+// who takes cash from a shop and hands it in: the one list of the roles, the same as cash_role() of the base (0034). A role added there is added here
+const cashRole = r => r === 'driver';
 // the debt is put in as the sum: an old one would be paid twice. nd: the debts do not come — the window opens without them
 function paySheet(cid = '', nd = false) {
   if (!ready(() => paySheet(cid, nd), nd ? [] : ['debts'], ['boxes'], () => paySheet(cid, true))) return;
   S.od = { id: '', client_id: cid, pick: '', ro: false, pay: true, nd };
-  const takers = D.staff.filter(s => s.active && (s.role === 'driver' || s.role === 'agent'));
+  const takers = D.staff.filter(s => s.active && cashRole(s.role));
   openSheet(`${shHead("To'lov qabul qilish")}<div class="sh-b">${nd ? '<p class="note" style="margin:0"><b class="red">Qarzlar yuklanmadi</b>, shuning uchun summa qo\'yilmadi. Bu to\'lov allaqachon yozilmaganini tekshirib, summani o\'zingiz yozing.</p>' : ''}
     <div class="fld"><span>Mijoz</span><div class="pick" id="o_pick">${pickHtml()}</div></div>
     <div class="row2"><label class="fld"><span>Summa, so'm</span><input id="p_amt" inputmode="numeric" value="${!nd && cid && debtOf(cid) > 0.5 ? fmi(debtOf(cid)) : ''}"></label>${dayFld('p_date')}</div>
     <div class="row2"><label class="fld"><span>Usul</span><select id="p_m">${opts(Object.entries(PM), 'cash')}</select></label>
     <label class="fld"><span>Pulni kim oldi</span><select id="p_st">${opts(takers.map(s => [s.id, `${s.name} (${RL[s.role]})`]), '', 'Ofis (kassaga tushdi)')}</select></label></div>
-    <p class="mut" style="margin:0;font-size:13px">Naqd pulni dostavshik yoki agent olgan bo'lsa, uni tanlang: pul uning qo'lida hisoblanadi, kassaga topshirgach «Naqd topshirildi» bilan belgilaysiz.</p>
+    <p class="mut" style="margin:0;font-size:13px">Naqd pulni dostavshik olgan bo'lsa, uni tanlang: pul uning qo'lida hisoblanadi, kassaga topshirgach «Naqd topshirildi» bilan belgilaysiz.</p>
     ${D.boxes.length ? `<label class="fld"><span>Qaysi kassaga tushdi</span><select id="p_box">${boxOpts('', "To'lov usuli bo'yicha (asosiy)")}</select></label>` : ''}
     <label class="fld"><span>Izoh</span><input id="p_note"></label></div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="kPaySave">Saqlash</button></div>`);
@@ -583,8 +585,9 @@ async function expSave(btn, id = '') {
 // h: one that is there is being changed
 function handSheet(sid = '', h = null) {
   if (!ready(() => { const y = h && D.hands.find(x => x.id === h.id); if (!h || y) handSheet(y ? y.staff_id : sid, y || null); }, ['cash', ...(h ? ['hands'] : [])], ['boxes'])) return;   // what is on hand is put in as the sum: an old one would be handed in twice
-  const l = D.staff.filter(s => (s.active && (s.role === 'driver' || s.role === 'agent')) || (s.id === sid && (h || onHand(s.id) > 0.5))).sort((a, b) => onHand(b.id) - onHand(a.id));
-  openSheet(`${shHead(h ? "Topshirilgan pulni o'zgartirish" : 'Naqd pul topshirildi')}<div class="sh-b">${h ? '' : `<p class="note" style="margin:0">Dostavshik yoki agent yig'gan naqd pulni kassaga topshirganini yozing. Uning qo'lidagi qoldiq shuncha kamayadi.</p>`}
+  // (whoever has cash left on him may hand it in, whatever he is now: an agent of before 0034, a dismissed driver)
+  const l = D.staff.filter(s => (s.active && cashRole(s.role)) || onHand(s.id) > 0.5 || (s.id === sid && h)).sort((a, b) => onHand(b.id) - onHand(a.id));
+  openSheet(`${shHead(h ? "Topshirilgan pulni o'zgartirish" : 'Naqd pul topshirildi')}<div class="sh-b">${h ? '' : `<p class="note" style="margin:0">Dostavshik yig'gan naqd pulni kassaga topshirganini yozing. Uning qo'lidagi qoldiq shuncha kamayadi.</p>`}
     <label class="fld"><span>Kim topshirdi</span><select id="h_st">${opts(l.map(s => [s.id, `${s.name} · qo'lida ${fm(onHand(s.id))}`]), sid, 'Tanlang')}</select></label>
     <div class="row2"><label class="fld"><span>Summa, so'm</span><input id="h_amt" inputmode="numeric" value="${h ? esc(String(+h.amount)) : sid && onHand(sid) > 0.5 ? fmi(onHand(sid)) : ''}"></label>${dayFld('h_date', h?.date)}</div>
     ${D.boxes.length ? `<label class="fld"><span>Qaysi kassaga</span><select id="h_box">${boxOpts(h?.cashbox_id || '', `${defBox('cash')?.name || 'Asosiy kassa'}`)}</select></label>` : ''}
@@ -631,6 +634,17 @@ function fixW(tbl, see) { return { step: 1,   // (hoisted: another section's kin
 
 /* ---------- a debt corrected (0032): the owner's own document, of a shop or of a supplier ---------- */
 const dfName = id => M.clients.get(id)?.name || supName(id), dfOld = e => /^Qarz hozirgina o'zgardi/.test(e?.message || ''), dfSum = v => { const c = Math.round(Math.abs(v) * 100); return (+v < 0 && c ? '−' : '') + fm(Math.floor(c / 100)).replace(/ /g, '\u00a0') + (c % 100 ? ',' + String(c % 100).padStart(2, '0').replace(/0$/, '') : ''); };   // with the tiyin, when there are any; one sum is never on two lines
+/* a debt corrected reaches an open program of who names it to the shop (0034, core.js: live-ping). PING: the shops named since the last reading. PINGD: what was read of
+   them, until a reading of the whole list that began later has come: one that began earlier and comes after does not bring the old debt back */
+const PING = new Set(), PINGD = new Map();
+function pingPut() {
+  for (const [id, x] of PINGD) {
+    const d = x.n > (NET.at.get('debts') || 0), a = x.n > (NET.at.get('aging') || 0); if (!d && !a) { PINGD.delete(id); continue; }
+    if (d) if (x.d) debtRow(x.d); else for (const m of [D.debt, D.room, D.lastOrd]) m.delete(id);   // (no row: the shop is another agent's now)
+    if (a && x.a !== undefined) if (x.a) D.aging.set(id, x.a); else D.aging.delete(id);
+  }
+}
+const debtRow = r => { D.debt.set(r.client_id, +r.debt); D.lastOrd.set(r.client_id, r.last_order); if (r.room == null) D.room.delete(r.client_id); else D.room.set(r.client_id, +r.room); };
 const dfDebt = (id, sup) => sup ? D.sdebt.get(id)?.d || 0 : debtOf(id);
 // key: c|a shop, s|a supplier
 function debtSheet(key) {
@@ -796,7 +810,15 @@ buttons({
 D.room = new Map();   // how much more may be ordered by the shop's limit: the base counts it (0033), the program only shows it; no row — no limit, or an older base
 loaders({
   // a function also gives at most 1000 rows a request: read it page by page
-  debts: async () => { const n = NET.n, l = await all(() => sb.rpc('client_debts').order('client_id')); if (!newer('debts', n)) return; D.debt = new Map(l.map(r => [r.client_id, +r.debt])); D.room = new Map(l.filter(r => r.room != null).map(r => [r.client_id, +r.room])); D.lastOrd = new Map(l.map(r => [r.client_id, r.last_order])); },
+  debts: async () => { const n = NET.n, l = await all(() => sb.rpc('client_debts').order('client_id')); if (!newer('debts', n)) return; D.debt = new Map(l.map(r => [r.client_id, +r.debt])); D.room = new Map(l.filter(r => r.room != null).map(r => [r.client_id, +r.room])); D.lastOrd = new Map(l.map(r => [r.client_id, r.last_order])); pingPut(); limFresh(); },
+  // the debts (and how old they are) of the shops named by the signal, and of no other
+  ping: async () => {
+    const n = NET.n, ids = [...PING]; PING.clear(); if (!ids.length) return;
+    try {
+      const [d, a] = await Promise.all([q(sb.rpc('client_debts').in('client_id', ids)), HAS.aging ? q(sb.rpc('debt_aging').in('client_id', ids)) : null]), of = (l, id) => l && (l.find(r => r.client_id === id) || null);
+      for (const id of ids) if (!(PINGD.get(id)?.n > n)) PINGD.set(id, { n, d: of(d, id), a: a ? of(a, id) : undefined }); pingPut(); limFresh(ids);
+    } catch (e) { ids.forEach(id => PING.add(id)); throw e; }
+  },
   // money: the office gets the month on screen, a driver only their own payments of today
   pays: async () => {
     if (!isBoss() && S.role !== 'driver') return; const n = NET.n, m = S.month;
@@ -883,4 +905,4 @@ changing({
 });
 moneyFields('#p_amt, #cl_amt, #e_amt, #h_amt, #mv_amt, #df_amt');
 
-export { seeE, sumW, boxW, fixBits, fixHtml, fixFill, fixWhy, docFix, fixW, drvColCard, colStT, colPlaceT, colNoGps, onHand, delBtn, boxName, defBox, boxOf, boxOpts, IST, issDiff, issFine, issRk, issWait, issAlert };
+export { PING, pingPut, dfSum, seeE, sumW, boxW, fixBits, fixHtml, fixFill, fixWhy, docFix, fixW, drvColCard, colStT, colPlaceT, colNoGps, onHand, delBtn, boxName, defBox, boxOf, boxOpts, IST, issDiff, issFine, issRk, issWait, issAlert };

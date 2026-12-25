@@ -2,8 +2,8 @@ import { esc, fm, sum, pad, today, addDays, dFull, hm, tm, opts, PM, monthName, 
 import { sb, sheet, isBoss, sName, cName, ptOf, noTbl, q, all, busy, debtOf, staffBy, fmq, isClosed, fileSheet, NET, newer, load, render, drawerClose } from './core.js';
 import { ST, pShort, itemsOf } from './orders.js';
 import { kmTxt, roadK } from './routes.js';
-import { colStT, colPlaceT, colNoGps, boxName, IST, issDiff, issFine, issRk } from './cash.js';
-import { qbBy, supName } from './stock.js';
+import { colStT, colPlaceT, colNoGps, boxName, IST, issDiff, issFine, issRk, pingPut } from './cash.js';
+import { qbBy, supName, minT } from './stock.js';
 import { EQS, eqWhere } from './equip.js';
 import { pctS, prTables } from './promos.js';
 import { planSum } from './plan.js';
@@ -951,7 +951,7 @@ async function monthBook(m) {
     ...hands.map(h => [dFull(h.date), sName(h.staff_id), R(+h.amount), h.note || '', h.created_by ? sName(h.created_by) : '']), total(5, [2], [S1(hands, h => h.amount)])] });
   const rq = (r, pid) => sum((r.receipt_items || []).filter(i => i.product_id === pid), i => i.qty);
   sheets.push({ name: 'Kirimlar', rows: [['Sana', 'Izoh', ...P.map(p => p.short || p.name), 'Kiritgan'],
-    ...recs.map(r => [dFull(r.date), r.note || '', ...P.map(p => rq(r, p.id) || ''), r.created_by ? sName(r.created_by) : '']), { bold: true, v: ['Jami', '', ...P.map(p => sum(recs, r => rq(r, p.id)) || ''), ''] }] });
+    ...recs.map(r => [dFull(r.date), [minT(r, recs), r.note].filter(Boolean).join('. '), ...P.map(p => rq(r, p.id) || ''), r.created_by ? sName(r.created_by) : '']), { bold: true, v: ['Jami', '', ...P.map(p => sum(recs, r => rq(r, p.id)) || ''), ''] }] });
   sheets.push({ name: 'Tashriflar', rows: [['Sana', 'Vaqt', 'Xodim', 'Mijoz', 'Tuman', 'Turi', 'Natija', 'Masofa, m', 'GPS', 'Rasm', 'Izoh'],
     ...visits.map(v => [dFull(v.date), hm(v.at), sName(v.staff_id), cl(v.client_id).name || '—', cl(v.client_id).district || '', v.kind === 'delivery' ? 'Yetkazish' : 'Tashrif', v.result || '', v.distance_m ?? '', v.verified ? 'Tasdiqlangan' : 'Tasdiqlanmagan', v.photo ? 'Bor' : '', v.note || ''])] });
   sheets.push({ name: 'Qarzlar', rows: [['Mijoz', 'Telefon', 'Tuman', 'Agent', "Qarz, so'm", 'Oxirgi buyurtma'],
@@ -994,7 +994,7 @@ loaders({
   // the month's figures come from the server: an agent gets only their own, gross profit and expenses only the office
   rep: async () => { if (S.role === 'driver') return; const n = NET.n, l = await q(sb.rpc('month_report', { m: S.month })); if (newer('rep', n)) D.rep = { ...NOREP, ...l }; },
   // how old the shops' debts are (the reports; an agent's debtors list)
-  aging: async () => { if (S.role === 'driver') return; try { D.aging = new Map((await all(() => sb.rpc('debt_aging').order('client_id'))).map(r => [r.client_id, r])); HAS.rep6 = isBoss(); HAS.aging = true; } catch (e) { if (!noTbl(e)) throw e; D.aging = new Map(); HAS.rep6 = false; HAS.aging = false; } },
+  aging: async () => { if (S.role === 'driver') return; const n = NET.n; try { const l = await all(() => sb.rpc('debt_aging').order('client_id')); HAS.rep6 = isBoss(); HAS.aging = true; if (newer('aging', n)) { D.aging = new Map(l.map(r => [r.client_id, r])); pingPut(); } } catch (e) { if (!noTbl(e)) throw e; D.aging = new Map(); HAS.rep6 = false; HAS.aging = false; } },
   // the reports screen asks the server again next time it is shown
   hrep: async () => { H.key = ''; EF.at = 0; RD.at = 0; }, // reports read again when shown (the promotion effect keeps its figures until the new ones come),
 });

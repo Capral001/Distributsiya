@@ -289,12 +289,15 @@ function limOf() {
 const limOver = (x, t) => { const s = Math.round(t * 100) / 100; return x && s > Math.max(x.room, x.own ?? -Infinity) + 0.004 ? s - x.room : 0; };
 function limShow(t) {
   const el = $('#o_lim'), ov = $('#o_over'); if (!el) return;
-  const x = limOf(), n = limOver(x, t), ag = !isBoss(), most = x && Math.max(x.room, x.own || 0), zero = +M.clients.get(S.od.client_id)?.debt_limit === 0;
+  S.od.t = t; const x = limOf(), n = limOver(x, t), ag = !isBoss(), hold = !n && document.activeElement?.id === 'o_lr', most = x && Math.max(x.room, x.own || 0), zero = +M.clients.get(S.od.client_id)?.debt_limit === 0;
   el.className = x && most <= 0 ? 'red' : 'mut';
   el.textContent = !x ? '' : most > 0 ? (x.own != null ? `Limit bo'yicha bu buyurtma ko'pi bilan ${sumN(most)} bo'lishi mumkin` : roomTxt(most))
     : !ag ? roomTxt(0) : zero ? "Bu do'konning limiti 0: unga buyurtmani faqat ofis yozadi. Ofisga ayting" : "Limit to'lgan: do'kon qarzini to'lagach yozing yoki ofisga ayting";
-  ov.hidden = !n; $('#o_ovt').textContent = n ? `Limitdan ${sumN(n)} oshadi${ag ? ': kamaytiring yoki ofisga ayting' : ''}` : ''; $('#o_tot')?.classList.toggle('red', !!n);
+  ov.hidden = !n && !hold; $('#o_ovt').className = hold ? 'mut' : 'red'; $('#o_ovt').textContent = n ? `Limitdan ${sumN(n)} oshadi${ag ? ': kamaytiring yoki ofisga ayting' : ''}` : hold ? "Endi limitga sig'adi: sabab shart emas" : ''; $('#o_tot')?.classList.toggle('red', !!n);
 }
+// the debts have come while the window of an order is open (somebody else's order of this shop, its payment): the line and the frame say the new number at once. Nothing else
+// of the window is drawn; the frame does not go from under the hands of who is writing the reason. ids: only these shops were read — then the number of a refusal is old for them
+const limFresh = ids => setTimeout(() => { const d = S.od; if (!d || !$('#o_lim')) return; if (ids?.includes(d.room?.cid)) d.room = null; limShow(d.t || 0); });   // (after the loader: only then its list counts as read)
 // the base has refused by one of the three limits: its number is newer than the lists of this phone. What is typed stays, and the field that is wanted is ready
 function limSays(e) {
   const d = S.od, v = e?.details, m = e?.message || ''; if (!d || !$('#o_lim') || v == null) return;
@@ -636,4 +639,4 @@ changing({
 });
 moneyFields('#pc, #pt, #pk');
 
-export { vBadge, visitRow, ckOpen, ST, ACTIVE, badge, pShort, itemsOf, telA, navLinks, setRange, pickHtml, itemsHtml, readItems, recalc, orderSheet, roomOf, roomTxt, limNote };
+export { vBadge, visitRow, ckOpen, ST, ACTIVE, badge, pShort, itemsOf, telA, navLinks, setRange, pickHtml, itemsHtml, readItems, recalc, orderSheet, roomOf, roomTxt, limNote, limFresh };

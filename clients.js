@@ -4,6 +4,7 @@ import { ST, telA, roomOf, roomTxt } from './orders.js';
 import { llOf, ynav } from './routes.js';
 import { eqOfShop } from './equip.js';
 import { archLine } from './staff.js';
+import { dfSum } from './cash.js';
 import { NPK } from './reports.js';
 import { myShop } from './settings.js';
 /* a shop's photos from outside and from inside, 1 to 3 of each, taken on the spot (stage 18). The office, the shop's agent
@@ -501,9 +502,9 @@ async function coSave(btn) {
 const newAlert = () => isBoss() && HAS.eq && newShops().length ? `<a class="iss-al iss-explained" href="#mijoz" data-a="cNewOnes"><b>Yangi do'konlar: ${newShops().length} ta</b> · agentlar qo'shgan, ofis tasdiqlashini kutmoqda</a>` : '';
 
 /* a shop's reconciliation act: its debt at the start, what it took, paid and gave back, its debt at the end */
-const ACT_K = { order: 'Yetkazildi', return: 'Qaytarildi', payment: "To'lov", receipt: 'Mol olindi (kirim)', spay: "To'lov", fix: 'Qarz tuzatildi' };
+const ACT_K = { order: 'Yetkazildi', return: 'Qaytarildi', payment: "To'lov", receipt: 'Mol olindi (kirim)', rback: 'Yetkazib beruvchiga qaytarildi', rfix: 'Kirim tuzatildi', spay: "To'lov", fix: 'Qarz tuzatildi' };
 // the act's columns and closing words: a shop owes us, we owe a supplier
-const actCols = a => a.sup ? ["Mol olindi (qarzimiz +)", "To'landi (qarzimiz −)"] : ['Berildi (qarz +)', "To'landi, qaytdi (qarz −)"];
+const actCols = a => a.sup ? ["Mol olindi (qarzimiz +)", "To'landi, qaytarildi (qarzimiz −)"] : ['Berildi (qarz +)', "To'landi, qaytdi (qarz −)"];
 const actDoc = r => `${ACT_K[r.kind] || r.kind}${r.no ? ' ' + r.no : ''}${r.kind === 'payment' ? ` (${PM[r.note] || r.note || ''})` : r.note ? ` (${r.note})` : ''}`;
 // the running balance after each line
 const actLines = a => { let b = +a.opening; return a.rows.map(r => ({ ...r, bal: (b += +r.debit - +r.credit) })); };
@@ -511,7 +512,7 @@ function actSheet(cid, sup = false, p1 = '', p2 = '') {
   const c = sup ? D.sups.find(x => x.id === cid) : M.clients.get(cid); if (!c) return; S.act = null; S.actSup = sup;
   openSheet(`${shHead('Solishtirma dalolatnoma')}<div class="sh-b"><p style="margin:0"><b>${esc(c.name)}</b>${c.firm ? ` · ${esc(c.firm)}` : ''}</p>
     <div class="row2"><label class="fld"><span>Davr boshi</span><input type="date" id="act_1" value="${p1 || shiftMonth(today().slice(0, 7), -2) + '-01'}"></label><label class="fld"><span>Davr oxiri</span><input type="date" id="act_2" value="${p2 || today()}"></label></div>
-    <div><button class="btn" data-a="actShow" data-id="${esc(cid)}">Ko'rsatish</button></div>${sup ? '<p class="mut" style="margin:0;font-size:13px">Yetkazib beruvchi bilan: olingan mol (kirimlar summasi) va unga to\'lovlar.</p>' : ''}
+    <div><button class="btn" data-a="actShow" data-id="${esc(cid)}">Ko'rsatish</button></div>${sup ? '<p class="mut" style="margin:0;font-size:13px">Yetkazib beruvchi bilan: olingan mol (kirimlar summasi), unga qaytarilgani va to\'lovlar.</p>' : ''}
     <div id="act_box"></div></div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Yopish</button><button class="btn" data-a="actPrint" disabled>Chop etish</button><button class="btn pri" data-a="actXls" disabled>Excel</button></div>`);
   actShow(cid);
@@ -524,10 +525,10 @@ async function actShow(cid, btn) {
     const a = S.actSup ? { ...(await q(sb.rpc('supplier_act', { sid: cid, d1, d2 }))), sup: true } : await q(sb.rpc('client_act', { cid, d1, d2 })); if (!$('#act_box') || S.actKey !== key) return; S.act = a;
     const [cd, cc] = actCols(a);
     $('#act_box').innerHTML = `<div class="scroll"><table class="stack"><thead><tr><th>Sana</th><th>Hujjat</th><th class="n">${cd}</th><th class="n">${cc}</th><th class="n">Qoldiq</th></tr></thead><tbody>
-      <tr><td>${dFull(a.d1)}</td><td><b>Davr boshidagi qarz</b></td><td></td><td></td><td class="n"><b>${fm(a.opening)}</b></td></tr>
-      ${actLines(a).map(r => `<tr><td>${dFull(r.date)}</td><td>${esc(actDoc(r))}</td><td class="n">${+r.debit ? fm(r.debit) : ''}</td><td class="n">${+r.credit ? fm(r.credit) : ''}</td><td class="n">${fm(r.bal)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td></td><td>Davr oxiridagi qarz</td><td class="n">${fm(a.debit)}</td><td class="n">${fm(a.credit)}</td><td class="n"><b class="${+a.closing > 0.5 ? 'red' : ''}">${fm(a.closing)}</b></td></tr></tfoot></table></div>
-      ${+a.closing < -0.5 ? `<p class="mut">Manfiy qoldiq: ${a.sup ? 'yetkazib beruvchiga oldindan to\'langan' : "do'kon oldindan to'lagan"}, ${fm(-a.closing)} so'm.</p>` : ''}${a.rows.length ? '' : '<p class="mut">Bu davrda yozuv yo\'q.</p>'}`;
+      <tr><td>${dFull(a.d1)}</td><td><b>Davr boshidagi qarz</b></td><td></td><td></td><td class="n"><b>${dfSum(a.opening)}</b></td></tr>
+      ${actLines(a).map(r => `<tr><td>${dFull(r.date)}</td><td>${esc(actDoc(r))}</td><td class="n">${+r.debit ? dfSum(r.debit) : ''}</td><td class="n">${+r.credit ? dfSum(r.credit) : ''}</td><td class="n">${dfSum(r.bal)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td></td><td>Davr oxiridagi qarz</td><td class="n">${dfSum(a.debit)}</td><td class="n">${dfSum(a.credit)}</td><td class="n"><b class="${+a.closing > 0.004 ? 'red' : ''}">${dfSum(a.closing)}</b></td></tr></tfoot></table></div>
+      ${+a.closing < -0.004 ? `<p class="mut">Manfiy qoldiq: ${a.sup ? 'yetkazib beruvchiga oldindan to\'langan' : "do'kon oldindan to'lagan"}, ${dfSum(-a.closing)} so'm.</p>` : ''}${a.rows.length ? '' : '<p class="mut">Bu davrda yozuv yo\'q.</p>'}`;
     for (const b of $$('#sheet [data-a="actPrint"], #sheet [data-a="actXls"]')) b.disabled = false;
   });
 }
@@ -535,8 +536,8 @@ async function actShow(cid, btn) {
 function actPrint() {
   const a = S.act; if (!a) return;
   const co = D.settings.company || 'Yetkazib beruvchi', who = a.name + (a.firm ? ` (${a.firm})` : '');
-  const end = a.sup ? (+a.closing > 0.5 ? `${esc(co)}ning ${esc(who)} oldidagi qarzi: <b>${fm(a.closing)} so'm</b>` : +a.closing < -0.5 ? `${esc(who)}ga oldindan to'langan: <b>${fm(-a.closing)} so'm</b>` : "o'zaro qarz yo'q")
-    : +a.closing > 0.5 ? `${esc(who)} qarzi: <b>${fm(a.closing)} so'm</b>` : +a.closing < -0.5 ? `${esc(who)} oldindan to'lagan: <b>${fm(-a.closing)} so'm</b>` : "o'zaro qarz yo'q";
+  const end = a.sup ? (+a.closing > 0.004 ? `${esc(co)}ning ${esc(who)} oldidagi qarzi: <b>${dfSum(a.closing)} so'm</b>` : +a.closing < -0.004 ? `${esc(who)}ga oldindan to'langan: <b>${dfSum(-a.closing)} so'm</b>` : "o'zaro qarz yo'q")
+    : +a.closing > 0.004 ? `${esc(who)} qarzi: <b>${dfSum(a.closing)} so'm</b>` : +a.closing < -0.004 ? `${esc(who)} oldindan to'lagan: <b>${dfSum(-a.closing)} so'm</b>` : "o'zaro qarz yo'q";
   const [cd, cc] = actCols(a);
   const html = `<!DOCTYPE html><html lang="uz"><head><meta charset="utf-8"><title>Solishtirma: ${esc(a.name)}</title><style>
     body{font:13px/1.45 Arial,sans-serif;margin:28px;color:#000}h1{font-size:17px;margin:0 0 6px}table{border-collapse:collapse;width:100%;margin:14px 0}
@@ -545,9 +546,9 @@ function actPrint() {
     <h1>Hisob-kitoblarni solishtirish dalolatnomasi</h1>
     <div>Davr: ${dFull(a.d1)} – ${dFull(a.d2)}</div><div>${esc(co)} va ${esc(who)}${a.inn ? `, INN ${esc(a.inn)}` : ''}</div>
     <table><thead><tr><th>Sana</th><th>Hujjat</th><th class="n">${cd}, so'm</th><th class="n">${cc}, so'm</th><th class="n">Qoldiq, so'm</th></tr></thead><tbody>
-    <tr class="b"><td>${dFull(a.d1)}</td><td>Davr boshidagi qarz</td><td></td><td></td><td class="n">${fm(a.opening)}</td></tr>
-    ${actLines(a).map(r => `<tr><td>${dFull(r.date)}</td><td>${esc(actDoc(r))}</td><td class="n">${+r.debit ? fm(r.debit) : ''}</td><td class="n">${+r.credit ? fm(r.credit) : ''}</td><td class="n">${fm(r.bal)}</td></tr>`).join('')}</tbody>
-    <tfoot><tr><td>${dFull(a.d2)}</td><td>Davr oxiridagi qarz</td><td class="n">${fm(a.debit)}</td><td class="n">${fm(a.credit)}</td><td class="n">${fm(a.closing)}</td></tr></tfoot></table>
+    <tr class="b"><td>${dFull(a.d1)}</td><td>Davr boshidagi qarz</td><td></td><td></td><td class="n">${dfSum(a.opening)}</td></tr>
+    ${actLines(a).map(r => `<tr><td>${dFull(r.date)}</td><td>${esc(actDoc(r))}</td><td class="n">${+r.debit ? dfSum(r.debit) : ''}</td><td class="n">${+r.credit ? dfSum(r.credit) : ''}</td><td class="n">${dfSum(r.bal)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td>${dFull(a.d2)}</td><td>Davr oxiridagi qarz</td><td class="n">${dfSum(a.debit)}</td><td class="n">${dfSum(a.credit)}</td><td class="n">${dfSum(a.closing)}</td></tr></tfoot></table>
     <p>${dFull(a.d2)} holatiga ${end}.</p>
     <div class="sig"><div>${esc(co)}<div class="ln"></div><small>imzo, sana</small></div><div>${esc(who)}<div class="ln"></div><small>imzo, sana</small></div></div></body></html>`;
   const w = window.open('', '_blank'); if (!w) return toast("Brauzer yangi oynani ochishga ruxsat bermadi. Ruxsat bering yoki «Excel»dan foydalaning.", 1);
@@ -713,4 +714,4 @@ changing({
   '#imp_f': t => { if (t.files[0]) impRead(t.files[0]); },
 });
 
-export { shpOpen, shopPick, chNorm, clientSheet, hereOnce, newAlert };
+export { ACT_K, shpOpen, shopPick, chNorm, clientSheet, hereOnce, newAlert };

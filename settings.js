@@ -1,10 +1,10 @@
 import { $, $$, esc, fm, fmi, amt, sum, today, tkHm, tkDay, addDays, dFull, hm, tm, dayRange, RL, PM, monthName, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders, changing } from './base.js';
-import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, write, wCell, wCells, wasIn, wFresh, wSum, noDup, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, ALL, render, SEEN } from './core.js';
+import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, write, wCell, wCells, wasIn, wFresh, wSum, wItems, noDup, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, ALL, render, SEEN } from './core.js';
 import { chNorm } from './clients.js';
 import { badge, pShort, orderSheet } from './orders.js';
 import { pastOf } from './promos.js';
-import { boxName, IST, issDiff, issFine, fixBits } from './cash.js';
-import { supName } from './stock.js';
+import { boxName, IST, issDiff, issFine, fixBits, dfSum } from './cash.js';
+import { supName, minT } from './stock.js';
 /* reference lists: territories, shop categories, price types and their prices, reasons (office) */
 // key → table, its name in the app, its rows, the shops using a row (reasons are kept as text, so any can go)
 const REF = {
@@ -188,10 +188,11 @@ function docLine(r) {
   if (r.tbl === 'cash_moves') bits.push(`${d.from_id ? boxName(d.from_id) : 'tashqaridan'} → ${d.to_id ? boxName(d.to_id) : 'tashqariga'}`);
   if (r.tbl === 'cash_issues') bits.push(`kutilgan ${fm(d.expected)}, sanalgan ${fm(d.actual)}`);
   if (r.tbl === 'write_offs' && d.reason) bits.push(d.reason);
+  if (r.tbl === 'receipts') bits.push(minT(d));
   if (d.note) bits.push(d.note);
   const ls = r.lines || [], pn = id => M.products.get(id)?.name || '—';
   const lt = ls.slice(0, 6).map(l => `${pn(l.product_id)}: ${l.qty != null ? fm(l.qty) : `${fm(l.expected)} → ${fm(l.actual)}`}`).join(', ');
-  return esc(bits.join(' · ')) + (lt ? `<br><small class="mut">${esc(lt)}${ls.length > 6 ? ` va yana ${ls.length - 6} ta` : ''}</small>` : '');
+  return esc(bits.filter(Boolean).join(' · ')) + (lt ? `<br><small class="mut">${esc(lt)}${ls.length > 6 ? ` va yana ${ls.length - 6} ta` : ''}</small>` : '');
 }
 const uaShort = ua => ((ua || '').match(/Android [\d.]+|iPhone OS [\d_]+|iPad; CPU OS [\d_]+|Windows NT [\d.]+|Mac OS X [\d_.]+/)?.[0] || '').replace(/_/g, '.');
 function bkHtml() {
@@ -207,7 +208,7 @@ VIEWS.nazorat = {
       <section class="sec"><h2>Tungi tekshiruv</h2><p class="sub">Har kecha zaxira nusxadan keyin dastur o'zini o'zi tekshiradi: bir raqam turli yo'l bilan sanalganda teng chiqadimi, o'tgan oylar o'z-o'zidan o'zgarmadimi, bo'lishi mumkin bo'lmagan narsa (minus kassa, ikki marta yozilgan to'lov) yo'qmi. Natija ertalab Telegram'ingizga keladi va shu yerda turadi. Qizil — hisobda xato bo'lishi mumkin: xabarni dasturchiga yuboring. Sariq — ishda e'tibor kerak.</p><div id="nz_chk"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Zaxira nusxa</h2><div id="nz_bk">${bkHtml()}</div>
         <p class="sub">Nusxa har kecha 02:00 da GitHub'da (Distributsiya_zahira) olinadi va shu yerga xabar beradi. 36 soatdan eski bo'lsa, Panelda qizil ogohlantirish chiqadi: GitHub → Actions → «Kunlik zaxira»da xatoni ko'ring yoki «Run workflow» tugmasini bosing.</p></section>
-      <section class="sec"><h2>Tuzatishlar</h2><p class="sub">Topshirilgan pul, xarajat, pul harakati yoki ta'minotchiga to'lov o'zgartirilganda, do'kon yoki ta'minotchi qarzi tuzatilganda shu yerda qoladi: kim, qachon, nima edi, nima bo'ldi, nega. Hech kim o'zgartira olmaydi.</p>
+      <section class="sec"><h2>Tuzatishlar</h2><p class="sub">Topshirilgan pul, xarajat, pul harakati yoki ta'minotchiga to'lov o'zgartirilganda, do'kon yoki ta'minotchi qarzi tuzatilganda, kirimdan mol qaytarilganda yoki kirim tuzatilganda shu yerda qoladi: kim, qachon, nima edi, nima bo'ldi, nega. Hech kim o'zgartira olmaydi.</p>
         <div class="tools"><label class="fld"><span>Kun</span><input type="date" id="nz_d" value="${esc(S.f.nz.d || today())}" max="${today()}"></label></div><div id="nz_fix"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>O'chirilgan yozuvlar</h2><p class="sub">To'lov, xarajat, pul topshirish, kassa va ombor hujjatlari o'chirilganda shu yerda butunligicha qoladi: kim, qachon, nimani, nega. Hech kim o'zgartira olmaydi.</p><div id="nz_del"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Arxiv tarixi</h2><p class="sub">Do'kon yoki xodim arxivga olinganda va qaytarilganda: kim, qachon, nega. Hech kim o'zgartira olmaydi.</p>${alogHtml()}</section>
@@ -236,13 +237,14 @@ VIEWS.nazorat = {
 // the documents of money and the debts corrected on one day (0032): read only here, when the owner opens the page or chooses a day
 S.f.nz = { d: '' };
 async function fixDay() {
-  const d = S.f.nz.d || today(), [t1, t2] = dayRange(d), day = t => all(() => sb.from(t).select('*').gte('created_at', t1).lt('created_at', t2).order('created_at').order('id'));
-  let l; try { const [a, b] = await Promise.all([day('doc_fixes'), day('debt_fixes')]); l = [...a, ...b].sort((x, y) => x.created_at < y.created_at ? 1 : -1); } catch (e) { l = e; }
+  const d = S.f.nz.d || today(), [t1, t2] = dayRange(d), day = (t, sel = '*') => all(() => sb.from(t).select(sel).gte('created_at', t1).lt('created_at', t2).order('created_at').order('id'));
+  // (the receipts of the day: goods taken off by a receipt are among them, and a base before 0034 has none such)
+  let l; try { const [a, b, c] = await Promise.all([day('doc_fixes'), day('debt_fixes'), day('receipts', '*, receipt_items(*)')]); l = [...a, ...b, ...c.filter(r => r.src_id)].sort((x, y) => x.created_at < y.created_at ? 1 : -1); } catch (e) { l = e; }
   const el = $('#nz_fix'); if (!el || (S.f.nz.d || today()) !== d) return;
   el.innerHTML = l instanceof Error ? noTbl(l) || /bazani yangilash/i.test(l.message) ? '<p class="mut">Bazani yangilash kerak (32-tuzatish.sql).</p>' : `<p class="red">${esc(errText(l))}</p>` : !l.length ? `<p class="empty">${dFull(d)}: tuzatish yo'q</p>`
     : `<div class="scroll"><table class="stack"><thead><tr><th>Soat</th><th>Kim</th><th>Hujjat</th><th>Nima o'zgardi</th><th>Sababi</th></tr></thead><tbody>
-      ${l.map(r => `<tr><td>${tkHm(r.created_at)}</td><td>${r.created_by ? esc(sName(r.created_by)) : 'SQL Editor'}</td><td>${r.tbl ? `<b>${esc(DOCN[r.tbl] || r.tbl)}</b><br>${docLine(r)}`
-        : `<b>Qarz tuzatildi</b><br>${dFull(r.date)} · ${esc(r.client_id ? cName(r.client_id) : supName(r.supplier_id))}`}</td><td>${r.tbl ? fixBits(r) : `Qarz: <s>${fm(r.debt_was)}</s> → <b>${fm(+r.debt_was + +r.amount)}</b>`}</td><td>${esc(r.reason)}</td></tr>`).join('')}</tbody></table></div>`;
+      ${l.map(r => `<tr><td>${tkHm(r.created_at)}</td><td>${r.created_by ? esc(sName(r.created_by)) : 'SQL Editor'}</td>${r.src_id ? `<td><b>${esc(minT(r))}</b><br>${dFull(r.date)}${r.supplier_id ? ' · ' + esc(supName(r.supplier_id)) : ''}</td><td>${esc(wItems(r.receipt_items)[1])}${+r.total ? ` · <b>${dfSum(r.total)}</b> so'm` : ''}</td><td>${esc(r.note || '—')}` : `<td>${r.tbl ? `<b>${esc(DOCN[r.tbl] || r.tbl)}</b><br>${docLine(r)}`
+        : `<b>Qarz tuzatildi</b><br>${dFull(r.date)} · ${esc(r.client_id ? cName(r.client_id) : supName(r.supplier_id))}`}</td><td>${r.tbl ? fixBits(r) : `Qarz: <s>${dfSum(r.debt_was)}</s> → <b>${dfSum(+r.debt_was + +r.amount)}</b>`}</td><td>${esc(r.reason)}`}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 // orders over the shop's limit and lines below its price (0033): read only when the owner opens this part, and once each time (risk 2а: no new reading for an open page)
