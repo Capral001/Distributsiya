@@ -2,7 +2,7 @@ import { esc, fm, sum, pad, today, addDays, dFull, hm, tm, opts, PM, monthName, 
 import { sb, sheet, isBoss, sName, cName, ptOf, noTbl, q, all, busy, debtOf, staffBy, fmq, isClosed, fileSheet, NET, newer, load, render, drawerClose } from './core.js';
 import { ST, pShort, itemsOf } from './orders.js';
 import { kmTxt, roadK } from './routes.js';
-import { colStT, colPlaceT, colNoGps, boxName, IST, TUR, issTur, isBox, issRaw, issDiff, issFine, issRk, pingPut } from './cash.js';
+import { colStT, colPlaceT, colNoGps, boxName, IST, TUR, issTur, isBox, issRaw, issDiff, issFine, issRk, pingPut, isMol, whoOf } from './cash.js';
 import { qbBy, supName, minT } from './stock.js';
 import { EQS, eqWhere } from './equip.js';
 import { pctS, prTables } from './promos.js';
@@ -48,8 +48,8 @@ function hPrevP(f) {
   return r;
 }
 // a difference as a row of a table, for the reports and the month's Excel file. What is missing now of a handover's one is not what its first document says: columns of their own
-const ISS_H = ['Sana', 'Holat', 'Turi', 'Kassa', "Kerak edi, so'm", "Chiqdi, so'm", "Farq, so'm", "Hali yetishmaydi, so'm", "Yo'qolgan, so'm", 'Dostavshik', 'Agent', 'Kassani qabul qildi', 'Sabab', 'Sabab haqida', "Jarima, so'm", 'Jarima kimga', 'Jarima izohi'];
-const issRow = x => [dFull(x.date), IST[x.status][1], TUR[issTur(x)] || 'Farq', isBox(x) ? boxName(x.cashbox_id) : '', +x.expected, +x.actual, issRaw(x), +x.left_sum || '', +x.lost_sum || '', x.driver_id ? sName(x.driver_id) : '', x.agent_id ? sName(x.agent_id) : '',
+const ISS_H = ['Sana', 'Holat', 'Turi', "Kassa yoki do'kon", "Kerak edi, so'm", "Chiqdi, so'm", "Farq, so'm", "Hali yetishmaydi, so'm", "Yo'qolgan, so'm", 'Dostavshik', 'Agent', 'Kassani qabul qildi', 'Sabab', 'Sabab haqida', "Jarima, so'm", 'Jarima kimga', 'Jarima izohi'];
+const issRow = x => [dFull(x.date), IST[x.status][1], TUR[issTur(x)] || 'Farq', isBox(x) ? boxName(x.cashbox_id) : x.client_id ? cName(x.client_id) : '', +x.expected, +x.actual, issRaw(x), +x.left_sum || '', +x.lost_sum || '', x.driver_id ? sName(x.driver_id) : isMol(x) ? whoOf(x) : '', x.agent_id ? sName(x.agent_id) : '',
   x.taker_id ? sName(x.taker_id) : '', issRk(x) || 'yozilmagan', x.reason || '', issFine(x) || '', x.fine && x.fine_staff ? sName(x.fine_staff) : '', x.fine ? x.fine_note || '' : ''];
 /* ---------- short conclusions over each report: what to look at first ---------- */
 // growth as "+12.3%" ("yangi" when there was nothing before)
@@ -233,11 +233,12 @@ function insRefuse(rows, vt, vo) {
   const st = cntBy(rows, r => r[2] !== '—' && r[2]); if (st[0] && rows.length > 2) L.push(['', `Buyurtmasiz tashrif eng ko'p: ${st[0][0]} — ${st[0][1]} ta.`]);
   return L;
 }
-function insMove(rows) {
-  const L = [], neg = rows.filter(r => r[9] < -0.001), short = rows.filter(r => r[8] > 0), wo = rows.filter(r => r[7] > 0), tp = hiOf(rows, r => r[5]);
+function insMove(rows, car) {
+  const L = [], neg = rows.filter(r => r.at(-1) < -0.001), van = car ? rows.filter(r => r[9] > 0) : [], short = rows.filter(r => r[8] > 0), wo = rows.filter(r => r[7] > 0), tp = hiOf(rows, r => r[5]);
   if (neg.length) L.push(['bad', `Qoldig'i minusga tushgan: ${nmList(neg.map(r => r[0]))} — kirim yozilmagan bo'lishi mumkin.`]);
   if (short.length) L.push(['warn', `Sanoqda kam chiqqan: ${nmList(short.map(r => `${r[0]} (${fm(r[8])})`))}.`]);
   if (wo.length) L.push(['', `Hisobdan chiqarilgan: ${nmList(wo.map(r => `${r[0]} (${fm(r[7])})`))}.`]);
+  if (van.length) L.push(['', `Do'konga topshirilmay, mashinada qolgan: ${nmList(van.map(r => `${r[0]} (${fm(r[9])})`))}.`]);
   if (tp && tp[5] > 0) L.push(['', `Eng ko'p chiqqan: ${tp[0]} — ${fm(tp[5])}.`]);
   return L;
 }
@@ -323,9 +324,11 @@ function hTables() {
       out.refuse = ['Buyurtmasiz tashriflar', ['Sana', "Do'kon", 'Xodim', 'Natija', 'Izoh'],
         X.refuse.filter(v => !f.ag || v.st === f.ag).map(v => Object.assign([dFull(v.d), cName(v.c), v.st ? sName(v.st) : '—', v.r || '—', v.n || ''], { id: v.c, a: 'cEdit' }))];
       { const vis = (X.visits || []).filter(v => !f.ag || v.st === f.ag); out.refuse.x = insRefuse(out.refuse[2], sum(vis, v => v.n), sum(vis, v => v.ord)); }
-      out.move = ['Ombor harakati', ['Mahsulot', 'Davr boshida', 'Kirim', 'Qaytib kelgan', 'Sanoqda ortiqcha', "Sotilgan (yetkazilgan va yo'lda, bonus bilan)", 'Almashtirishga berilgan', 'Hisobdan chiqarilgan', 'Sanoqda kam', 'Davr oxirida'],
-        X.move.map(m => [M.products.get(m.id)?.name || '—', +m.op, +m.rin, +m.rret, +m.rcnt, +m.oord, +m.oex, +m.owo, +m.ocnt, +m.op + +m.rin + +m.rret + +m.rcnt - +m.oord - +m.oex - +m.owo - +m.ocnt])];
-      out.move.x = insMove(out.move[2]);
+      // what went out and never reached a shop (0037) is neither sold nor given back by a shop: a column of its own, less what was taken in or written off as lost
+      const car = !!X.short, vq = new Map((X.short || []).map(x => [x.id, x]));
+      out.move = ['Ombor harakati', ['Mahsulot', 'Davr boshida', 'Kirim', 'Qaytib kelgan', 'Sanoqda ortiqcha', "Sotilgan (yetkazilgan va yo'lda, bonus bilan)", 'Almashtirishga berilgan', 'Hisobdan chiqarilgan', 'Sanoqda kam', ...(car ? ['Mashinada qolgan (topshirilmagan)'] : []), 'Davr oxirida'],
+        X.move.map(m => { const z = vq.get(m.id), nq = +(z?.q || 0), nd = +(z?.d || 0); return [M.products.get(m.id)?.name || '—', +m.op, +m.rin, +m.rret - nd, +m.rcnt, +m.oord - nq, +m.oex, +m.owo, +m.ocnt, ...(car ? [nq - nd] : []), +m.op + +m.rin + +m.rret + +m.rcnt - +m.oord - +m.oex - +m.owo - +m.ocnt]; })];
+      out.move.x = insMove(out.move[2], car);
       if (HAS.sup) out.sup = ['Yetkazib beruvchilar', ['Yetkazib beruvchi', 'Davr boshidagi qarzimiz', 'Olingan mol', "To'langan", 'Tuzatildi', 'Davr oxiridagi qarzimiz'],
         X.sup.filter(x => +x.op || +x.b || +x.p || +x.fx).map(x => Object.assign([supName(x.id), +x.op, +x.b, +x.p, +(x.fx || 0), +x.op + +x.b - +x.p + +(x.fx || 0)], { id: x.id, a: 'hSupAct' })).sort((a, b) => b[5] - a[5])];
       if (out.sup) out.sup.x = insSup(out.sup[2]);
@@ -728,10 +731,10 @@ VIEWS.hisobot = {
       ink: "Dostavshiklarga topshirilgan inkassatsiya, topshirilgan kuni bo'yicha: qancha so'raldi va qancha olindi, qisman olinganlari, olinmaganlari sababi bilan. Joy — dostavshik «Oldim» yoki «Ololmadim»ni bosgan joy: do'kondan uzoqda bo'lsa, qator qizil. Olingan pul — oddiy naqd to'lov: dostavshik qo'lida, kassaga topshirgach «Qabul qildim».",
       road: `GPS bo'yicha km — telefon yuborgan nuqtalar bo'yicha (40 m dan kichik siljishlar va GPS sakrashlari hisobga olinmaydi; ilova yopiq bo'lsa, faqat Telegram jonli joylashuvi keladi). Marshrut bo'yicha km — ombordan do'konlarga, yetkazgan tartibida, va omborga qaytish: to'g'ri chiziq × ${String(roadK()).replace('.', ',')} (yo'llar egriligi), taxminiy. Kun — mol yetkazilgan kun. «GPS bo'yicha bormagan» — yetkazish paytida GPS yoniq bo'lgan, lekin o'sha kuni yo'li do'kondan 150 m ga ham yaqinlashmagan. Yoqilg'i — dostavshik tanlab yozilgan xarajatlar, quyilgan kuni yoziladi: 1 km narxi hafta va oy kesimida aniqroq. Qizil — GPS bo'yicha bormagan yetkazish bor; sariq — GPS uzilgan, marshrutdan 30% ko'p yurgan yoki do'kondan uzoqda belgilangan. Dostavshik qatorini bosing — uning kunlari; kun qatorini bosing — o'sha kun xaritada («Borilgan joylar»).`,
       rq: "Dostavshiklar do'konlardan qaytarib olgan mollar (qaytarish sanasi bo'yicha) va ularning omborda qabuli: sotuvga — sotuv omboriga qaytgan, brak — Brak omboriga, kam — yetmagani (tannarxda), mashinada — hali qabul qilinmagan. «Kam chiqqanlar» — qabul sanasi bo'yicha, sababi bilan. Ilova yangilanishidan oldingi qaytarishlar «sotishga yaroqli» belgisi bo'yicha: belgisi bor — sotuvga, yo'q — brak.",
-      move: "Davr boshidagi qoldiq + kirimlar − chiqimlar = davr oxiridagi qoldiq, har mahsulot bo'yicha (sotilgan — yetkazilgan va yo'ldagi buyurtmalar).",
+      move: "Davr boshidagi qoldiq + kirimlar − chiqimlar = davr oxiridagi qoldiq, har mahsulot bo'yicha (sotilgan — yetkazilgan va yo'ldagi buyurtmalar)." + (R?.x?.short ? " Do'konga olib chiqilib, topshirilmagan mol «Sotilgan»ga kirmaydi. U «Mashinada qolgan»da turadi: omborga qaytsa yoki «yo'qolgan» deb yozilsa, shu ustundan ayriladi. Minus son — oldingi davrda qolgan mol shu davrda qaytgan." : ''),
       sup: "Har yetkazib beruvchi: davr boshidagi qarzimiz + olingan mol − to'langan ± tuzatildi (rahbar tuzatgan). Qatorni bosing — solishtirma dalolatnoma.",
       eff: "Shu davr oldingi davr bilan (xuddi «Solishtirish»dagidek; bugundan keyingi kunlar hisobga kirmaydi, oldingi davr ham shuncha kunga qisqaradi). Aksiyali buyurtma — bonus yoki chegirma berilgani. Aksiya xarajati — bonus tannarxi + chegirma. «Aksiya olgan do'konlar o'sishi» — ikkala davrda ham mol olgan do'konlardan shu davrda aksiya olganlari savdosi qanchaga o'zgargani, «olmaganlar» — qolganlariniki. Farqi ularning oldingi savdosiga ko'paytirilsa — taxminiy qo'shimcha savdo (taxminiy: mavsum, yangi mahsulot va boshqa sabablar ham ta'sir qiladi). Qarz — do'konlar qarzi yig'indisi (oldindan to'laganlar qarzni kamaytirmaydi, avans alohida). Undirish muddati — o'rtacha qarz ÷ kunlik savdo: do'konlar necha kunlik savdoni qarz qilib turgani; oshsa — pul sekinroq qaytmoqda. To'lash — davr buyurtmalari summasining qancha qismi to'langan va to'liq to'langanlari o'rtacha necha kunda (to'lov va qaytarish eng eski qarzni yopadi). Shu davr bugungi holatda, oldingi davr esa o'zining boshidan shuncha kun o'tgandagi holatda olinadi — ikkala davr buyurtmalari bir xil «yoshda» solishtiriladi. Aksiyali va boshqa buyurtmalarni solishtiring. Agent, supervayzer va hudud — do'konning hozirgi agenti va hududi bo'yicha. «Jami» qatoridagi foiz va kunlar qatorlar yig'indisi emas, hammasi bo'yicha qayta hisoblanadi. Mahsulotlarda solishtirish — shu mahsulotni ikkala davrda ham olgan do'konlar ichida, shu mahsulot bor aksiyali buyurtma olganlari va qolganlari.",
-      equip: "Do'konlardagi va ombordagi jihozlar, bugungi holat. Qatorni bosing — jihoz kartasi va tarixi.", farq: "Shu davrdagi farqlar: kassani sanaganda va pul topshirishda. «Farq» — hujjatdagi farq, «Hali yetishmaydi» — shundan hozir ham olib kelinmagani, «Yo'qolgan» — rahbar foydadan ayirgani; yuqoridagi «Kamomad»ga keyin olib kelingan pul kirmaydi. Qatorni bosing — ko'rish va o'zgartirish (o'zgartirish va jarima — rahbar). Qizil — sababi yozilmagan, sariq — rahbar tekshiruvini kutmoqda, yashil — hal qilingan. Statistika: «Farqlar» bo'limida." }[f.tab] || ''}</p>`;
+      equip: "Do'konlardagi va ombordagi jihozlar, bugungi holat. Qatorni bosing — jihoz kartasi va tarixi.", farq: "Shu davrdagi farqlar: kassani sanaganda" + (HAS.short ? ", pul topshirishda va mol yetkazishda" : " va pul topshirishda") + ". «Farq» — hujjatdagi farq, «Hali yetishmaydi» — shundan hozir ham olib kelinmagani, «Yo'qolgan» — rahbar foydadan ayirgani; yuqoridagi «Kamomad»ga keyin olib kelingan pul" + (HAS.short ? ' va mol' : '') + " kirmaydi. Qatorni bosing — ko'rish va o'zgartirish (o'zgartirish va jarima — rahbar). Qizil — sababi yozilmagan, sariq — rahbar tekshiruvini kutmoqda, yashil — hal qilingan. Statistika: «Farqlar» bo'limida." }[f.tab] || ''}</p>`;
   },
 };
 async function hXls(btn) {

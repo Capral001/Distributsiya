@@ -82,6 +82,7 @@ function promoShow(pc) {
     l.r.classList.toggle('has', l.qty !== 0 || b > 0);
     const bn = $('.bn', l.r); if (bn) bn.innerHTML = [b > 0 ? `<b>+${fm(b)} bonus</b>` : '', l.qty > 0 && pr < l.base - 0.004 ? `${pctS((1 - pr / l.base) * 100)}% chegirma: ${fm(pr)} so'm` : '',
       l.back ? `<span class="red">${fm(l.rv[0])} ${esc(M.products.get(l.pid)?.unit || 'dona')}dan kam: optom emas, ${fm(l.rv[1])} so'm</span>` : l.rv ? 'Optom narx' : ''].filter(Boolean).join(' · ');
+    l.r.dataset.gb = b;   // the free goods of the line as they come out now: a delivery looks at them too (orders.js: kamLess)
     if (pc.dl) { const pi = $('.pr', l.r); if (pi) { pi.value = fmi(pr); if (pr % 1) pi.dataset.v = pr; else pi.removeAttribute('data-v'); } }
     t += l.qty * pr;
   }

@@ -1,7 +1,7 @@
 import { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, today, addDays, dFull, hm, tm, dayRange, opts, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
 import { sb, sheet, sbox, isBoss, isRahbar, sName, cName, noTbl, q, write, wSum, wItems, wDay, noDup, sameN, toast, errText, ask, openSheet, closeSheet, shHead, busy, wHalf, okDrop, fmq, dayFld, dayOk, NET, newer, load, readIn, netDraw, saved, ready, render } from './core.js';
-import { pShort, itemsOf, itemsHtml, readItems } from './orders.js';
-import { delBtn, defBox, boxOf, boxOpts, sumW, boxW, dfSum, fixHtml, fixFill, fixWhy, docFix, fixW, boxAsk } from './cash.js';
+import { pShort, itemsOf, itemsHtml, readItems, segOf } from './orders.js';
+import { delBtn, defBox, boxOf, boxOpts, sumW, boxW, dfSum, fixHtml, fixFill, fixWhy, docFix, fixW, boxAsk, lostExp } from './cash.js';
 import { ACT_K } from './clients.js';
 // the goods taken back (0021): a quantity may have a fraction; grouped by shop, and the totals by product
 const qbTot = l => { const m = new Map(); for (const x of l) m.set(x.product_id, (m.get(x.product_id) || 0) + +x.qty); return m; };
@@ -20,6 +20,72 @@ function drvCar(did) {
     ${[...qbBy(l, r => r.client_id)].map(([cid, rs]) => `<tr><td><b>${esc(cName(cid))}</b><br><small class="mut">${esc(rs.map(r => r.no).join(', '))}</small></td><td>${esc(qbTxt(qbTot(its(rs))))}</td><td>${rs.some(r => pend.has(r.id)) ? '<span class="bdg warn">Mashinada</span>' : '<span class="bdg ok">Omborda</span>'}</td></tr>`).join('')}</tbody>
     <tfoot><tr><td>Jami</td><td colspan="2">${esc(qbTxt(qbTot(its(l))))}</td></tr>${car.length && qbTxt(qbTot(car)) !== qbTxt(qbTot(its(l))) ? `<tr><td>Mashinada</td><td colspan="2">${esc(qbTxt(qbTot(car)))}</td></tr>` : ''}</tfoot></table>` : ''}
     ${acc.map(a => `<p class="sumline"><span>Omborga topshirildi: <b>${esc(a.no)}</b> · ${hm(a.created_at)}</span><span>Sotuvga: <b>${fmq(a.good)}</b></span><span>Brak: <b>${fmq(a.brak)}</b></span><span>Kam: <b class="${+a.lost ? 'red' : ''}">${fmq(a.lost)}</b></span>${a.note ? `<span>Izoh: ${esc(a.note)}</span>` : ''}</p>`).join('')}</section>`;
+}
+/* ---------- goods taken out for the shops and not given (0037, task № В2-1) ----------
+   They are in the car of the order's driver: in neither the warehouse nor the order. The office takes them in here: all that one driver has brought back, of any number of orders, by one
+   paper. What the window showed goes with it; if it has changed since, or the goods were counted since, the base says so: the window shows the new numbers (asks: before the count or
+   after it), keeps what is typed and waits for one more press */
+const shWho = x => x.staff_id || '-', shName = d => d === '-' ? 'Dostavshiksiz' : sName(d), shT = l => qbTxt(qbTot(l)), shOne = l => `${l[0].shop} · ${l[0].no}`;
+const shBtn = () => { const n = new Set(D.short.map(x => x.order_id)).size; return n && isBoss() ? `<button class="btn pri" data-a="shNew" style="white-space:normal">Topshirilmagan mol omborga qaytdi (${n})</button>` : ''; };
+const shTbl = l => `<table class="stack"><thead><tr><th>Do'kon</th><th>Buyurtma</th><th>Mollar</th></tr></thead><tbody>${[...qbBy(l, x => x.order_id)].map(([, xs]) => `<tr><td><b>${esc(xs[0].shop)}</b></td><td>${esc(xs[0].no)}<br><small class="mut">${dFull(xs[0].date)}</small></td><td>${esc(shT(xs))}</td></tr>`).join('')}</tbody><tfoot><tr><td>Jami</td><td></td><td>${esc(shT(l))}</td></tr></tfoot></table>`;
+// a driver: what of the orders is still on him, until the office has taken it in
+const drvShort = did => { const l = D.short.filter(x => x.staff_id === did); return l.length ? `<section class="sec" style="margin-top:24px" id="drv_short"><h2>Mashinangizda qolgan mollar</h2><p class="sub">Do'konga olib chiqilgan, lekin topshirilmagan. Omborga topshiring: ofis sanab qabul qilgach, bu yerdan ketadi.</p>${shTbl(l)}</section>` : ''; };
+const shCars = () => D.short.length ? `<section class="sec" id="car_short"><h2>Topshirilmagan mollar</h2><p class="sub">Buyurtma bilan chiqqan, lekin do'konga berilmagan: kam yetkazilgan yoki yo'lda bekor qilingan. Ular ombor qoldig'ida ham, do'kon qarzida ham yo'q. Omborga qaytganini sanab qabul qiling; qaytmasa — rahbar «Farqlar»da «Yo'qolgan» deb yozadi.</p>
+  ${[...qbBy(D.short, shWho)].map(([d, l]) => `<h3>${esc(shName(d))}</h3>${shTbl(l)}<div class="tools" style="margin:8px 0 16px"><button class="btn pri" data-a="shNew" data-id="${esc(d)}">Omborga qaytdi</button></div>`).join('')}</section>` : '';
+function shSheet(sel, iss = '') {
+  if (!ready(() => shSheet(sel, iss), ['short'])) return;
+  if (iss) { const x = D.short.find(y => y.issue_id === iss); if (!x) return toast('Bu farqning moli mashinada qolmagan: qabul qilingan yoki «yo\'qolgan» deb yozilgan', 1); sel = shWho(x); }
+  const dids = [...new Set(D.short.map(shWho))]; if (!dids.length) return toast("Topshirilmagan mol yo'q: hammasi qabul qilingan", 1);
+  if (sel && !dids.includes(sel)) return toast(`${shName(sel)}: topshirilmagan mol qolmagan, hammasi qabul qilingan`, 0, 6e3);
+  const did = sel || dids[0], more = iss && D.short.some(x => shWho(x) === did && x.issue_id !== iss); S.sh = { did, iss, day: null };
+  openSheet(`${shHead('Omborga qaytdi')}<div class="sh-b">
+    <label class="fld"><span>Kimdan</span><select id="sh_dr">${opts(dids.map(d => [d, shName(d)]), did)}</select></label>
+    <p class="mut" style="margin:0;font-size:13px">Do'konga berilmagan mollar. Omborga qaytganini sanab yozing: ombor qoldig'i shuncha ko'payadi. Qaytmagani dostavshikda hisoblanib turadi; qatorni bo'sh qoldirsangiz, u qabul qilinmaydi.</p>
+    ${more ? '<div class="tools" style="margin:0"><button class="btn sm" type="button" data-a="shAll">Hammasi qaytdi — to\'ldirish</button></div>' : ''}
+    <div class="items" id="sh_l"></div><div class="fld" id="sh_sq" hidden></div>
+    <p class="note" id="sh_sum" role="status" style="margin:0"></p><p class="red" id="sh_err" role="status" style="margin:0" hidden></p>
+    <label class="fld"><span>Izoh</span><input id="sh_note" maxlength="300" autocomplete="off"></label></div>
+    <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="shSave">Qabul qildim</button></div>`);
+  shDraw(x => !iss || x.issue_id === iss ? String(+x.qty).replace('.', ',') : ''); S.sh.put = shIn();
+}
+// the lines, an order each; val: what stands in the field of a line. The goods of the case the window was opened from come first
+function shDraw(val) {
+  const f = S.sh, l = D.short.filter(x => shWho(x) === f.did).sort((a, b) => (b.issue_id === f.iss) - (a.issue_id === f.iss));
+  $('#sh_l').innerHTML = [...qbBy(l, x => x.issue_id)].map(([i, xs]) => `<div class="acs"><b>${esc(shOne(xs))}</b><small class="mut">${dFull(xs[0].date)}</small>${xs.map(x => `<div class="it np sh" data-i="${esc(i)}" data-p="${esc(x.product_id)}" data-q="${+x.qty}"><div class="it-n"><b>${esc(pShort(x.product_id))}</b><small>Mashinada: <strong>${fmq(x.qty)}</strong> ${esc(M.products.get(x.product_id)?.unit || 'dona')}</small><small class="sh_e red" role="status"></small></div><input class="shq" inputmode="decimal" autocomplete="off" aria-label="Omborga qaytgani" placeholder="0" value="${esc(val(x))}" style="text-align:right"></div>`).join('')}</div>`).join('');
+  shShow(); return l.length;
+}
+// what is typed: a line — how much came back of how much; bad — it is not such a number
+const shRead = () => $$('.it.sh', sbox).map(r => { const t = $('.shq', r).value.trim(), n = t ? cent(qn(t)) : 0, h = +r.dataset.q; return { r, id: r.dataset.i, product_id: r.dataset.p, h, q: n, bad: !(n >= 0) ? 'Noldan katta son yozing' : n > h ? `Ko'pi bilan ${fmq(h)}` : '' }; });
+function shShow() {
+  const l = shRead(), ok = l.filter(x => !x.bad), t = f => qbTxt(qbTot(ok.map(x => ({ product_id: x.product_id, qty: f(x) }))));
+  for (const x of l) $('.sh_e', x.r).textContent = x.bad;
+  $('#sh_sum').innerHTML = `Omborga: <b>${esc(t(x => x.q))}</b>${ok.some(x => x.h - x.q > 1e-9) ? `<br>Mashinada qoladi: <b class="red">${esc(t(x => cent(x.h - x.q)))}</b>` : ''}`;
+  // goods counted since they left the warehouse: only those that are taken in now are asked about
+  const day = S.sh.day || {}, ps = [...new Set(ok.filter(x => x.q > 0 && day[x.product_id]).map(x => x.product_id))], el = $('#sh_sq'), was = shSq(); el.hidden = !ps.length;
+  if (el.dataset.k !== ps.join()) { el.dataset.k = ps.join(); el.innerHTML = ps.map((p, n) => `<div class="fld" data-p="${esc(p)}"><span>«${esc(pShort(p))}» ${dFull(day[p])} kuni sanalgan. Omborga qachon qaytgan?</span>${segOf('sh_s' + n, [['oldin', 'Sanoqdan oldin'], ['keyin', 'Sanoqdan keyin']], was[p] || '')}</div>`).join('') + (ps.length ? '<small class="mut">Oldin — sanoq uni qo\'shib bo\'lgan, qoldiq o\'zgarmaydi. Keyin — qoldiq shuncha ko\'payadi.</small>' : ''); }
+}
+const shSq = () => Object.fromEntries($$('#sh_sq [data-p]', sbox).map(x => [x.dataset.p, $('.seg', x).dataset.kind]));
+const shIn = () => JSON.stringify([$$('.shq', sbox).map(x => x.value.trim()), $('#sh_note').value.trim()]);   // what stands in the window: put — as it was opened
+const shErr = t => { const e = $('#sh_err'); if (e) { e.textContent = t; e.hidden = !t; } };
+async function shSave(btn) {
+  const f = S.sh, l = shRead(), bad = l.find(x => x.bad), its = l.filter(x => x.q > 0); shErr('');
+  if (bad) { $('.shq', bad.r).focus(); return toast(`«${pShort(bad.product_id)}»: ${bad.bad.toLowerCase()}`, 1); }
+  if (!its.length) { $('.shq', sbox)?.focus(); return toast('Omborga qaytgan miqdorni yozing', 1); }
+  const sq = shSq(), no = Object.keys(sq).find(p => !sq[p]); if (no) return toast(`«${pShort(no)}»: sanoqdan oldin yoki keyin qaytganini belgilang`, 1);
+  const p = { note: $('#sh_note').value.trim(), items: its.map(x => ({ id: x.id, product_id: x.product_id, qty: x.q, seen: x.h, ...(sq[x.product_id] ? { sanoq: sq[x.product_id] } : {}) })) };
+  await busy(btn, async () => {
+    S.shNow = null;
+    try { return await write('shback', { c: f.did === '-' ? '' : f.did, p }, async () => { closeSheet(); toast(`Omborga qabul qilindi: ${qbTxt(qbTot(p.items))}`); await saved(...SHL); render(); }); }
+    catch (e) {
+      const n = S.shNow; if (S.sh !== f || !$('#sh_l') || !n) throw e;
+      if (n.sanoq) f.day = { ...f.day, ...n.sanoq };
+      else {   // another one has taken some of it in, or the driver has gone out with it again: the new numbers, and what was typed
+        const mine = new Map(shRead().map(x => [x.id + x.product_id, $('.shq', x.r).value])); await readIn(['short', 'iss', 'stock']); if (S.sh !== f || !$('#sh_l')) throw e;
+        if (!shDraw(x => mine.get(x.issue_id + x.product_id) ?? '')) { closeSheet(); render(); throw new Error(`${shName(f.did)}: topshirilmagan mol qolmagan, boshqa xodim qabul qilib bo'lgan. Hech narsa saqlanmadi.`); }
+      }
+      shShow(); shErr(e.message); throw e;
+    }
+  });
 }
 /* ---------- stock ---------- */
 function lowStock() {
@@ -43,15 +109,15 @@ VIEWS.ombor = {
     const perDay = id => D.s30?.m.get(id) || 0, lasts = r => { const d = perDay(r.p.id); return d > 0 ? Math.max(0, r.f) / d : null; };
     const lastsTd = r => { const n = lasts(r); return n == null ? '<span class="mut">—</span>' : `<b class="${n < 3 ? 'red' : n < 7 ? 'warn' : ''}">${n >= 99 ? '99+' : Math.floor(n)} kun</b>`; };
     const items = l => esc(l.map(i => `${pShort(i.product_id)} × ${fmq(i.qty)}`).join(', '));
-    const head = `<div class="vh"><h1>Ombor</h1>${HAS.qb ? qbBtn() : ''}<button class="btn" data-a="pNew">+ Mahsulot</button>${HAS.sup ? '<button class="btn" data-a="woNew">Hisobdan chiqarish</button><button class="btn" data-a="cntNew">Sanoq</button>' : ''}<button class="btn pri" data-a="rNew">+ Kirim</button></div>${HAS.qb ? omTabs() : ''}`;
+    const head = `<div class="vh"><h1>Ombor</h1>${HAS.qb ? qbBtn() : ''}${shBtn()}<button class="btn" data-a="pNew">+ Mahsulot</button>${HAS.sup ? '<button class="btn" data-a="woNew">Hisobdan chiqarish</button><button class="btn" data-a="cntNew">Sanoq</button>' : ''}<button class="btn pri" data-a="rNew">+ Kirim</button></div>${HAS.qb ? omTabs() : ''}`;
     if (HAS.qb && S.f.w.tab === 'brak') return head + brakHtml();
     if (HAS.qb && S.f.w.tab === 'car') return head + carsHtml();
     return `${head}
       ${started ? '' : `<p class="note">Hali kirim kiritilmagan. Ombordagi joriy qoldiqni ${HAS.sup ? "«Sanoq» bilan kiriting («Boshlang'ich qoldiq» belgisi bilan)" : "«+ Kirim» orqali bir marta kiriting (izohga «Boshlang'ich qoldiq» deb yozing)"}. Keyin har bir yetkazish qoldiqni o'zi kamaytiradi.</p>`}
       <table class="stack"><thead><tr><th>Mahsulot</th><th class="n">Kirim</th><th class="n">Chiqim</th><th class="n">Qoldiq</th><th class="n">Buyurtmalarda band</th><th class="n">Bo'sh qoldiq</th><th class="n">Kunlik sotuv</th><th class="n">Yetadi</th></tr></thead><tbody>
-      ${rows.filter(r => r.p.active || r.q).map(r => `<tr><td><b>${esc(r.p.name)}</b> <small>${esc(r.p.unit || '')}</small></td><td class="n">${fm(r.s.in)}</td><td class="n">${fm(r.s.out)}</td><td class="n"><b>${fm(r.q)}</b></td><td class="n">${fm(r.s.res)}</td><td class="n"><b class="${started && r.f <= 0 ? 'red' : ''}">${fm(r.f)}</b></td><td class="n">${perDay(r.p.id) ? (perDay(r.p.id) >= 10 ? fm(perDay(r.p.id)) : String(Math.round(perDay(r.p.id) * 10) / 10).replace('.', ',')) : '—'}</td><td class="n">${lastsTd(r)}</td></tr>`).join('')}</tbody>
+      ${rows.filter(r => r.p.active || r.q || r.s.van).map(r => `<tr><td><b>${esc(r.p.name)}</b> <small>${esc(r.p.unit || '')}</small></td><td class="n">${fm(r.s.in)}</td><td class="n">${fm(r.s.out)}</td><td class="n"><b>${fm(r.q)}</b>${r.s.van ? `<br><small class="mut">mashinada: ${fmq(r.s.van)}</small>` : ''}</td><td class="n">${fm(r.s.res)}</td><td class="n"><b class="${started && r.f <= 0 ? 'red' : ''}">${fm(r.f)}</b></td><td class="n">${perDay(r.p.id) ? (perDay(r.p.id) >= 10 ? fm(perDay(r.p.id)) : String(Math.round(perDay(r.p.id) * 10) / 10).replace('.', ',')) : '—'}</td><td class="n">${lastsTd(r)}</td></tr>`).join('')}</tbody>
       <tfoot><tr><td>Qoldiq qiymati (tannarxda)</td><td></td><td></td><td class="n">${fm(sum(rows, r => Math.max(0, r.q) * (D.costs.get(r.p.id) || 0)))} so'm</td><td></td><td></td><td></td><td></td></tr></tfoot></table>
-      <p class="mut" style="font-size:13px">Kirim: kirimlar, omborga qaytgan mollar${HAS.qb ? " (qabulda «sotuvga» deb sanalgani)" : ''}${HAS.sup ? " va sanoqda ortiqcha chiqqani" : ''}. Chiqim: yetkazilgan va yo'ldagi buyurtmalar, almashtirishda berilgan mollar${HAS.sup ? ", hisobdan chiqarilgan mollar va sanoqdagi kamomad" : ''}. Band: yangi va tasdiqlangan, hali ombordan chiqmagan buyurtmalar.
+      <p class="mut" style="font-size:13px">Kirim: kirimlar, omborga qaytgan mollar${HAS.qb ? " (qabulda «sotuvga» deb sanalgani)" : ''}${HAS.sup ? " va sanoqda ortiqcha chiqqani" : ''}. Chiqim: yetkazilgan va yo'ldagi buyurtmalar${HAS.short ? ", mashinada qolgan (do'konga topshirilmagan) mollar" : ''}, almashtirishda berilgan mollar${HAS.sup ? ", hisobdan chiqarilgan mollar va sanoqdagi kamomad" : ''}. Band: yangi va tasdiqlangan, hali ombordan chiqmagan buyurtmalar.
         Kunlik sotuv: oxirgi 30 kunda yetkazilganining o'rtachasi. Yetadi: bo'sh qoldiq shu sur'atda necha kunga yetadi (3 kundan kam — qizil, 7 kundan kam — sariq).</p>
       ${HAS.sup ? supHtml() : ''}
       <section class="sec" style="margin-top:30px"><h2>Mahsulotlar va narxlar</h2><p class="sub">Yangi narx keyingi buyurtmalarga qo'llanadi; yozilgan buyurtmalar o'z narxida qoladi. Tannarxni faqat ofis ko'radi.</p>
@@ -60,7 +126,7 @@ VIEWS.ombor = {
       <section class="sec"><h2>Kirimlar tarixi</h2>${D.receipts.length ? `<table class="stack"><thead><tr><th>Sana</th><th>Mahsulotlar</th>${HAS.sup ? '<th>Kimdan</th><th class="n">Summa</th>' : ''}<th>Izoh</th><th>Kim kiritdi</th><th></th></tr></thead><tbody>
       ${D.receipts.map(r => `<tr><td>${dFull(r.date)}</td><td>${r.src_why ? `<span class="bdg warn" style="white-space:normal">${esc(minT(r))}</span><br>` : ''}${items(r.receipt_items || [])}${takenT(r)}</td>${HAS.sup ? `<td>${r.supplier_id ? esc(supName(r.supplier_id)) : '—'}</td><td class="n">${+r.total ? fm(r.total) : '—'}</td>` : ''}<td>${esc(r.note || '')}</td><td>${r.created_by ? esc(sName(r.created_by)) : '—'}</td><td><div class="tools">${minOk(r) ? `<button class="btn sm" data-a="mnNew" data-id="${esc(r.id)}">Qaytarish / tuzatish</button>` : ''}${delBtn('rDel', r.id)}</div></td></tr>`).join('')}</tbody></table>` : '<p class="empty">Kirimlar yo\'q</p>'}</section>
       ${HAS.sup ? `<section class="sec"><h2>Hisobdan chiqarilgan mollar</h2>${D.woffs.some(w => !w.brak) ? `<table class="stack"><thead><tr><th>Sana</th><th>Sabab</th><th>Mahsulotlar</th><th class="n">Tannarxda</th><th>Kim</th><th></th></tr></thead><tbody>
-      ${D.woffs.filter(w => !w.brak).map(w => `<tr><td>${dFull(w.date)}</td><td>${esc(w.reason)}${w.note ? `<br><small class="mut">${esc(w.note)}</small>` : ''}</td><td>${items(w.write_off_items || [])}</td><td class="n">${fm(w.total)}</td><td>${w.created_by ? esc(sName(w.created_by)) : '—'}</td><td>${delBtn('woDel', w.id)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">Hisobdan chiqarilgan mol yo\'q</p>'}</section>
+      ${D.woffs.filter(w => !w.brak).map(w => `<tr><td>${dFull(w.date)}</td><td>${esc(w.reason)}${w.note ? `<br><small class="mut">${esc(w.note)}</small>` : ''}</td><td>${items(w.write_off_items || [])}</td><td class="n">${fm(w.total)}</td><td>${w.created_by ? esc(sName(w.created_by)) : '—'}</td><td>${lostExp(w.id) ? '<small class="mut">«Farqlar»da</small>' : delBtn('woDel', w.id)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">Hisobdan chiqarilgan mol yo\'q</p>'}</section>
       <section class="sec"><h2>Sanoqlar</h2>${D.counts.length ? `<table class="stack"><thead><tr><th>Sana</th><th>Farq (hisob → haqiqat)</th><th class="n">Tannarxda</th><th>Kim</th><th></th></tr></thead><tbody>
       ${D.counts.map((c, i) => { const ds = (c.stock_count_items || []).filter(x => Math.abs(x.actual - x.expected) > 0.001);
         return `<tr><td>${dFull(c.date)}${c.opening ? `<br><span class="bdg">Boshlang'ich qoldiq</span>` : ''}</td><td>${ds.length ? esc(ds.map(x => `${pShort(x.product_id)}: ${fm(x.expected)} → ${fm(x.actual)}`).join(', ')) : '<span class="mut">farq yo\'q</span>'}${c.note ? `<br><small class="mut">${esc(c.note)}</small>` : ''}</td>
@@ -72,7 +138,7 @@ VIEWS.ombor = {
 // the stock for sale, the brak (goods back from shops found unfit: never sold, only written off) and the goods still in the
 // drivers' vans (0021)
 S.f.w = { tab: 'sale' };
-const omTabs = () => { const b = sum([...D.rstock.values()], x => x.b), c = sum(D.rpend, x => x.qty);
+const omTabs = () => { const b = sum([...D.rstock.values()], x => x.b), c = sum(D.rpend, x => x.qty) + sum(D.short, x => x.qty);
   return `<div class="tools"><div class="seg" role="group" aria-label="Ombor">${[['sale', 'Sotuv ombori'], ['brak', `Brak ombori${b > 1e-9 ? ` (${fmq(b)})` : ''}`], ['car', `Mashinalarda${c > 1e-9 ? ` (${fmq(c)})` : ''}`]]
     .map(([k, x]) => `<button data-a="omTab" data-id="${k}" class="${S.f.w.tab === k ? 'on' : ''}">${x}</button>`).join('')}</div></div>`; };
 const qbBtn = () => { const n = new Set(D.rpend.map(x => x.return_id)).size; return `<button class="btn${n ? ' pri' : ''}" data-a="qbNew">Qaytgan mollarni qabul qilish${n ? ` (${n})` : ''}</button>`; };
@@ -98,7 +164,7 @@ function carsHtml() {
   return `<p class="mut" style="font-size:13px">Dostavshiklar do'konlardan olgan, omborga hali qabul qilinmagan mollar. Do'kon qarzi mollar olinganda kamaygan; ombor qabulda o'zgaradi: sotishga yaroqlisi — sotuv omboriga, yaroqsizi — Brak omboriga.</p>
     ${by.size ? `<p class="sumline"><span>Jami mashinalarda: <b>${esc(qbTxt(qbTot(D.rpend)))}</b></span></p>${[...by].map(([d, l]) => `<section class="sec"><h2>${d === '-' ? 'Ofis (dostavshiksiz)' : esc(sName(d))}</h2>${qbShopTbl(l)}
       <div class="tools" style="margin-top:8px"><button class="btn pri" data-a="qbNew" data-id="${esc(d)}">Qabul qilish</button></div></section>`).join('')}` : '<p class="empty">Mashinalarda qaytgan mol yo\'q: hammasi qabul qilingan</p>'}
-    ${acc.length ? `<section class="sec"><h2>Bugun qabul qilinganlar</h2>${accTable(acc)}</section>` : ''}`;
+    ${shCars()}${acc.length ? `<section class="sec"><h2>Bugun qabul qilinganlar</h2>${accTable(acc)}</section>` : ''}`;
 }
 // taking in a van in the evening: every line counted — fit for sale (into the stock at once), brak, the rest missing
 function qbSheet(sel) {
@@ -340,7 +406,7 @@ async function woSave(btn, brak = false) {
 }
 // a stock count: what is really in the warehouse; the difference corrects the stock
 function cntSheet() {
-  if (!ready(cntSheet, [], ['counts', 'rpend', 'rets', 'orders', 'stock'])) return;   // (what is in the vans is asked and told by these)
+  if (!ready(cntSheet, [], ['counts', 'rpend', 'rets', 'orders', 'stock', ...(HAS.short === false ? [] : ['short'])])) return;   // (what is in the vans is asked and told by these)
   const none = !D.counts.length, first = none && ![...D.stock.values()].some(s => s.in);
   // orders given to drivers: their goods may be in the van already or still on the shelf; the count asks (finding 6)
   const dro = D.orders.filter(o => !o.archive && (o.status === 'onway' || (o.status === 'confirmed' && o.driver_id)));
@@ -351,6 +417,7 @@ function cntSheet() {
     <div class="items">${D.products.filter(p => p.active || (D.stock.get(p.id) && D.stock.get(p.id).in - D.stock.get(p.id).out)).map(p => { const s = D.stock.get(p.id), h = s ? s.in - s.out : 0;
       return `<div class="it np" data-p="${esc(p.id)}"><div class="it-n"><b>${esc(p.name)}</b><small>Hisobda: <span class="hh">${fm(h)}</span> ${esc(p.unit || 'dona')} <span class="cd"></span></small></div><input class="cq" inputmode="numeric" aria-label="Haqiqatda" placeholder="—" data-h="${h}" data-h0="${h}" style="width:96px;text-align:right"></div>`; }).join('')}</div>
     ${car.length ? `<p class="note" style="margin:0">Hali qabul qilinmagan qaytgan mollar bor: ${esc(qbTxt(qbTot(car)))}. Omborga tushirilgan bo'lsa ham ularni sanamang (yoki avval «Qaytgan mollarni qabul qilish»da qabul qiling): aks holda qabulda ikkinchi marta qo'shiladi.</p>` : ''}
+    ${D.short.length ? `<p class="note" id="cnt_short" style="margin:0">Buyurtmadan qolgan ${esc(shT(D.short))} hali mashinada hisoblanadi: sanoqqa qo'shmang. Omborga tushirilgan bo'lsa, avval «Omborga qaytdi» bilan qabul qiling, keyin sanang.</p>` : ''}
     ${HAS.qb ? `<p class="mut" style="margin:0;font-size:13px">Brak omboridagi mollarni sanamang: ular sotuv omboriga kirmaydi.</p>` : ''}
     ${exo.length ? `<p class="note" style="margin:0">Almashtirish uchun berilgan ${exo.length} ta hujjat bor (${exo.map(r => esc(r.no)).join(', ')}). Ularning mollari mashinaga yuklangan bo'lsa ham, omborda deb qo'shib sanang: almashtirish yakunlanganda ombordan chiqadi.</p>` : ''}
     ${dro.length ? `<div class="fld"><span>Dostavshiklarga berilgan buyurtmalar: mollari qayerda?</span><div class="items">${dro.map(o => `<div class="it np"><div class="it-n"><b>${esc(o.no)} · ${esc(cName(o.client_id))}</b><small>${esc(sName(o.driver_id))} · ${itemsOf(o).filter(i => +i.qty + +(i.bonus || 0) > 0).map(i => `${esc(pShort(i.product_id))} ${fm(+i.qty + +(i.bonus || 0))}`).join(', ')}</small></div><select class="cnt_o" data-o="${esc(o.id)}" data-st="${esc(o.status)}" aria-label="Qayerda">${opts([['', '— tanlang —'], ['shelf', 'Omborda'], ['van', 'Mashinada']], '')}</select></div>`).join('')}</div></div>` : ''}
@@ -364,6 +431,10 @@ function cntWhere() {
   for (const sel of $$('.cnt_o', sbox)) {
     const o = D.orders.find(x => x.id === sel.dataset.o), st = sel.dataset.st, k = !o ? 0 : sel.value === 'van' && st === 'confirmed' ? -1 : sel.value === 'shelf' && st === 'onway' ? 1 : 0;
     if (k) for (const i of itemsOf(o)) adj.set(i.product_id, (adj.get(i.product_id) || 0) + k * (+i.qty + +(i.bonus || 0)));
+    // what of the order its driver had in the car already: on the shelf — it has come back, and the count takes it in; loaded — it is a part of the order again (unless it was counted since: it may
+    // have been back). What another driver has of it stays in his car
+    const back = sel.value === 'shelf', drv = o && M.staff.get(o.driver_id)?.role === 'driver' ? o.driver_id : null, car = !o || !(k || back) ? [] : D.short.filter(x => x.order_id === o.id && (x.staff_id || null) === drv && (back || !D.counts.some(c => c.created_at > x.since && (c.stock_count_items || []).some(i => i.product_id === x.product_id))));
+    for (const [p, q] of qbTot(car)) adj.set(p, (adj.get(p) || 0) + (back ? q : Math.min(q, sum(itemsOf(o).filter(i => i.product_id === p), i => +i.qty + +(i.bonus || 0)))));
   }
   for (const inp of $$('.cq', sbox)) {
     const r = inp.closest('.it'), h = +inp.dataset.h0 + (adj.get(r.dataset.p) || 0);
@@ -416,6 +487,7 @@ async function prodSave(id, btn) {
 
 /* ---------- the section's own kinds of writing, buttons, loaders and fields (base.js) ---------- */
 const goStock = () => { if (S.view !== 'ombor') location.hash = 'ombor'; };
+const SHL = ['short', 'stock', 'iss', 'woffs', 'rep', 'pnl'], shI = x => x.items || x.short_doc_items || [];
 const accL = (x, k) => [JSON.stringify((x.items || x.ret_accept_items || []).map(i => [i.return_id, i.product_id, +i[k]]).sort()), (x.items || x.ret_accept_items || []).map(i => `${pShort(i.product_id)} × ${fmq(i[k])}`).join(', ')];
 const cntL = x => { const l = x.items || x.stock_count_items || []; return [JSON.stringify(l.map(i => [i.product_id, +i.actual]).sort()), l.map(i => `${pShort(i.product_id)} — ${fmq(i.actual)}`).join(', ')]; };
 const absL = l => (l || []).map(i => ({ ...i, qty: Math.abs(i.qty) }));
@@ -428,6 +500,11 @@ writes({
   accept: { t: 'Qaytgan mollar qabuli', rpc: 'accept_returns', tbl: 'ret_accepts', sel: '*, ret_accept_items(*)', lists: ['rpend', 'racc', 'rstock', 'stock', 'rep', 'pnl'], txt: a => [a.no, a.driver_id && sName(a.driver_id)].filter(Boolean).join(', '),
     about: (a, w) => (a.ret_accept_items || []).some(i => i.active !== false && w.p.items.some(y => y.return_id === i.return_id && y.product_id === i.product_id)),
     see: a => ({ Sotuvga: accL(a, 'good'), Brak: accL(a, 'brak'), Izoh: a.note || '' }), open: id => qbOpen(id) },
+  // goods back from a car (0037). «Oldin» or «keyin» is kept only as its count: compared with what was sent before, and by the function itself
+  shback: { t: 'Omborga qaytgan mol qabuli', rpc: 'short_back', sure: 1, tbl: 'short_docs', sel: '*, short_doc_items(*)', lists: SHL, txt: x => [x.staff_id && sName(x.staff_id), qbTxt(qbTot(shI(x)))].filter(Boolean).join(', '),
+    see: x => ({ Mollar: [JSON.stringify(shI(x).map(i => [i.issue_id || i.id, i.product_id, +i.qty]).sort()), qbTxt(qbTot(shI(x)))], Izoh: x.note || '' }), blind: ['sanoqdan oldin yoki keyin', p => p.items.map(i => i.sanoq || '')],
+    says: e => { if (/hozirgina o'zgardi|mashinadagilar ichida yo'q/.test(e.message)) { S.shNow = {}; return `${e.message.replace(/[.:] [Oo]ynani yopib, qayta oching$/, '')}. Yangi sonlar ko'rsatildi: tekshirib, yana bosing. Hech narsa saqlanmadi.`; } try { S.shNow = JSON.parse(e.details); } catch (x) { } return ''; },
+    fix: "Xato bo'lsa, rahbar «Farqlar»da farqning tarixidan qabulni bekor qiladi." },
   suppay: { t: "Yetkazib beruvchiga to'lov", tbl: 'supplier_payments', lists: ['sup', 'spays', 'boxrep'], txt: spT, see: seeSp, open: openSp },
   suppayfix: { ...fixW('supplier_payments', seeSp), t: "Yetkazib beruvchiga to'lovni o'zgartirish", lists: ['sup', 'spays', 'boxrep', 'fixes'], txt: spT, of: [() => D.spays, spT], open: openSp },
   receipt: { t: 'Kirim', rpc: 'save_receipt', tbl: 'receipts', sel: '*, receipt_items(*)', lists: ['receipts', 'stock', 'costs', 'sup', 'rep', 'pnl'], txt: recT,
@@ -479,6 +556,10 @@ buttons({
   woSave: (id, b) => woSave(b, id === 'brak'),
   omTab: id => { S.f.w.tab = id; render(); },
   qbNew: id => qbSheet(id),
+  shNew: id => shSheet(id),
+  shIss: id => shSheet('', id),
+  shAll: () => { for (const x of shRead()) $('.shq', x.r).value = String(x.h).replace('.', ','); shErr(''); shShow(); },
+  shSave: (id, b) => shSave(b),
   qbSave: (id, b) => qbSave(b),
   qbOpen: id => qbOpen(id),
   qbCancel: (id, b) => busy(b, async () => { const a = D.racc.find(x => x.id === id); if (!a) return;
@@ -499,7 +580,13 @@ buttons({
 loaders({
   products: async () => { D.products = await q(sb.from('products').select('*').order('sort')); M.products = new Map(D.products.map(p => [p.id, p])); },
   // stock and purchase costs: office only
-  stock: async () => { if (!isBoss()) return; const n = NET.n, l = await q(sb.rpc('stock_levels')); if (newer('stock', n)) D.stock = new Map(l.map(r => [r.product_id, { in: +r.qty_in, out: +r.qty_out, res: +r.reserved }])); },
+  stock: async () => { if (!isBoss()) return; const n = NET.n, l = await q(sb.rpc('stock_levels')); if (newer('stock', n)) D.stock = new Map(l.map(r => [r.product_id, { in: +r.qty_in, out: +r.qty_out, res: +r.reserved, van: +r.van || 0 }])); },
+  // goods of the orders that did not reach the shop and are in the cars (0037): the office — all of them, a driver — his own. A base before the update has none
+  short: async () => {
+    if (!isBoss() && S.role !== 'driver') return; const n = NET.n;
+    try { const l = await q(sb.rpc('short_pending')); HAS.short = true; if (newer('short', n)) D.short = l || []; }
+    catch (e) { if (!noTbl(e)) throw e; console.warn('short', e); D.short = []; HAS.short = false; }
+  },
   receipts: async () => { if (!isBoss()) return; D.receipts = await q(sb.from('receipts').select('*, receipt_items(*)').order('date', { ascending: false }).order('created_at', { ascending: false }).limit(100)); },
   costs: async () => { if (!isBoss()) return; D.costs = new Map((await q(sb.from('product_costs').select('*'))).map(r => [r.product_id, +r.cost])); },
   // the goods drivers took back from shops that the office has not taken in yet (they are in the vans), the evenings
@@ -537,6 +624,7 @@ loaders({
 typing({
   '.acr input': () => qbCalc(),   // taking in a van: what is missing, as it is typed
   '.mq': () => { mnErr(''); mnShow(); },
+  '.shq': () => { shErr(''); shShow(); },
   '.cnt_o': () => cntWhere(),
   '.cq': t => { // a stock count: the difference as it is typed
     const el = $('.cd', t.closest('.it')), v = t.value.trim(), d = v === '' ? 0 : qn(v) - +t.dataset.h;
@@ -545,7 +633,9 @@ typing({
 });
 changing({
   '#qb_dr': t => qbSheet(t.value),
+  // each driver has a paper of his own: what is typed for this one does not go with the next one unasked
+  '#sh_dr': async t => { const f = S.sh, to = t.value; if (shIn() !== f.put && !(await ask(`${shName(f.did)}: yozilgan sonlar saqlanmagan, ular o'chadi. Boshqasiga o'tilsinmi?`, 0, ["Ha, o'tish", "Yo'q, qolish"]))) { if (S.sh === f && $('#sh_dr')) $('#sh_dr').value = f.did; return; } if (S.sh === f) shSheet(to); },
 });
 moneyFields('#pr_price, #pr_cost, #sp_amt');
 
-export { qbBy, drvCar, lowStock, supName, minT, cent };
+export { qbBy, qbTot, qbTxt, drvCar, drvShort, shBtn, lowStock, supName, minT, cent };

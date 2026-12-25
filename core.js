@@ -182,7 +182,8 @@ const newId = () => crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-400
      act(row) — for an action on a record that is there: is it done, by anybody; ver(row) — the version of the record (w.seen: the
      one this window showed); about(row, w) — is the found record about the same thing (for what cannot be written twice: once)
      twin(w) — the same one written today by anybody, in the lists of this phone (rule 8); told(id, w, k) — the shop's Telegram (w: none when its window is closed; k: the access lent for it)
-     blind: [name, p => …] — what was typed but is not kept in the base as such: only compared with what was sent before
+     blind: [name, p => …] — what was typed but is not kept in the base as such: only compared with what was sent before. Such a kind goes through rec_new, or says
+       sure: 1 — its function itself compares what is sent again under its number (rec_sent): its «yes» means that exactly this is there
      redo(w, row) — how a record that holds exactly what this window sent is brought to what is typed now; open(id) — its window, to correct it; fix — else, in words
      far(e) — the office may have handed the record to somebody else: is it there? { row }, { hid } — nobody shows it to me; by(row) — where it came from, when nobody's name is on it
      again — the function of the base knows the number even of a record it does not show; old — the name this kind had in dist-v38 (its numbers in the phone's memory)
@@ -267,7 +268,7 @@ function sSend(K, w, old) {
 // equipment, an assignment, a debt taken: their functions look themselves.) A base before the update has none: the function itself, as before
 const NEWREC = ['save_order', 'order_from_request', 'save_return', 'cash_issue_save', 'save_receipt', 'save_write_off', 'save_stock_count', 'accept_returns', 'shop_new', 'col_fail'];
 function wRpc(K, w, id) {
-  const f = w.rpc || K.rpc, a = K.arg ? K.arg(w, id) : { p: { ...w.p, rid: id } }; if (w.id || !NEWREC.includes(f)) return REAL.rpc(f, a);
+  const f = w.rpc || K.rpc, a = K.arg ? K.arg(w, id) : { p: { ...w.p, rid: id } }; if (w.id || !NEWREC.includes(f)) return REAL.rpc(f, a).then(r => K.sure && !w.id && !r.error ? { ...r, sure: true } : r);
   return REAL.rpc('rec_new', { fn: f, p: a.p, ...(a.rid ? { req: a.rid } : {}) }).then(r => /^(42883|PGRST202)$/.test(r.error?.code || '') ? REAL.rpc(f, a).then(o => ({ ...o, old: true })) : r.error ? r : { ...r, sure: true });   // sure: exactly this lies under the number now; old: not known what does
 }
 const wSend = (K, w, id, ed) => wAnswer(K.step ? sSend(K, w, ed) : ed ? REAL.rpc(ed.rpc, ed.arg) : K.tbl && !K.rpc ? REAL.from(wTbl(K, w.c)).insert({ ...w.p, id }) : wRpc(K, w, id));
@@ -324,8 +325,10 @@ const wBy = (row, K) => K?.step ? row && (K.who ? K.who(row) : row.updated_by) |
 function wEnd(K, e, w) { const mine = !!wGet(e.id); wDrop(e.id); if (!e.told) { e.told = true; if (K.told && mine) lend(['invoke telegram'], k => K.told(e.id, w, k)).catch(x => console.warn('told', x)); } }
 // the shop's message goes only from here, once a writing is confirmed: a section that asks for one gets a refusal
 const wTold = () => refuse('told');
-// what the base does not keep as it was typed (K.blind): was it the same in everything sent under this number
-const wBlindOff = (K, a, p) => !!K.blind && ((a.ps || []).some(x => wBlind(K, x) !== wBlind(K, p)) || !a.ps?.length && !!a.h0 && a.h0 !== wSig(K, p));
+// what the base does not keep as it was typed (K.blind): was it the same in everything sent under this number that looks like what is there
+const wBlindOff = (K, a, p, row) => !!K.blind && ((a.ps || []).some(x => wBlind(K, x) !== wBlind(K, p) && !wDiff(K, x, row).length) || !a.ps?.length && !!a.h0 && a.h0 !== wSig(K, p));
+// several such ones were sent, what is typed now among them: which of them is there, only the base can tell — sent again, the very same is «written», another is refused
+const wVague = (K, a, p, row) => !!row && !!K.blind && (K.sure || NEWREC.includes(K.rpc)) && !wDiff(K, p, row).length && wBlindOff(K, a, p, row) && (a.ps || []).some(x => JSON.stringify(x) === JSON.stringify(p));
 /* what the base holds, by the number and by what is in it (never by whose name is on it):
    'no' — not arrived: the record is as this window saw it; 'is' — what is typed now is there;
    'mine' — exactly what this window sent before is there; 'other' — something else: changed from another phone, or by another person */
@@ -335,7 +338,7 @@ function wFate(K, a, row, p) {
   if (!p) return !K.act || K.look || wSame(K, a.h, row) ? 'is' : 'other';  // its window is closed: its own number, or the print of what was sent
   const js = JSON.stringify(p), sent = (a.ps || []).filter(x => JSON.stringify(x) !== js).some(x => !wDiff(K, x, row).length);   // what this window sent before what is typed now
   // no difference to be seen, but the earlier one looks the same (what was changed is a field the base does not show back): it may be the earlier one
-  if (!wDiff(K, p, row).length && !wBlindOff(K, a, p) && !(K.redo && sent)) return 'is';
+  if (!wDiff(K, p, row).length && !wBlindOff(K, a, p, row) && !(K.redo && sent)) return 'is';
   return sent ? 'mine' : 'other';
 }
 // the same of an action. K.gone: a deletion — no row is what was wanted; K.make: it makes a row; K.act(row): is it done, by anybody. Else it is a change:
@@ -380,7 +383,7 @@ async function wDone(K, kind, a, w, done, row, was) {
 // what is in the base is not what was typed: shown — what, who, when — and never «written». Nothing is sent and what was typed stays in the window
 async function wOther(K, a, p, row, quiet) {
   const by = wBy(row, K), own = wFate(K, a, row, p) === 'mine', who = own ? 'shu oynadan avval yuborganingiz' : !by ? '' : by === S.me.id ? 'sizning nomingizdan, boshqa telefon yoki oynadan' : sName(by), d = wDiff(K, p, row);
-  if (wBlindOff(K, a, p)) d.push([K.blind[0], 'avvalgi tanlov', 'yangi tanlov']);
+  if (wBlindOff(K, a, p, row)) d.push([K.blind[0], 'avvalgi tanlov', 'yangi tanlov']);
   if (K.step || K.act && !own) wDrop(a.id); else { wEnd(K, a); const x = (a.ps || []).find(x => !wDiff(K, x, row).length); okKeep(K, a.k, a, row, x ? wSig(K, x) : a.h || a.h0); }   // done by somebody else: the shop was told by them
   const said = d.length ? `Bazada — ${d.map(x => `${x[0]}: ${x[1]}`).join('; ')}. Siz yozganingiz — ${d.map(x => `${x[0]}: ${x[2]}`).join('; ')} — saqlanmadi.` : 'Siz hozir yozganingiz saqlanmadi.';
   const t = `Bazada boshqacha yozilgan${wIn(wWhen(wVer(K, row) || !K.step && a.t), who)}. ${said}`;
@@ -393,7 +396,7 @@ async function wOther(K, a, p, row, quiet) {
 const wTwo = async (K, row, c, e) => ask(`${tkDay(wAt(K, row, e)) === today() ? 'Bugun' : 'Avvalroq'} yozilgan, ${wWhen(wAt(K, row, e))}: ${wName(K, e || { c }, row)}. Yozgan: ${e ? 'siz, shu telefondan' : row.created_by === S.me.id ? 'siz' : row.created_by ? sName(row.created_by) : await K.by?.(row) || "noma'lum"}. Bu ikkinchisimi?`, 0, ['Bu boshqa — yozilsin', "Bu o'sha — yozilmasin"]);
 async function write(kind, w, done) {
   const K = WRITE[kind]; if (!K) refuse(`«${kind}»`); if (K.step) return wStep(K, kind, w, done);
-  const c = w.c || '', wr = S.wr = S.wr || {}, seen = K.act ? w.seen || w.p.seen : null, stop = r => r.hid && (r.hid === 'me' ? !(r.role && !w.id) : !K.again), sig = wSig(K, w.p), now = JSON.stringify(w.p); let a = wr[kind], r = null, other = false, ed = null;
+  const c = w.c || '', wr = S.wr = S.wr || {}, seen = K.act ? w.seen || w.p.seen : null, stop = r => r.hid && (r.hid === 'me' ? !(r.role && !w.id) : !K.again), sig = wSig(K, w.p), now = JSON.stringify(w.p); let a = wr[kind], r = null, other = false, ed = null, had = null;
   if (a && w.id && a.id !== w.id) a = null;
   // one of the same kind and shop whose fate this phone does not know yet: first that one
   if (!a) for (const e of wMine(x => (x.k === kind || K.old && x.k === K.old) && (w.id ? x.id === w.id : x.c === c))) {
@@ -436,10 +439,10 @@ async function write(kind, w, done) {
     if (r.hid !== 'in' && stop(r)) { wNote(wHid(K, a, r.hid)); return false; }
     const f = wFate(K, a, r.row, w.p); if (f === 'is') return wDone(K, kind, a, w, done, r.row, true);
     // sent on top only over exactly what this very window wrote, and only now, when the person has pressed
-    if (f === 'mine') ed = K.redo?.(w, r.row); if (f !== 'no' && !ed) return differs(r.row);
+    if (wVague(K, a, w.p, r.row)) had = r.row; else if (f === 'mine') ed = K.redo?.(w, r.row); if (f !== 'no' && !ed && !had) return differs(r.row);
   }
   // the same one is written today already (rule 8): asked once for what is typed now
-  const x2 = !other && !ed && !w.id && S.wyes?.[kind] !== now && K.twin?.(w);
+  const x2 = !other && !ed && !had && !w.id && S.wyes?.[kind] !== now && K.twin?.(w);
   if (x2 && !(await wTwo(K, x2, c))) { toast('Yozilmadi: avvalgisi bazada turibdi.', 0, 6e3); return false; }
   if (x2 || other) S.wyes = { ...S.wyes, [kind]: now };
   if (w.prep && (await lend(['upload photos'], k => w.prep(a.id, k))) === false) return false;
@@ -463,7 +466,7 @@ async function write(kind, w, done) {
       return wDone(K, kind, a, w, done, {}, true);
     } else if (r.hid && !(K.again && r.hid === 'new')) { wNote(`${wHid(K, a, r.hid)} Server javobi: «${errText(x.error)}»`); return false; }   // refused, and what was sent before cannot be seen: not «did not arrive»
   }
-  if (!x.error) { missed(); return wDone(K, kind, a, w, done, x.data); }
+  if (!x.error) { missed(); return wDone(K, kind, a, w, done, had || x.data, !!had); }
   a.no = 1; const no = r?.hid ? {} : { no: lent?.no || wNow() };   // «did not arrive» — only when it would have been seen
   if (ed) wEnd(K, a); else if (lent) wKeep({ ...lent, ...no }); else if (again) wKeep({ ...e, x: 1, ...no }); else { wDrop(a.id); a.sent = false; a.ps = null; }   // nothing is on its way: the number stays this window's
   throw Object.assign(new Error(K.says?.(x.error) || errText(x.error)), { keep: again });   // keep: the window stays, whatever the server said: what was typed is not lost
@@ -546,7 +549,7 @@ async function wCheck(now) {
         a = win(); if (!wGet(e.id) && !a) return 'next';   // the person was quicker, or the other window
         // (it, or the earlier one whose number it has taken: the base tells when it is sent again)
         if (r.hid === 'in' && a?.lent && a.lent.h !== a.h) return 'next';
-        f = r.hid || wFate(K, a || { ...e, seen: e.v }, r.row, a?.w.p); if (f === 'is' || f === 'mine' || f === 'in') wEnd(K, a || e, a?.w);
+        f = r.hid || (a && !K.step && wPrint() === a.fp && wVague(K, a, a.w.p, r.row) ? 'vague' : wFate(K, a || { ...e, seen: e.v }, r.row, a?.w.p)); if (f === 'is' || f === 'mine' || f === 'in') wEnd(K, a || e, a?.w);
       });
       if (go === 'end') return; if (go === 'lost') { left = true; break; } if (go === 'later') { left = true; continue; } if (go) continue;
       const still = a && (K.one || wPrint() === a.fp);
@@ -561,6 +564,7 @@ async function wCheck(now) {
         if (a) { wNote(`${t} Kerak bo'lsa, yana bosing.`); toast(t, 1, 9e3); } else toast(`${t} ${K.step ? "Kerak bo'lsa, qaytadan bajaring" : "Kerak bo'lsa, qaytadan kiriting"}.`, 1, 15e3);
         continue;
       }
+      if (f === 'vague') { if (a.vg) continue; a.vg = 1; wNote(`${wName(K, e, r.row)}: bazaga yozilgan. Qaysi tanlovingiz bilan (${K.blind[0]}) — bilish uchun yana bosing: ikkinchi marta yozilmaydi.`); continue; }
       (K.lists || []).forEach(k => keys.add(k));
       if (a && still && f !== 'lack') { await busy($('.sh-f .btn.pri', sbox), () => f === 'is' ? wDone(K, e.k, a, a.w, a.done, r.row, true) : wOther(K, a, a.w.p, r.row)); if (K.part && !sheet.hidden) wNote(K.next); continue; }
       if (a && f === 'other') { await wOther(K, a, a.w.p, r.row, true); continue; }   // he is typing: told in the window, no question over it
@@ -753,10 +757,10 @@ const NETN = { staff: 'xodimlar', products: 'mahsulotlar', clients: "do'konlar",
   orders: 'buyurtmalar', debts: 'qarzlar', pays: "to'lovlar", exps: 'xarajatlar', hands: 'topshirilgan pullar', cash: "qo'ldagi pul", stock: "ombor qoldig'i", receipts: 'kirimlar', costs: 'tannarxlar', rep: 'oy hisoboti', plan: 'reja', routes: 'marshrutlar',
   closed: 'yopilgan oylar', arch: 'arxiv hajmi', tg: 'Telegram ulanishlari', boxes: 'kassalar', boxrep: "kassa qoldig'i", moves: "pul ko'chirishlar", pnl: "o'tgan oy foydasi", sup: 'yetkazib beruvchilar', spays: "yetkazib beruvchi to'lovlari",
   woffs: 'hisobdan chiqarishlar', counts: 'sanoqlar', tasks: 'vazifalar', kpi: 'KPI', sal: 'ish haqi', reqs: "do'konlar xabarlari", shoptg: "do'konlar Telegrami", aging: 'qarz muddatlari', iss: 'farqlar', eq: 'jihozlar', promo: 'aksiyalar',
-  wk: 'haftalik reja', watch: 'nazorat', alog: 'arxiv tarixi', chains: 'tarmoqlar', pins: 'borish vaqtlari', rpend: 'mashinadagi mollar', racc: 'qabul qilingan qaytarishlar', rstock: 'brak ombori', cols: 'inkassatsiya', fixes: 'tuzatishlar', ping: 'qarzlar' };
+  wk: 'haftalik reja', watch: 'nazorat', alog: 'arxiv tarixi', chains: 'tarmoqlar', pins: 'borish vaqtlari', rpend: 'mashinadagi mollar', racc: 'qabul qilingan qaytarishlar', rstock: 'brak ombori', cols: 'inkassatsiya', fixes: 'tuzatishlar', ping: 'qarzlar', short: 'topshirilmagan mollar' };
 const netNames = l => { const n = [...new Set(l.map(k => NETN[k]).filter(Boolean))]; return n.slice(0, 2).join(', ') + (n.length > 2 ? ` va yana ${n.length - 2} ta` : ''); };
 // the lists the app opens and works without, as before their database update: the person is told, nothing stops
-const SOFT = new Set(['ref', 'opt', 'reasons', 'rets', 'rreq', 'rpend', 'racc', 'rstock', 'cols', 'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'hrep', 'fixes']);
+const SOFT = new Set(['ref', 'opt', 'reasons', 'rets', 'rreq', 'rpend', 'racc', 'rstock', 'cols', 'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'hrep', 'fixes', 'short']);
 // one list read once; gives back its error (never thrown) or null
 function readOne(k) {
   const n = ++NET.n, ep = NET.ep; NET.run.set(k, [n, Date.now()]);
@@ -846,7 +850,7 @@ function netDraw() {
 window.addEventListener('online', () => { netRetry(true); wCheck(true); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { netRetry(true); wCheck(true); } });
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'opt', 'reasons', 'rets', 'rreq', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
-  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols', 'fixes'];
+  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols', 'fixes', 'short'];
 const pending = new Set(); let pTimer = null;
 // drawn again after a live update; on the weekly plan not while a day is being picked, the search typed or it saves:
 // then once that is done
@@ -856,9 +860,9 @@ document.addEventListener('focusout', e => { if (S.wkLate && e.target.matches?.(
 function reloadSoon(k) { pending.add(k); clearTimeout(pTimer); pTimer = setTimeout(async () => { const ks = [...pending]; pending.clear(); if ((await readIn(ks)).length < ks.length) liveRender(); }, 400); }
 async function drvTick() {
   if (S.role !== 'driver' || document.hidden) return;
-  const was = JSON.stringify([D.clients, [...(D.debt || new Map())], D.rpend, D.racc, D.cols]);
-  try { await load('clients', 'debts', ...(HAS.qb ? ['rpend', 'racc'] : []), ...(HAS.col !== false ? ['cols'] : [])); } catch (e) { return; }   // and what the office took in of his van, and his shops to collect from
-  if (JSON.stringify([D.clients, [...D.debt], D.rpend, D.racc, D.cols]) !== was && sheet.hidden) render();
+  const was = JSON.stringify([D.clients, [...(D.debt || new Map())], D.rpend, D.racc, D.cols, D.short]);
+  try { await load('clients', 'debts', ...(HAS.qb ? ['rpend', 'racc'] : []), ...(HAS.col !== false ? ['cols'] : []), ...(HAS.short !== false ? ['short'] : [])); } catch (e) { return; }   // and what the office took in of his van or wrote off, and his shops to collect from
+  if (JSON.stringify([D.clients, [...D.debt], D.rpend, D.racc, D.cols, D.short]) !== was && sheet.hidden) render();
 }
 // Live updates. The tables every database has share one channel; the tables of each later database update get a channel
 // of their own, opened only when they loaded: a channel that names a missing table stops all its live updates.
@@ -918,6 +922,8 @@ function subscribe() {
   // an assignment reaches the driver (with its shop, its debt and its time for the day), its result the office (0022)
   if (HAS.col !== false && (isBoss() || S.role === 'driver')) mk('live-col', on => on('collections', 'cols', ...(S.role === 'driver' ? ['clients', 'debts', ...(HAS.pin !== false ? ['pins'] : [])] : [])));
   if (HAS.qb !== false && (isBoss() || S.role === 'driver')) mk('live-qb', on => { on('ret_accepts', 'rpend', 'racc', ...(isBoss() ? ['rstock', 'stock', 'rep', 'pnl'] : [])); if (isBoss()) on('ret_accept_items', 'rpend', 'racc', 'rstock', 'stock'); });
+  // the goods that did not reach a shop (0037): in the car, taken in by the office, written off
+  if (HAS.short !== false && (isBoss() || S.role === 'driver')) mk('live-short', on => { on('order_shorts', 'short', ...(isBoss() ? ['stock'] : [])); on('short_docs', 'short', ...(isBoss() ? ['stock', 'iss', 'woffs', 'rep', 'pnl'] : [])); });
   if (HAS.fix !== false && isBoss()) mk('live-fix', on => on('debt_fixes', 'debts', 'aging', 'sup', 'fixes', ...(HAS.rep6 !== false ? ['hrep'] : [])));   // a correction of a debt
   // the same one reaches who names the debt to the shop — its agent, his supervisor (0034): the signal says only which shop, and only that shop's debt is read again
   if (S.role === 'agent' || S.role === 'supervisor') mk('live-ping', (on, ch) => ch.on('postgres_changes', { event: '*', schema: 'public', table: 'debt_pings' }, p => { const c = p.new?.client_id; if (c) { PING.add(c); reloadSoon('ping'); } }), true);

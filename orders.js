@@ -1,9 +1,9 @@
 import { WRITE, $, $$, esc, fm, fmi, num, amt0, sum, tkNow, today, addDays, dFull, hm, tm, fmDist, dayRange, opts, NPR, npOf, isoDay, S, D, HAS, rsn, M, VIEWS, tkDay, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, optMin, optOf, optPick, hasLL, km, distM, radius, all, write, wAnswer, wMine, wAgo, wSum, wItems, wWho, wDay, wWhen, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, render, gpsLine, phRender, uploadPhoto, SEEN } from './core.js';
+import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, optMin, optOf, optPick, hasLL, km, distM, radius, all, write, wAnswer, wMine, wAgo, wSum, wItems, wWho, wDay, wWhen, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, q, noTbl, errText, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, render, gpsLine, phRender, uploadPhoto, SEEN } from './core.js';
 import { drvRetCard, rTog, rtOrders, rtOver, rqTeam, rqLine } from './returns.js';
 import { pendingOf, retsOf, colsOf, pinLine, routeOf, stopNo, routeHtml, routeMap } from './routes.js';
-import { drvColCard } from './cash.js';
-import { drvCar, lowStock } from './stock.js';
+import { drvColCard, rsnOk, issTur, IST } from './cash.js';
+import { drvCar, drvShort, lowStock } from './stock.js';
 import { promoCtx, promoShow, savedNotes, savedPromo, promoCtl, promoForm, pastOf, mnFld, MN_T, LOCK_M, lockOf } from './promos.js';
 import { planTot } from './plan.js';
 import { notifyShop, reqsHtml, tgCard } from './settings.js';
@@ -171,7 +171,7 @@ VIEWS.yetkazish = {
       ${act && jobs.length ? routeHtml(me, true) : ''}
       ${jobs.length ? `<div class="cards" style="margin-top:14px">${jobs.map(({ k, x: o }) => k === 'c' ? drvColCard(o, r ? stopNo(me, o.client_id) || 0 : null) : k === 'r' ? drvRetCard(o, r ? stopNo(me, o.client_id) || 0 : null)
         : oCard(o, act ? `${pinLine(o.client_id)}<div class="acts">${o.status === 'confirmed' ? `<button class="btn" data-a="oOnway" data-id="${esc(o.id)}">Yo'lga chiqdim</button>` : ''}<button class="btn pri" data-a="dOpen" data-id="${esc(o.id)}">Yetkazildi</button></div>` : '', act && r ? stopNo(me, o.client_id) || 0 : null)).join('')}</div>`
-      : `<p class="empty">${act ? "Sizga biriktirilgan faol buyurtma yoki qaytarish yo'q" : "Bugun hali yetkazilmagan"}</p>`}${drvCar(me)}`;
+      : `<p class="empty">${act ? "Sizga biriktirilgan faol buyurtma yoki qaytarish yo'q" : "Bugun hali yetkazilmagan"}</p>`}${drvShort(me)}${drvCar(me)}`;
   },
   after() { if (S.f.d.tab === 'act' && S.f.d.map) routeMap(S.me.id); },
 };
@@ -197,7 +197,7 @@ function clistHtml() {
     : '<p class="mut" style="padding:10px 12px;margin:0">Topilmadi. Yangi do\'konni «Mijozlar» bo\'limida qo\'shing.</p>';
 }
 // stock: the warehouse quantity instead of the price; cost (with stock): an editable purchase price, filled with the current cost
-function itemsHtml(list, { editPrice = false, ro = false, only = false, stock = false, cost = false, bonus = false, notes = null, brak = false, opt = false, low = false } = {}) {
+function itemsHtml(list, { editPrice = false, ro = false, only = false, stock = false, cost = false, bonus = false, notes = null, brak = false, opt = false, low = false, asked = false } = {}) {
   const map = new Map(list.map(i => [i.product_id, i]));
   const cid = S.od?.client_id, np = stock && !cost;
   return `<div class="items">${D.products.filter(p => only ? map.has(p.id) : p.active || map.has(p.id)).map(p => { const it = map.get(p.id), qv = +it?.qty || 0, base = priceOf(p.id, cid), pr = it ? +it.price : base, s = D.stock.get(p.id);
@@ -206,7 +206,7 @@ function itemsHtml(list, { editPrice = false, ro = false, only = false, stock = 
     // a saved wholesale line, opened by whoever may write prices, keeps its wholesale price, the threshold it reached and its
     // usual price (for that shop only)
     const sv = oc && editPrice && it?.price_kind === 'optom' && it.base_price != null && it.opt_min != null ? ` data-sv="${+it.base_price}|${+it.opt_min}|${+it.reg_price || ''}|${esc(cid || '')}"` : '';
-    return `<div class="it${qv || +it?.bonus ? ' has' : ''}${np ? ' np' : ''}" data-p="${esc(p.id)}"${och ? ` data-opt="${och}"` : ''}${sv}><div class="it-n"><b>${esc(p.name)}</b><small>${brak ? `Brakda: ${fmq(D.rstock.get(p.id)?.b || 0)} ${esc(p.unit || 'dona')}` : stock ? `Omborda: ${fm(s ? s.in - s.out : 0)} ${esc(p.unit || 'dona')}` : `<span class="bp">${fm(only && it ? pr : base)}</span> so'm / ${esc(p.unit || 'dona')}`}</small>${stock || cost ? '' : `<small class="bn">${notes?.get(p.id) || ''}</small>${low ? '<small class="lw red"></small>' : ''}${S.od?.keep ? '<small class="hn mut"></small>' : ''}`}${oc ? '<label class="ochk" hidden><input type="checkbox" class="oc"> <span></span></label><small class="oh"></small>' : ''}${bonus ? `<label class="bql">Bonus: <input class="bq" inputmode="numeric" aria-label="Bonus soni" value="${+it?.bonus || ''}" placeholder="0"></label>` : ''}</div>
+    return `<div class="it${qv || +it?.bonus ? ' has' : ''}${np ? ' np' : ''}" data-p="${esc(p.id)}"${och ? ` data-opt="${och}"` : ''}${sv}><div class="it-n"><b>${esc(p.name)}</b><small>${brak ? `Brakda: ${fmq(D.rstock.get(p.id)?.b || 0)} ${esc(p.unit || 'dona')}` : stock ? `Omborda: ${fm(s ? s.in - s.out : 0)} ${esc(p.unit || 'dona')}` : `<span class="bp">${fm(only && it ? pr : base)}</span> so'm / ${esc(p.unit || 'dona')}`}</small>${stock || cost ? '' : `<small class="bn">${notes?.get(p.id) || ''}</small>${asked ? '<small class="dq"></small>' : ''}${low ? '<small class="lw red"></small>' : ''}${S.od?.keep ? '<small class="hn mut"></small>' : ''}`}${oc ? '<label class="ochk" hidden><input type="checkbox" class="oc"> <span></span></label><small class="oh"></small>' : ''}${bonus ? `<label class="bql">Bonus: <input class="bq" inputmode="numeric" aria-label="Bonus soni" value="${+it?.bonus || ''}" placeholder="0"></label>` : ''}</div>
       ${np ? '' : cost ? `<input class="pr" inputmode="numeric" aria-label="Xarid narxi" placeholder="narx" value="${D.costs.get(p.id) ? fmi(D.costs.get(p.id)) : ''}">`
         : `<input class="pr" inputmode="numeric" aria-label="Narx" value="${fmi(pr)}"${editPrice && !ro ? '' : ' readonly tabindex="-1"'}${pr % 1 && (low || ro || !editPrice) ? ` data-v="${pr}"` : ''}>`}
       <div class="step"><button type="button" data-a="qm" aria-label="Kamaytirish"${ro ? ' disabled' : ''}>−</button><input class="q" inputmode="numeric" aria-label="Soni" value="${qv || ''}" placeholder="0"${ro ? ' readonly' : ''}><button type="button" data-a="qp" aria-label="Ko'paytirish"${ro ? ' disabled' : ''}>+</button></div></div>`; }).join('')}</div>`;
@@ -308,13 +308,75 @@ function limSays(e) {
 }
 // a saved order over the limit: why and by how much — the office only; the others are told that the office did it (the CTO, 25.12.2026)
 const limNote = o => !(+o?.limit_over > 0) ? '' : !isBoss() ? 'Ofis limitdan oshirib yozgan' : `Limitdan ${sumN(o.limit_over)} oshgan${o.limit_by ? ` (${sName(o.limit_by)}, ${wWhen(o.limit_at)})` : ''}. Sababi: ${o.limit_note || '—'}`;
+/* ---------- less than was taken for the shop (0037, task № В2-1) ----------
+   What the shop did not get does not come back to the warehouse by itself: it is in the car, and a case of «Farqlar», until the office takes it in or the owner writes it off.
+   So the window asks why it is less and, of the office, where the rest is. The base decides: its refusal opens the same questions (kamSays) */
+const kamQ = i => +i.qty + +(i.bonus || 0), kamT = l => l.map(x => `${pShort(x.p)} × ${fmq(x.had - x.now)}`).join(', ');
+// the order of the window, its goods out of the warehouse: one being delivered, one on its way that the office changes, a delivered one the owner corrects
+const kamO = () => S.dl?.o || (S.od?.id && !S.od.ro && ['onway', 'delivered'].includes(S.od.o?.status) ? S.od.o : null), kamBack = () => !S.dl && kamO()?.status === 'onway' && $('#o_st')?.value !== 'onway';
+// what of it is not in the window now, free goods too: as they come out by its promotions (promoShow). Put back to «Tasdiqlangan», nothing of it is on the way
+function kamLess() {
+  const o = kamO(), back = kamBack(); if (!o) return [];
+  return itemsOf(o).map(i => { const r = back ? null : $$('.it', sbox).find(x => x.dataset.p === i.product_id); return { p: i.product_id, had: kamQ(i), now: r ? num($('.q', r).value) + (+r.dataset.gb || 0) : 0 }; }).filter(x => x.now < x.had - 1e-9);
+}
+const segOf = (id, l, on = '') => `<div class="seg" id="${id}" data-kind="${on}" role="group">${l.map(([k, t]) => `<button type="button" data-a="molPick" data-id="${k}" class="${k === on ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+const kamHtml = () => `<div id="km" class="over" hidden><b class="red" id="km_t" role="status"></b>
+    <label class="fld"><span>Nega kam (majburiy)</span><select id="km_rk">${opts(rsn('short').map(x => [x, x]), '', 'Sababni tanlang')}</select></label>
+    <label class="fld"><span>Batafsil («Boshqa» bo'lsa, albatta)</span><input id="km_rs" maxlength="300" autocomplete="off"></label>
+    ${isBoss() ? `<div class="fld"><span>Qolgan mol qayerda?</span>${segOf('km_mol', [['shelf', 'Omborga qaytdi'], ['van', 'Hali mashinada']])}</div>` : ''}</div>`;
+function kamShow() {
+  const el = $('#km'), nt = $('#km_n'), w = S.dl || S.od; if (!el && !nt) return; const l = kamLess();
+  if (S.dl) for (const r of $$('.it', sbox)) {
+    const i = itemsOf(S.dl.o).find(x => x.product_id === r.dataset.p), d = $('.dq', r); if (!i || !d) continue;
+    const v = num($('.q', r).value), b = +r.dataset.gb || 0, t = (n, g) => fmq(n) + (g ? ` + ${fmq(g)} bonus` : '');
+    d.innerHTML = `Buyurtma: ${t(+i.qty, +i.bonus)}${v === +i.qty && b === +(i.bonus || 0) ? '' : ` · <b class="${v + b < kamQ(i) - 1e-9 ? 'red' : ''}">berildi: ${t(v, b)}</b>`}`;
+  }
+  const d0 = kamO()?.driver_id, d1 = $('#o_dr')?.value;   // a delivered order: the base refuses another driver and another quantity by one saving
+  if (nt) { nt.hidden = !l.length; nt.textContent = d1 && d1 !== d0 ? "Dostavshik va miqdorni birga o'zgartirib bo'lmaydi: avval dostavshikni saqlang, keyin miqdorni." : `Kamaytirildi: ${kamT(l)}. Bu mol omborga o'zi qaytmaydi: ${d0 ? sName(d0) + ' nomiga ' : ''}«Farqlar»ga yoziladi. Omborga qaytgan bo'lsa, o'sha yerda «Omborga qaytdi»ni bosing.`; }
+  if (!el) return; el.hidden = !(l.length && HAS.short !== false || w?.kam);
+  $('#km_t').textContent = !l.length ? "Bazaning hisobida mol buyurtmadan kam: sababini tanlang" : S.dl ? `Kam berilyapti: ${kamT(l)}${isBoss() ? '' : ". Qolgani mashinangizda hisoblanadi: omborga topshiring"}` : `${kamBack() ? "Buyurtma yo'ldan qaytarilyapti" : 'Kamaytirilyapti'}: ${kamT(l)}`;
+}
+// what is said of it: {} — nothing is asked, null — not said yet
+function kamRead() {
+  const el = $('#km'), k = $('#km_rk'), m = $('#km_mol'), t = $('#km_rs')?.value.trim(); if (!el || el.hidden) return {};
+  if (!k.value) k.focus(); if (!rsnOk(k.value, t, $('#km_rs'))) return null;
+  if (m && !m.dataset.kind) { m.firstElementChild.focus(); toast('Qolgan mol qayerda — tanlang: omborga qaytdimi yoki hali mashinadami', 1); return null; }
+  return { why_kind: k.value, why: t || null, ...(m ? { mol: m.dataset.kind } : {}) };
+}
+const kamSays = e => { const w = S.dl || S.od; if (/"kam"/.test(e?.details || '') && w && $('#km')) { w.kam = true; kamShow(); $('#km_rk').focus(); } };
+// why it was less and where the rest is are not in the order itself: in the comparison with the base (core.js: see) what this window has sent before stands for them.
+// An action already done is not done over: there it is what is chosen now (S.crMol) that has to be what was sent
+const KM = 'Kam berish sababi', MOLW = { shelf: 'omborda', van: 'mashinada' }, kmV = p => [p.why_kind, p.why, MOLW[p.mol]].filter(Boolean).join(', '), sentOf = (kind, f) => [...new Set((S.wr?.[kind]?.ps || []).map(f))];
+const kmSee = (kind, x, p) => { if (!('created_at' in x)) return kmV(x) || undefined; const v = p ? kmV(p) : '', l = sentOf(kind, kmV); return !p || !l.length || l.length === 1 && l[0] === v ? v || undefined : l.length === 1 ? l[0] : "noma'lum"; };
+const molSee = (x, p) => { const m = y => y.mol || '', w = v => [v, MOLW[v] || 'omborda'], l = sentOf('ocancel', m); return !('status' in x) ? w(m(x)) : !p || l.every(v => v === S.crMol) ? w(p ? m(p) : '') : ['?', l.length === 1 ? w(l[0])[1] : "noma'lum"]; };
+const shortL = () => HAS.short !== false ? ['short', 'iss'] : [];   // the lists it changes
+// the order as it was asked and as it was given, and where the rest is: read when the order is opened (an agent sees it too). A line that went out with the order again is of an earlier trip
+async function shortFill(o) {
+  const el = $('#o_short'); if (!el || HAS.short === false) return; let l = [], er = '';
+  if (o.status === 'delivered' || o.status === 'cancelled') try { l = (await q(sb.from('order_shorts').select('*').eq('order_id', o.id))).filter(x => +x.qty > 0 && !(x.gone && x.gone > x.at)); } catch (e) { if (noTbl(e)) return; er = errText(e); }
+  if ($('#o_short') !== el) return;
+  const kam = new Map(); for (const x of l) kam.set(x.product_id, (kam.get(x.product_id) || 0) + +x.qty);
+  const gave = p => o.delivered_at ? sum(itemsOf(o).filter(i => i.product_id === p), kamQ) : 0, car = D.short.filter(x => x.order_id === o.id), is = isBoss() ? D.iss.filter(x => issTur(x) === 'yetkazish' && x.doc_id === o.id) : [];
+  el.innerHTML = `${er ? `<p class="red" style="margin:0">Kam berilgani yuklanmadi: ${esc(er)}</p>` : ''}${kam.size ? `<table class="stack"><thead><tr><th>Kam berilgan mol</th><th class="n">Buyurtma</th><th class="n">Berildi</th><th class="n">Kam</th></tr></thead><tbody>
+    ${[...kam].map(([p, n]) => `<tr><td><b>${esc(pShort(p))}</b></td><td class="n">${fmq(gave(p) + n)}</td><td class="n">${fmq(gave(p))}</td><td class="n"><b class="red">${fmq(n)}</b></td></tr>`).join('')}</tbody></table>` : ''}
+    ${car.length ? `<p class="note" style="margin:0">Hali mashinada: <b>${esc(car.map(x => `${pShort(x.product_id)} × ${fmq(x.qty)}`).join(', '))}</b>${car[0].staff_id ? ` — ${esc(sName(car[0].staff_id))}` : ''}</p>` : ''}
+    ${is.length ? `<div class="tools" style="margin:0">${is.map(x => `<button class="btn sm" data-a="isOpen" data-id="${esc(x.id)}">Farqni ochish (${esc(IST[x.status][1])})</button>`).join('')}</div>` : ''}`;
+  el.hidden = !el.textContent.trim();
+}
+// an order from a case or a list of the goods: one that is not in the lists of the phone is read by itself
+async function oShow(id) {
+  if (!D.orders.some(x => x.id === id)) { const x = await q(sb.from('orders').select('*, order_items(*)').eq('id', id).maybeSingle()); if (!x) return toast("Buyurtma topilmadi yoki sizga ko'rinmaydi", 1); if (!D.orders.some(y => y.id === id)) D.orders = [...D.orders, x]; }
+  orderSheet(id);
+}
+// the order a button of an open window is about: given to another driver meanwhile, it is in the lists no more, and the window still shows it
+const oOf = id => D.orders.find(x => x.id === id) || [S.dl?.o, S.od?.o].find(x => x?.id === id) || void toast("Buyurtma ro'yxatda yo'q: boshqa dostavshikka berilgan yoki yakunlangan. Ro'yxatni yangilang", 1);
 function recalc() {
   optSync();
   let t = 0; const pc = promoCtx();
   if (pc) t = promoShow(pc);
   else for (const r of $$('.it', sbox)) { const qv = num($('.q', r).value), pi = $('.pr', r); r.classList.toggle('has', qv !== 0); t += qv * (amt0(pi?.dataset.v ?? pi?.value) || 0); } // data-v: a price with tiyins, shown rounded
   const el = $('#o_tot'); if (el) el.textContent = fm(t); if ($('#o_lim')) { lowShow(); limShow(t); }
-  if (S.od?.ret) rtOver();
+  if (S.od?.ret) rtOver(); else kamShow();
   const rest = $('#d_rest'); if (rest) { const r = t - (amt0($('#pc')?.value) || 0) - (amt0($('#pt')?.value) || 0) - (amt0($('#pk')?.value) || 0);
     rest.innerHTML = r > 0.5 ? `Qarzga qoladi: <b class="red">${fm(r)} so'm</b>` : r < -0.5 ? `Ortiqcha to'lov (eski qarzga): <b class="grn">${fm(-r)} so'm</b>` : '<b class="grn">To\'liq to\'landi</b>'; }
   return t;
@@ -345,6 +407,7 @@ function orderSheet(id, preset = {}) {
     ${isBoss() ? `<label class="fld"><span>Holat</span><select id="o_st"${ro || o?.status === 'delivered' ? ' disabled' : ''}>${opts(Object.entries(ST).filter(([k]) => (k !== 'delivered' && k !== 'cancelled') || o?.status === k), o?.status || 'new')}</select></label>` : ''}</div>
     ${isBoss() ? `<div class="row2"><label class="fld"><span>Agent</span><select id="o_ag"${ro ? ' disabled' : ''}>${opts(staffBy('agent').map(s => [s.id, s.name]), o?.agent_id || '', "Mijozning agenti")}</select></label><label class="fld"><span>Dostavshik</span><select id="o_dr"${ro ? ' disabled' : ''}>${opts(staffBy('driver').map(s => [s.id, s.name]), o ? o.driver_id || '' : M.clients.get(preset.client_id)?.driver_id || '', 'Biriktirilmagan')}</select></label></div>` : ''}
     <div class="fld"><span>Mahsulotlar</span>${itemsHtml(lines, { editPrice, ro, bonus: pOn && isBoss(), notes: ro ? savedNotes(o) : null, opt: HAS.opt && !ro && !oldO, low: editPrice && !ro })}</div>
+    ${o && HAS.short !== false ? '<div class="fld" id="o_short" hidden></div>' : ''}${o && !ro && o.status === 'onway' ? kamHtml() : ''}${!ro && o?.status === 'delivered' && HAS.short !== false ? '<p class="note" id="km_n" role="status" style="margin:0" hidden></p>' : ''}
     ${ro ? '' : `<div id="o_over" class="over" role="status" hidden><b class="red" id="o_ovt"></b>${isBoss() ? '<label class="fld"><span>Limitdan oshirish sababi (majburiy)</span><input id="o_lr" maxlength="300" autocomplete="off" placeholder="Nega oshiriladi"></label>' : ''}</div>`}
     ${limNote(o) ? `<p class="note" id="o_limn" style="margin:0">${esc(limNote(o))}</p>` : ''}
     ${HAS.promo ? `<div id="o_promo" class="promo" aria-live="polite">${ro ? savedPromo(o) : ''}</div>${pOn ? promoCtl(o) : ''}` : ''}${!pOn && isBoss() && !ro ? `<div hidden>${mnFld(o)}</div>` : ''}${!ro && itemsOf(o).some(pastOf) ? `<p class="mut" style="margin:0;font-size:13px">${savedPromo(o)}</p>` : ''}${lockM ? `<p class="note" style="margin:0">${LOCK_M}</p>` : ''}
@@ -357,13 +420,13 @@ function orderSheet(id, preset = {}) {
     ${o?.nophoto_reason ? `<p class="note">Ofis rasmsiz yopdi${o.delivered_by ? ': ' + esc(sName(o.delivered_by)) : ''}. Sababi: ${esc(o.nophoto_reason)}</p>` : ''}
     ${o ? `<p class="mut" style="font-size:13px;margin:0">Yaratildi: ${tm(o.created_at)}${o.created_by ? ' · ' + esc(sName(o.created_by)) : ''}${o.updated_at ? `<br>Oxirgi o'zgarish: ${tm(o.updated_at)}${o.updated_by ? ' · ' + esc(sName(o.updated_by)) : ''}` : ''}${o.delivered_at ? `<br>Yetkazildi: ${tm(o.delivered_at)}${o.delivered_by ? ' · ' + esc(sName(o.delivered_by)) : ''}` : ''}</p>` : ''}
   </div><div class="sh-f"><span class="tot">Jami: <b id="o_tot">0</b> so'm</span>
-    ${o && isBoss() && o.status !== 'delivered' && !lockM ? `<button class="btn danger" data-a="oDel" data-id="${esc(o.id)}">O'chirish</button>` : ''}
+    ${o && isBoss() && o.status !== 'delivered' && !(HAS.short && o.status === 'onway') && !lockM ? `<button class="btn danger" data-a="oDel" data-id="${esc(o.id)}">O'chirish</button>` : ''}
     ${o && ((ag && (lock ? o.created_by === S.me.id : !ro) && o.status === 'new') || (isBoss() && !lockM && ACTIVE.includes(o.status)) || (isRahbar() && o.status === 'delivered')) ? `<button class="btn danger" data-a="oCancel" data-id="${esc(o.id)}">Bekor qilish</button>` : ''}
     ${o && isBoss() && ACTIVE.includes(o.status) ? `<button class="btn" data-a="dOpen" data-id="${esc(o.id)}">Yetkazildi…</button>` : ''}
     ${o && o.status === 'delivered' && isBoss() ? `<button class="btn" data-a="oRet" data-id="${esc(o.id)}">Qaytarish</button>` : ''}
     ${ro ? '<button class="btn" data-a="close">Yopish</button>' : `<button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="oSave">Saqlash</button>`}</div>`);
   if (o?.bonus_manual && !ro) $('.items', sbox)?.classList.add('bm');
-  recalc();
+  recalc(); if (o) shortFill(o);
   if (o?.photo_visit) sb.from('visits').select('*').eq('id', o.photo_visit).maybeSingle().then(({ data: v }) => { const el = $('#o_ph'); if (!el) return;
     el.innerHTML = v?.photo ? `<img data-ph="${esc(v.photo)}" alt="Topshirish rasmi"><small>${tm(v.at)} · ${esc(sName(v.staff_id))}<br>${vBadge(v)}</small>`
       : v ? `<small class="mut">${v.phash ? "Rasm joy bo'shatish uchun o'chirilgan." : 'Rasmsiz'}<br>${tm(v.at)} · ${esc(sName(v.staff_id))}</small> ${vBadge(v)}` : '<small class="mut">Rasm topilmadi</small>'; fillPhotos(); });
@@ -394,6 +457,7 @@ async function oSave(btn) {
   if (isBoss()) { const own = d.o?.status === 'delivered', gave = pf && (pf.disc_pct > 0 || pf.promos.length || pf.bonus_manual), l = $$('.it', sbox).map(r => ({ r, ...lowOf(r) }));
     p.manual_note = gave || !own && l.some(x => x.low) || l.some(x => x.kept && x.qv > 0 && itemsOf(d.o).some(i => i.product_id === x.r.dataset.p && pastOf(i))) ? $('#o_mn')?.value.trim() || '' : '';
     if ((!$('#o_over').hidden || !limOf()) && $('#o_lr').value.trim()) p.limit_note = $('#o_lr').value.trim(); }   // (or how much is left is not known now: one that is not needed the base leaves out)
+  const km = kamRead(); if (!km) return; Object.assign(p, km);
   await busy(btn, async () => {
     // for a shop's Telegram message the order is written and the message closed in one step (never two orders for it)
     const w = { c: d.client_id, s: recalc(), p, req: d.req, ...(d.id ? { id: d.id } : {}), ...(d.req ? { rpc: 'order_from_request' } : {}) };
@@ -403,7 +467,7 @@ async function oSave(btn) {
     tmpOrder({ ...(d.o || { status: 'new', created_at: new Date().toISOString(), created_by: S.me.id, driver_id: null }), id: oid, client_id: p.client_id, date: day, note: p.note, total: recalc(), order_items: items.map(i => ({ ...i })),
       ...(isBoss() ? { agent_id: p.agent_id || M.clients.get(p.client_id)?.agent_id || null, driver_id: p.driver_id || null, status: p.driver_id && (p.status || 'new') === 'new' ? 'confirmed' : p.status || d.o?.status || 'new' } : { agent_id: d.o?.agent_id || S.me.id }) });
     if (S.role === 'agent' && !d.id && day !== S.f.a.date) S.f.a.date = day;
-    closeSheet(); toast(d.id ? 'Buyurtma saqlandi' : 'Buyurtma yozildi'); render(); await saved('orders', 'debts', 'stock', ...(d.req ? ['reqs'] : [])); render();
+    closeSheet(); toast(d.id ? 'Buyurtma saqlandi' : 'Buyurtma yozildi'); render(); await saved('orders', 'debts', 'stock', ...(d.id ? shortL() : []), ...(d.req ? ['reqs'] : [])); render();
     });
   });
 }
@@ -424,11 +488,11 @@ async function dlvLook(id) {
   return { visit };
 }
 function deliverSheet(id, was = null) {
-  const o = D.orders.find(x => x.id === id); if (!tmpWait(o, () => deliverSheet(id))) return;
+  const o = oOf(id); if (!o || !tmpWait(o, () => deliverSheet(id))) return;
   if (!was && wMine(e => e.k === 'dlv' && e.id === id || e.k === 'dphoto' && e.c === o.client_id).length) return dlvLook(id).then(x => { if (x) deliverSheet(id, x); });
   const c = M.clients.get(o.client_id), dv = debtOf(o.client_id), need = S.role === 'driver' && D.settings.photo_deliver !== false;
   S.dl = { id, visit: was?.visit || D.visits.find(v => v.order_id === id && v.kind === 'delivery' && v.staff_id === S.me.id && v.photo)?.id || null,   // this order's photo is in the base already: no second one
-     path: null, pos: null, need, o };
+     path: null, pos: null, need, o, debt: false };   // debt: «Hammasi qarzga» is pressed, or the question about the debt is answered
   S.dl.h = geo.watch(p => { if (S.dl) S.dl.pos = p; }, () => { });
   S.ph = { live: false, photo: null, lines: () => [`${c?.name || ''} · ${tm(Date.now())}`, `${S.me.name} · ${o.no}${gpsLine(S.dl?.pos)}`] };
   S.onClose = () => { geo.clear(S.dl?.h); cam.close(); S.dl = null; S.ph = null; };
@@ -436,7 +500,8 @@ function deliverSheet(id, was = null) {
     <div class="chip"><div><b>${esc(c?.name || '—')}</b><small>${esc(cAddr(c))}</small>${c?.phone ? `<small>Tel: ${telA(c.phone)}</small>` : ''}${dv > 0.5 ? `<small class="red">Oldingi qarzi: ${fm(dv)} so'm</small>` : ''}</div></div>
     <div class="fld"><span>${need ? 'Topshirish rasmi (majburiy)' : 'Topshirish rasmi'} — faqat kamerada shu zahoti</span><div class="cam" id="ph_cam"></div></div>
     ${isBoss() && D.settings.photo_deliver !== false ? `<div class="fld"><label for="d_np">Rasm olinmasa — sababi (majburiy)</label><select id="d_np">${opts(NPR.map(x => [x, x]), '', 'Sababni tanlang')}</select><input id="d_npo" maxlength="250" placeholder="Qanday sabab? (majburiy)" aria-label="Boshqa sabab" hidden></div>` : ''}
-    <div class="fld"><span>Topshirilgan miqdor (o'zgargan bo'lsa tuzating)</span>${itemsHtml(itemsOf(o), { only: true, notes: savedNotes(o) })}</div>
+    <div class="fld"><span>Topshirilgan miqdor (o'zgargan bo'lsa tuzating)</span>${itemsHtml(itemsOf(o), { only: true, notes: savedNotes(o), asked: true })}</div>
+    ${kamHtml()}
     ${itemsOf(o).some(i => i.base_price != null) ? `<div id="o_promo" class="promo" aria-live="polite"></div>${o.manual ? `<p class="mut" style="margin:0;font-size:13px">${savedPromo(o)}</p>` : ''}` : ''}
     <div class="fld"><span>Olingan pul</span><div class="pays">
       <label class="fld"><span>Naqd</span><input id="pc" inputmode="numeric" placeholder="0"></label>
@@ -451,7 +516,7 @@ function deliverSheet(id, was = null) {
   if (S.dl.visit) $('#ph_cam').innerHTML = '<p class="mut" style="margin:0">Topshirish rasmi bazada bor: qayta olish shart emas.</p>';
 }
 async function dSave(btn) {
-  const d = S.dl, o = D.orders.find(x => x.id === d.id), items = readItems(true), ph = S.ph?.photo;
+  const d = S.dl, o = d.o, items = readItems(true), ph = S.ph?.photo;   // (the window's own: given to another driver meanwhile, it is in the list no more; the base says so)
   if (!items.some(i => i.qty > 0) && !(o.bonus_manual && itemsOf(o).length)) return toast("Miqdor kiritilmagan. Buyurtma bekor bo'lsa, «Bekor qilish»ni bosing", 1);
   if (d.need && !ph && !d.visit) return toast('Topshirish rasmini oling: «Kamerani ochish»', 1);
   // the office without a photo: a reason (with «Boshqa», its own words)
@@ -468,8 +533,11 @@ async function dSave(btn) {
   if (over) return toast(`«${pShort(over.product_id)}»: buyurtmada ${fm(+itemsOf(d.o).find(x => x.product_id === over.product_id)?.qty || 0)} ta. Ko'prog'iga yangi buyurtma yozing`, 1);
   if (Object.values(pays).some(v => v < 0)) return toast("To'lov manfiy bo'lishi mumkin emas", 1);
   if (items.some(i => i.qty < 0)) return toast("Miqdor manfiy bo'lishi mumkin emas", 1);
+  const km = kamRead(), kl = km && $('#km').hidden ? [] : kamLess(), tot = recalc(); if (!km) return;
   await busy(btn, async () => {
-    const p = { id: o.id, seen: d.o.updated_at || d.o.created_at, items: items.map(i => ({ product_id: i.product_id, qty: i.qty })), pays, note: $('#o_note').value.trim(), visit_id: d.visit, ...(np ? { nophoto_reason: np } : {}) };
+    // no money is written at all: the whole sum would go into the shop's debt without a word, and the cash into nobody's hands (Н-1)
+    if (tot > 0.5 && !d.debt && ['#pc', '#pt', '#pk'].every(s => !$(s)?.value.trim())) { if (!(await ask(`Olingan pul yozilmagan. ${fm(tot)} so'm do'kon qarziga yozilsinmi?`, 0, ['Ha, qarzga', "Yo'q, pul yozaman"]))) return void $('#pc')?.focus(); d.debt = true; }
+    const p = { id: o.id, seen: d.o.updated_at || d.o.created_at, items: items.map(i => ({ product_id: i.product_id, qty: i.qty })), pays, note: $('#o_note').value.trim(), visit_id: d.visit, ...(np ? { nophoto_reason: np } : {}), ...km };
     await write('dlv', { id: o.id, c: o.client_id, s: pays.cash + pays.transfer + pays.click, p, prep: async (id, k) => {
       // the photo is a writing of its own: kept, so that a retry uses it instead of tripping the «photo already used» check
       if (ph && !d.visit) {
@@ -480,16 +548,20 @@ async function dSave(btn) {
       p.visit_id = d.visit;
     } }, async () => {
     tmpOrder({ ...o, status: 'delivered', delivered_at: new Date().toISOString(), delivered_by: S.me.id, total: recalc(), order_items: itemsOf(o).map(i => ({ ...i, qty: items.find(x => x.product_id === i.product_id)?.qty ?? i.qty })), nophoto_reason: np || null });
-    closeSheet(); toast(`Yetkazildi: ${o.no}`); render(); await saved('orders', 'debts', 'visits', 'pays', 'cash', 'stock'); render();
+    closeSheet(); toast(`Yetkazildi: ${o.no}${kl.length ? `. ${km.mol === 'shelf' ? 'Qolgani omborga qaytdi' : 'Mashinada qoldi'}: ${kamT(kl)}` : ''}`); render(); await saved('orders', 'debts', 'visits', 'pays', 'cash', 'stock', ...shortL()); render();
     });
   });
 }
+// where the goods are is asked too: of the office — an order on its way or given to a driver, of a driver — one he has not marked as on its way. His own on the way are in his car
 function cancelSheet(id) {
-  const o = D.orders.find(x => x.id === id); S.onClose?.(); S.onClose = null;
+  const o = oOf(id); if (!o) return; S.onClose?.(); S.onClose = null;
+  const on = o.status === 'onway', ld = o.status === 'confirmed' && !!o.driver_id, boss = isBoss(), drv = S.role === 'driver', no = HAS.short === false;
   openSheet(`${shHead('Buyurtmani bekor qilish')}<div class="sh-b"><p style="margin:0"><b>${esc(cName(o.client_id))}</b> · ${esc(o.no)} · ${fm(o.total)} so'm ${badge(o.status)}</p>
     ${o.status === 'delivered' ? `<p class="note" style="margin:0">Yetkazilgan buyurtma bekor qilinsa, mollar omborga qaytgan hisoblanadi va do'kon qarzi kamayadi; olingan to'lovlar qoladi. Faqat xato yozilgan bo'lsa bekor qiling; mol qaytsa — «Qaytarish» yozing.</p>` : ''}
     <label class="fld"><span>Sababi</span><select id="cr">${opts(rsn('cancel').map(x => [x, x]), rsn('cancel')[0])}</select></label>
-    <label class="fld"><span>Izoh</span><textarea id="crn" rows="2"></textarea></label></div>
+    <label class="fld"><span>Izoh</span><textarea id="crn" rows="2"></textarea></label>
+    ${no ? '' : on && boss ? `<div class="fld"><span>Mol omborga qaytdimi?</span>${segOf('cr_mol', [['shelf', 'Ha, omborda'], ['van', "Yo'q, mashinada"]])}</div>` : ld && drv ? `<div class="fld"><span>Mol mashinaga yuklanganmi?</span>${segOf('cr_mol', [['van', 'Ha, mashinada'], ['shelf', "Yo'q, omborda"]])}</div>` : ld && boss ? `<div class="fld"><span>Mol qayerda?</span>${segOf('cr_mol', [['shelf', 'Omborda'], ['van', 'Mashinaga yuklangan']], 'shelf')}</div>` : ''}
+    ${no || !(on || ld) || !(boss || drv) ? '' : `<p class="mut" style="margin:0;font-size:13px">${drv ? on ? "Mollar mashinangizda hisoblanadi: omborga topshiring, ofis qabul qiladi." : 'Mashinada bo\'lsa, mollar sizda hisoblanadi: omborga topshiring, ofis qabul qiladi.' : "Mashinada bo'lsa, mol dostavshik nomiga «Farqlar»ga yoziladi: omborga qaytganda «Omborga qaytdi» bilan qabul qilinadi."}</p>`}</div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Ortga</button><button class="btn pri" data-a="oCancelSave" data-id="${esc(o.id)}">Bekor qilish</button></div>`); S.was = o;
 }
 
@@ -528,7 +600,7 @@ const orderTxt = o => [cName(o.client_id), o.no, wSum(o.total)].filter(Boolean).
 // (a reason of the limit is written only with a new excess: another one typed over it alone would be left out without a word, so it is not promised;
 // an order with something given by permission is changed only by the owner: an operator is told what is written in it)
 const orderRedo = (w, o) => ['new', 'confirmed', 'delivered'].includes(o.status) && !(o.manual && S.role === 'operator') && (o.updated_by || o.created_by) === S.me.id && !(o.limit_note && w.p.limit_note && o.limit_note !== w.p.limit_note && w.s <= +o.total) ? (w.day = o.date, { rpc: 'save_order', arg: { p: { ...w.p, id: o.id, seen: ver(o) } } }) : null;   // w.day: the day it has; one that is not named stays
-const orderW = { rpc: 'save_order', tbl: 'orders', sel: '*, order_items(*)', lists: ['orders', 'debts', 'stock'], see: seeO, loose: ['Optom', 'Narx sababi', 'Limit sababi'], says: limSays, ver, txt: orderTxt, redo: orderRedo, open: id => orderSheet(id) };
+const orderW = { rpc: 'save_order', tbl: 'orders', sel: '*, order_items(*)', lists: ['orders', 'debts', 'stock', 'short', 'iss'], see: seeO, loose: ['Optom', 'Narx sababi', 'Limit sababi'], says: e => { kamSays(e); return limSays(e); }, ver, txt: orderTxt, redo: orderRedo, open: id => orderSheet(id) };
 const bag = l => JSON.stringify(wItems(l)[0]);
 const ordW = { step: 1, tbl: 'orders', rpc: 'set_order_status', at: ver, txt: orderTxt };
 writes({
@@ -541,17 +613,18 @@ writes({
     // written from a shop's Telegram message: the shop is told (which message it was, the message itself knows)
     told: async (id, w, k) => { if (w) return w.req && notifyShop('request', w.req, k); const { data } = await sb.from('shop_requests').select('id').eq('order_id', id).maybeSingle(); if (data) notifyShop('request', data.id, k); } },
   // the base keeps no number of a change: it is mine if the order holds what this window sent, whoever's name is on it
-  oedit: { ...orderW, t: "Buyurtma o'zgarishi", arg: w => ({ p: w.p }), at: ver, act: () => true },
-  dlv: { t: 'Yetkazish', rpc: 'deliver_order', tbl: 'orders', sel: '*, order_items(*), payments(*)', arg: w => ({ p: w.p }), lists: ['orders', 'debts', 'visits', 'pays', 'cash', 'stock'], txt: orderTxt, at: o => o.delivered_at,
+  oedit: { ...orderW, t: "Buyurtma o'zgarishi", see: (x, p) => ({ ...seeO(x, p), [KM]: kmSee('oedit', x, p) }), loose: [...orderW.loose, KM], arg: w => ({ p: w.p }), at: ver, act: () => true },
+  dlv: { t: 'Yetkazish', rpc: 'deliver_order', tbl: 'orders', sel: '*, order_items(*), payments(*)', arg: w => ({ p: w.p }), lists: ['orders', 'debts', 'visits', 'pays', 'cash', 'stock', 'short', 'iss'], txt: orderTxt, at: o => o.delivered_at, says: kamSays, loose: [KM],
     act: o => o.status === 'delivered', ver: o => o.delivered_at || ver(o), told: (id, w, k) => notifyShop('order', id, k),
-    see: x => { const m = k => { const v = x.pays ? +x.pays[k] : sum((x.payments || []).filter(y => y.method === k), y => +y.amount); return [v || 0, wSum(v || 0)]; };
-      return { Mahsulotlar: wItems((x.items || x.order_items || []).map(i => ({ product_id: i.product_id, qty: i.qty }))), Naqd: m('cash'), "O'tkazma": m('transfer'), Click: m('click'), Izoh: x.note || undefined, 'Rasmsiz sababi': x.nophoto_reason || undefined }; },
+    see: (x, p) => { const m = k => { const v = x.pays ? +x.pays[k] : sum((x.payments || []).filter(y => y.method === k), y => +y.amount); return [v || 0, wSum(v || 0)]; };
+      return { Mahsulotlar: wItems((x.items || x.order_items || []).map(i => ({ product_id: i.product_id, qty: i.qty }))), Naqd: m('cash'), "O'tkazma": m('transfer'), Click: m('click'), Izoh: x.note || undefined, 'Rasmsiz sababi': x.nophoto_reason || undefined, [KM]: kmSee('dlv', x, p) }; },
     fix: "Xato bo'lsa, ofisga ayting: rahbar tuzatadi." },
   dphoto: { t: 'Topshirish rasmi', tbl: 'visits', lists: ['visits'], quiet: true, part: 'Bu — topshirish rasmi; yetkazish hali yozilmagan. ', next: 'Topshirish rasmi yozilgan. Endi «Yetkazildi»ni yana bosing.', about: (v, w) => v.order_id === w.p.order_id, see: x => ({ Buyurtma: x.order_id }), at: v => v.at, fix: "Rasm boshqa buyurtmaga tegishli: oynani yopib, qaytadan oching." },
   visit: { t: 'Tashrif', tbl: 'visits', lists: ['visits'], txt: v => [cName(v.client_id), v.result].filter(Boolean).join(', '), see: x => ({ Natija: x.result || '', Izoh: x.note || '' }), at: v => v.at, fix: "Saqlangan tashrif o'zgartirilmaydi. Xato bo'lsa, ofisga ayting." },
   // what is done to an order that is there
-  ocancel: { ...ordW, rpc: 'set_order_status_was', t: 'Buyurtmani bekor qilish', lists: ['orders', 'stock', 'debts'], arg: (w, old) => ({ oid: w.id, st: 'cancelled', reason: w.p.reason, was: old?.status ?? null }), act: o => o.status === 'cancelled',
-    says: (e, x, w) => x && w.old && x.status !== w.old.status ? `Buyurtma holati shu orada o'zgargan. Bazada — ${ST[x.status] || x.status}. Bekor qilinmadi: oynani yopib, qayta oching.` : '', see: x => ({ Sababi: (x.status ? x.cancel_reason : x.reason) || '' }) },
+  ocancel: { ...ordW, rpc: 'set_order_status_was', t: 'Buyurtmani bekor qilish', lists: ['orders', 'stock', 'debts', 'short', 'iss'], arg: (w, old) => ({ oid: w.id, st: 'cancelled', reason: w.p.reason, was: old?.status ?? null, ...(w.p.mol ? { mol: w.p.mol } : {}) }),   // (a base before 0037 is not told where the goods are)
+    act: o => o.status === 'cancelled',
+    says: (e, x, w) => x && w.old && x.status !== w.old.status ? `Buyurtma holati shu orada o'zgargan. Bazada — ${ST[x.status] || x.status}. Bekor qilinmadi: oynani yopib, qayta oching.` : '', see: (x, p) => ({ Sababi: (x.status ? x.cancel_reason : x.reason) || '', 'Mol qayerda': molSee(x, p) }), loose: ['Mol qayerda'] },
   oonway: { ...ordW, rpc: 'set_order_status_was', t: "«Yo'lda» deb belgilash", lists: ['orders', 'stock'], arg: (w, old) => ({ oid: w.id, st: 'onway', reason: null, was: old?.status ?? null }), act: o => o.status === 'onway' || o.status === 'delivered',
     says: (e, x, w) => x && w.old && x.status !== w.old.status ? `Buyurtma holati shu orada o'zgargan. Bazada — ${ST[x.status] || x.status}. «Yo'lda» deb belgilanmadi.` : '' },
   odel: { step: 1, gone: 1, t: "Buyurtmani o'chirish", tbl: 'orders', lists: ['orders', 'debts', 'stock'], of: [() => D.orders, orderTxt] },
@@ -590,16 +663,20 @@ buttons({
     const w = { id: dr, c: dr, p: { ids: [...S.sel], drv: dr, was: Object.fromEntries(S.selDr) } };
     try { await write('oassign', w, async (id, n) => { S.sel.clear(); toast(`${n} ta buyurtma ${sName(dr)}ga biriktirildi`); await saved('orders'); render(); }); }
     catch (e) { if (w.given?.length) { w.given.forEach(o => S.sel.delete(o.id)); render(); const s = $('#bk_dr'); if (s) s.value = dr; } throw e; } }),   // those are ticked no more, the rest and the driver stay chosen: pressed again, they are given
-  oDel: (id, b) => busy(b, async () => { const o = D.orders.find(x => x.id === id); if (!(await ask(`${o.no} buyurtma butunlay o'chirilsinmi? Buni qaytarib bo'lmaydi.`))) return; await write('odel', { id, c: o.client_id, s: o.total, ok: "O'chirildi" }); }),
+  oDel: (id, b) => busy(b, async () => { const o = oOf(id); if (!o) return; if (!(await ask(`${o.no} buyurtma butunlay o'chirilsinmi? Buni qaytarib bo'lmaydi.`))) return; await write('odel', { id, c: o.client_id, s: o.total, ok: "O'chirildi" }); }),
   oCancel: id => cancelSheet(id),
-  oCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': '); const o = D.orders.find(x => x.id === id);
-    await write('ocancel', { id, c: o?.client_id, s: o?.total, p: { reason: r }, old: S.was, ok: 'Buyurtma bekor qilindi' }, async () => { tmpOrder({ ...o, status: 'cancelled', cancel_reason: r }); closeSheet(); render(); await saved('orders', 'stock', 'debts'); render(); }); }),
+  oCancelSave: (id, b) => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': '), o = S.was, m = $('#cr_mol')?.dataset.kind;
+    if (m === '') return toast('Mol qayerda — tanlang: omborda yoki mashinada', 1);
+    S.crMol = m === 'van' || m === 'shelf' && o.status === 'onway' ? m : '';
+    return busy(b, () => write('ocancel', { id, c: o.client_id, s: o.total, p: { reason: r, mol: S.crMol || null }, old: o, ok: 'Buyurtma bekor qilindi' }, async () => { tmpOrder({ ...o, status: 'cancelled', cancel_reason: r }); closeSheet(); render(); await saved('orders', 'stock', 'debts', ...shortL()); render(); })); },
+  molPick: (id, b) => { const s = b.closest('.seg'); s.dataset.kind = id; [...s.children].forEach(x => x.classList.toggle('on', x === b)); },
+  oSee: (id, b) => busy(b, () => oShow(id)),
   oOnway: (id, b) => busy(b, async () => { const o = D.orders.find(x => x.id === id);
     await write('oonway', { id, c: o?.client_id, s: o?.total, old: SEEN.orders.find(x => x.id === id) }, async (x, row) => { tmpOrder({ ...o, status: row?.status || 'onway' }); render(); await saved('orders', 'stock'); render(); }); }),
   dTab(id) { S.f.d.tab = id; render(); },
   dOpen: id => deliverSheet(id),
-  dAllCash() { $('#pc').value = fmi(recalc()); for (const k of ['#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },
-  dAllDebt() { for (const k of ['#pc', '#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },
+  dAllCash() { S.dl.debt = false; $('#pc').value = fmi(recalc()); for (const k of ['#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },
+  dAllDebt() { S.dl.debt = true; for (const k of ['#pc', '#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },
   dSave: (id, b) => dSave(b),
   oMap: () => { S.f.o.map = !S.f.o.map; render(); },
 });
@@ -622,7 +699,7 @@ loaders({
 typing({
   '#ck_q': t => { if (S.ck) { S.ck.q = t.value; ckList(); } },
   '#o_cq': t => { if (S.od) { S.od.pick = t.value; $('#o_clist').innerHTML = clistHtml(); } },
-  '.it .q, .it .pr, .it .bq, #o_disc, #pc, #pt, #pk': t => { if (t.matches('.pr')) delete t.dataset.v; $('#pl_tot') ? planTot() : recalc(); },   // the rows of an order, a return, a receipt and of the plan are one editor
+  '.it .q, .it .pr, .it .bq, #o_disc, #pc, #pt, #pk': t => { if (t.matches('.pr')) delete t.dataset.v; if (S.dl && t.matches('#pc, #pt, #pk')) S.dl.debt = false; $('#pl_tot') ? planTot() : recalc(); },   // the rows of an order, a return, a receipt and of the plan are one editor
   '#o_q': t => { S.f.o.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { render(); const i = $('#o_q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); },
 });
 changing({
@@ -631,7 +708,7 @@ changing({
   '#a_date': async t => { if (t.value) { S.f.a.date = t.value; await load('orders'); render(); } },
   '#d_np': t => { const x = $('#d_npo'); if (x) { x.hidden = t.value !== 'Boshqa'; if (!x.hidden) x.focus(); } },
   // a driver picked for a «Yangi» order confirms it; cleared again (before «Saqlash»), it is «Yangi» again
-  '#o_dr': t => { if ($('#o_st')) { const st = $('#o_st'); if (t.value && st.value === 'new') { st.value = 'confirmed'; st.dataset.auto = '1'; } else if (!t.value && st.dataset.auto && st.value === 'confirmed') { st.value = 'new'; delete st.dataset.auto; } } },
+  '#o_dr': t => { if ($('#o_st')) { const st = $('#o_st'); if (t.value && st.value === 'new') { st.value = 'confirmed'; st.dataset.auto = '1'; } else if (!t.value && st.dataset.auto && st.value === 'confirmed') { st.value = 'new'; delete st.dataset.auto; } } kamShow(); },
   '.oc': t => { const r = t.closest('.it'); if (r) r.dataset.opt = t.checked ? '1' : '0'; recalc(); },
   '.o_pf, #o_date, #o_st': () => recalc(),
   '#o_bm': t => { $('.items', sbox)?.classList.toggle('bm', t.checked); recalc(); },
@@ -640,4 +717,4 @@ changing({
 });
 moneyFields('#pc, #pt, #pk');
 
-export { vBadge, visitRow, ckOpen, ST, ACTIVE, badge, pShort, itemsOf, telA, navLinks, setRange, pickHtml, itemsHtml, readItems, recalc, orderSheet, roomOf, roomTxt, limNote, limFresh };
+export { vBadge, visitRow, ckOpen, ST, ACTIVE, badge, pShort, itemsOf, telA, navLinks, setRange, pickHtml, itemsHtml, readItems, recalc, orderSheet, segOf, roomOf, roomTxt, limNote, limFresh };

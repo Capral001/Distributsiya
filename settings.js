@@ -3,7 +3,7 @@ import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, al
 import { chNorm } from './clients.js';
 import { badge, pShort, orderSheet } from './orders.js';
 import { pastOf } from './promos.js';
-import { boxName, IST, issDiff, issFine, isBox, issWhere, issOf, moveWhy, fixBits, dfSum } from './cash.js';
+import { boxName, IST, issDiff, issFine, isBox, isMol, whoOf, issWhere, issOf, moveWhy, fixBits, dfSum } from './cash.js';
 import { supName, minT } from './stock.js';
 /* reference lists: territories, shop categories, price types and their prices, reasons (office) */
 // key → table, its name in the app, its rows, the shops using a row (reasons are kept as text, so any can go)
@@ -17,6 +17,7 @@ const REF = {
   r_writeoff: { tbl: 'reasons', kind: 'writeoff', t: 'Hisobdan chiqarish sababi', rows: () => D.reasons.filter(x => x.kind === 'writeoff') },
   r_cash: { tbl: 'reasons', kind: 'cash', t: 'Kassa farqi sababi', rows: () => D.reasons.filter(x => x.kind === 'cash') },
   r_hand: { tbl: 'reasons', kind: 'hand', t: 'Kam topshirish sababi', rows: () => D.reasons.filter(x => x.kind === 'hand') },
+  r_short: { tbl: 'reasons', kind: 'short', t: 'Kam yetkazish sababi', rows: () => D.reasons.filter(x => x.kind === 'short') },
   r_cout: { tbl: 'reasons', kind: 'cash_out', t: 'Pul olish sababi', rows: () => D.reasons.filter(x => x.kind === 'cash_out') },
   r_cin: { tbl: 'reasons', kind: 'cash_in', t: 'Pul kiritish sababi', rows: () => D.reasons.filter(x => x.kind === 'cash_in') },
   exp_cats: { tbl: 'expense_categories', t: 'Xarajat turi', rows: () => D.ecats },
@@ -49,7 +50,7 @@ VIEWS.malumot = {
       <section class="sec"><h2>Narx turlari</h2><p class="sub">Har xil do'konlarga har xil narx: do'kon kartasida narx turini tanlaysiz (yoki «Mijozlar»da birdan ko'p do'konga). Narx turi yo'q do'kon asosiy narxni to'laydi.</p>${refList('price_types')}${priceGrid()}</section>
       ${HAS.chain ? `<section class="sec"><h2>Tarmoqlar</h2><p class="sub">Bir nechta filiali bor do'konlar (masalan, «Buka fitness»): do'kon kartasida tarmog'ini tanlaysiz. Har filialning qarzi, hisobi, mas'ul shaxsi va telefoni alohida; «Hisobotlar → Tarmoqlar»da — tarmoq bo'yicha jami va har filial.</p>${refList('chains')}</section>` : ''}
       <section class="sec"><h2>Sabablar</h2><p class="sub">Agent va dostavshik ro'yxatdan tanlaydi. Avval yozilganlar o'zgarmaydi: nomni o'zgartirsangiz, yangisi keyingi yozuvlarga qo'llanadi.</p>
-      <div class="grid2"><div><h3>Tashrif natijasi («Keldim»)</h3>${refList('r_visit')}</div><div><h3>Buyurtmani bekor qilish</h3>${refList('r_cancel')}</div><div><h3>Qaytarish sababi</h3>${refList('r_return')}</div>${HAS.sup ? `<div><h3>Hisobdan chiqarish sababi</h3>${refList('r_writeoff')}</div>` : ''}${HAS.iss ? `<div><h3>Kassa farqi sababi</h3>${refList('r_cash')}</div>` : ''}${HAS.far ? `<div><h3>Kam topshirish sababi</h3>${refList('r_hand')}</div><div><h3>Kassadan pul olindi</h3>${refList('r_cout')}</div><div><h3>Kassaga pul kiritildi</h3>${refList('r_cin')}</div>` : ''}</div></section>
+      <div class="grid2"><div><h3>Tashrif natijasi («Keldim»)</h3>${refList('r_visit')}</div><div><h3>Buyurtmani bekor qilish</h3>${refList('r_cancel')}</div><div><h3>Qaytarish sababi</h3>${refList('r_return')}</div>${HAS.sup ? `<div><h3>Hisobdan chiqarish sababi</h3>${refList('r_writeoff')}</div>` : ''}${HAS.iss ? `<div><h3>Kassa farqi sababi</h3>${refList('r_cash')}</div>` : ''}${HAS.far ? `<div><h3>Kam topshirish sababi</h3>${refList('r_hand')}</div><div><h3>Kassadan pul olindi</h3>${refList('r_cout')}</div><div><h3>Kassaga pul kiritildi</h3>${refList('r_cin')}</div>` : ''}${HAS.short ? `<div><h3>Buyurtma kam yetkazildi</h3>${refList('r_short')}</div>` : ''}</div></section>
       ${D.boxes.length ? `<section class="sec"><h2>Pul</h2><p class="sub">Kassalar: pul turadigan joylar (naqd kassa, bank hisobi, Click, seyf). Xarajat turlari foyda hisobotida alohida qator bo'ladi; nomini o'zgartirsangiz, ochiq oylardagi xarajatlarda ham o'zgaradi.</p>
       <div class="grid2"><div><h3>Kassalar</h3>${refList('boxes')}</div><div><h3>Xarajat turlari</h3>${refList('exp_cats')}</div></div></section>` : ''}`;
   },
@@ -180,7 +181,7 @@ async function watchTick() {
   if (S.view === 'panel' && sheet.hidden && watchAlert() !== was) render();
 }
 const DOCN = { payments: "To'lov", expenses: 'Xarajat', handovers: 'Pul topshirish', cash_moves: "Kassalar o'rtasida o'tkazma", receipts: 'Kirim (ombor)',
-  supplier_payments: "Ta'minotchiga to'lov", write_offs: 'Hisobdan chiqarish', stock_counts: "Ombor sanog'i", cash_issues: 'Farq' };
+  supplier_payments: "Ta'minotchiga to'lov", write_offs: 'Hisobdan chiqarish', stock_counts: "Ombor sanog'i", cash_issues: 'Farq', short_docs: 'Omborga qaytgan mol qabuli' };
 function docLine(r) {
   const d = r.doc || {}, bits = [];
   if (d.date) bits.push(dFull(d.date));
@@ -464,8 +465,8 @@ buttons({
     // cash differences of the month that are not settled yet: the owner should see them before closing
     const mi = D.iss.filter(x => x.date.startsWith(m)), w = mi.filter(x => x.status !== 'resolved'), r = w.filter(x => x.status === 'new').length;
     const sh = sum(mi.filter(x => issDiff(x) < 0), x => -issDiff(x)), ov = sum(mi.filter(x => issDiff(x) > 0), x => issDiff(x)), fines = sum(mi, issFine);
-    const line = x => { const d = issDiff(x), who = [x.driver_id && sName(x.driver_id), x.agent_id && sName(x.agent_id), x.taker_id && 'qabul qildi ' + sName(x.taker_id)].filter(Boolean).join(', ');
-      return `• ${dFull(x.date)}, ${issWhere(x)}: ${!d ? 'pul olib kelingan' : `${d > 0 ? 'ortiqcha' : isBox(x) ? 'kamomad' : x.lost_id ? "yo'qolgan" : 'hali yetishmaydi'} ${fm(Math.abs(d))}`}${who ? ' — ' + who : ''} (${IST[x.status][1].toLowerCase()}${issFine(x) ? `, jarima ${fm(issFine(x))} — ${sName(x.fine_staff)}` : ''})`; };
+    const line = x => { const d = issDiff(x), who = [x.driver_id ? sName(x.driver_id) : isMol(x) && whoOf(x), x.agent_id && sName(x.agent_id), x.taker_id && 'qabul qildi ' + sName(x.taker_id)].filter(Boolean).join(', ');
+      return `• ${dFull(x.date)}, ${issWhere(x)}: ${!d ? isMol(x) ? "mol hisobi to'liq" : 'pul olib kelingan' : `${d > 0 ? 'ortiqcha' : isBox(x) ? 'kamomad' : x.lost_id ? "yo'qolgan" : isMol(x) ? 'mol hali mashinada,' : 'hali yetishmaydi'} ${fm(Math.abs(d))}`}${who ? ' — ' + who : ''} (${IST[x.status][1].toLowerCase()}${issFine(x) ? `, jarima ${fm(issFine(x))} — ${sName(x.fine_staff)}` : ''})`; };
     const top = [...mi].sort((a, b) => issDiff(a) - issDiff(b)).slice(0, 8);
     const iw = mi.length ? `\n\nFarqlar, ${monthName(m)}: kamomad ${fm(sh)} so'm, ortiqcha ${fm(ov)} so'm${fines ? `, jarimalar ${fm(fines)} so'm` : ''}.\n${top.map(line).join('\n')}${mi.length > top.length ? `\n… yana ${mi.length - top.length} ta — «Farqlar»da` : ''}${w.length ? `\nDiqqat: ${w.length} ta farq hal qilinmagan (${r} qizil, ${w.length - r} sariq). Yopilgandan keyin ham sabab, jarima va «hal qilindi» yoziladi.` : ''}` : '';
     if (!(await ask(`${monthName(m)} yopilsinmi? Shundan keyin bu oyning buyurtma, to'lov, xarajat, kirim va tashriflarini hech kim o'zgartira olmaydi, orqa sana bilan yozuv ham qo'shib bo'lmaydi. Kerak bo'lsa, oyni qayta ochishingiz mumkin.${iw}`))) return;
