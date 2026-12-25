@@ -1,5 +1,5 @@
 import { $, $$, esc, fm, fmi, amt, sum, today, tkDay, dFull, hm, tm, opts, RST, DAYS, DAYN, isoDay, daysTxt, PM, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing } from './base.js';
-import { sb, sbox, isBoss, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, hasLL, parseLoc, ymap, errText, noTbl, q, all, newId, write, wPick, wCell, wCells, wasIn, noDup, wWho, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, stamp, toBlob, fillPhotos, lmap, debtOf, staffBy, fmq, fileSheet, NET, newer, load, readIn, saved, ready, render, SEEN } from './core.js';
+import { sb, forFile, sbox, isBoss, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, hasLL, parseLoc, ymap, errText, noTbl, q, all, newId, write, wPick, wCell, wCells, wasIn, noDup, wWho, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, stamp, toBlob, fillPhotos, lmap, debtOf, staffBy, fmq, fileSheet, NET, newer, load, readIn, freshen, saved, ready, render, SEEN } from './core.js';
 import { ST, telA, roomOf, roomTxt } from './orders.js';
 import { llOf, ynav } from './routes.js';
 import { eqOfShop } from './equip.js';
@@ -107,7 +107,7 @@ const CF = { c_dist: 'dist', c_cat: 'cat', c_ag: 'ag', c_day: 'day', c_st: 'st',
 const newShops = () => D.clients.filter(c => c.approved === false && c.active !== false);
 // two cards of one shop: everything of the second goes to the first (rahbar)
 function mergeSheet(id) {
-  const c = M.clients.get(id); if (!c) return;
+  const c = M.clients.get(id); if (!c) return; if (!ready(() => mergeSheet(id), ['debts'])) return;   // (the question names the debt that goes over, and there is no way back)
   openSheet(`${shHead("Do'konlarni birlashtirish")}<div class="sh-b">
     <p style="margin:0">Qoladigan do'kon: <b>${esc(c.name)}</b>${cAddr(c) ? ` · ${esc(cAddr(c))}` : ''}${c.phone ? ` · ${esc(c.phone)}` : ''}</p>
     <div class="fld"><span>Shunga qo'shiladigan takror karta</span><input id="mg_q" placeholder="Nomi, manzil yoki telefon bo'yicha qidirish" data-not="${esc(id)}"><select id="mg_c">${opts([], '', 'Avval qidiring')}</select></div>
@@ -140,6 +140,7 @@ const chOpts = cur => opts([...D.chains.filter(x => x.active || x.id === cur).ma
 const chNorm = s => s.trim().replace(/\s+/g, ' ');
 // a chain's branches (office): each with its own person in charge, phone, debt and last order; a branch opens its own card or act
 function chainSheet(id) {
+  if (!ready(() => chainSheet(id), [], [], null, ['chains', 'debts'])) return;
   const ch = M.chains.get(id); if (!ch) return;
   const l = D.clients.filter(c => c.chain_id === id && !c.merged_into).sort((a, b) => (a.active === false) - (b.active === false) || a.name.localeCompare(b.name));
   const tot = sum(l, c => Math.max(0, debtOf(c.id))), miss = l.filter(c => !c.contact || !c.phone).length;
@@ -165,6 +166,7 @@ const cCard = (c, vis, ord) => { const dv = debtOf(c.id), days = cDays(c, S.role
     ${isBoss() && c.active === false ? `<div class="m">${c.merged_into ? `Birlashtirilgan: «${esc(cName(c.merged_into))}»` : esc(archLine(c.id))}</div>` : ''}
     ${dv > 0.5 ? `<div class="s"><small class="red">Qarz: ${fm(dv)} so'm${c.debt_limit != null ? ` · limit ${fm(c.debt_limit)}` : ''}</small></div>` : ''}</button>`; };
 VIEWS.mijoz = {
+  need: () => `debts orders ref visits chains${isBoss() && /^(off|all)$/.test(S.f.c.st) ? ' alog' : ''}`,   // (alog: when and why a shop went to the archive)
   html() {
     const f = S.f.c, ag = S.role === 'agent', boss = isBoss(), list = clientsF(), canAdd = boss || ag, me = S.me.id, td = today();
     const vis = new Set(D.visits.filter(v => v.date === td && (boss || v.staff_id === me)).map(v => v.client_id));
@@ -206,6 +208,7 @@ const HS_PER = [['3', '3 oy'], ['6', '6 oy'], ['12', '1 yil'], ['36', '3 yil']];
 const HS_TAB = [['o', 'Buyurtmalar'], ['a', 'Assortiment'], ['m', 'Oylar'], ['p', "To'lovlar"]];
 const hsPer = per => [shiftMonth(today().slice(0, 7), 1 - +per) + '-01', today()];
 function histSheet(cid) {
+  if (!ready(() => histSheet(cid), [], [], null, ['debts'])) return;
   const c = M.clients.get(cid); if (!c) return;
   S.hs = { cid, per: S.hs?.cid === cid ? S.hs.per : '3', tab: 'o', data: null, err: '', key: '' };
   openSheet(`${shHead('Tarixi: ' + c.name)}<div class="sh-b">
@@ -287,6 +290,7 @@ function hsDraw() {
 }
 // the driver's card of a shop: why he sees it, the address with its landmark, the phone, the way there and the debt
 function drvCard(id) {
+  if (!ready(() => drvCard(id), [], [], null, ['debts'])) return;
   const c = M.clients.get(id); if (!c) return;
   const dv = debtOf(c.id), why = c.kind === 'active' ? "Sizga shu do'konga yetkazish yoki qaytarish berilgan" : c.kind === 'fixed' ? "Doimiy do'koningiz" : c.until ? `${dFull(String(c.until).slice(0, 10))} gacha ko'rinadi (oxirgi borganingizdan 7 kun)` : '';
   openSheet(`${shHead(c.name)}<div class="sh-b">
@@ -300,7 +304,7 @@ function drvCard(id) {
 function clientSheet(id) {
   if (id && S.role === 'driver') return drvCard(id);
   // the office's card and a new shop are written from these lists: without them a type or a category would be lost
-  if (isBoss() ? !ready(() => clientSheet(id), ['ref', 'chains', 'opt']) : !id && !ready(() => clientSheet(id), [], ['ref'])) return;
+  if (isBoss() ? !ready(() => clientSheet(id), ['ref', 'chains', 'opt'], [], null, id ? ['debts', 'eq', 'shoptg', 'alog'] : []) : !ready(() => clientSheet(id), [], id ? [] : ['ref'], null, ['ref', 'debts', 'opt', 'eq', 'chains', 'shoptg'])) return;
   const c = id ? M.clients.get(id) : { name: '', agent_id: S.role === 'agent' ? S.me.id : '', visit_days: [], visit_days2: [], req: {} }, boss = isBoss(), locked = !boss && id && (hasLL(c) || !myShop(c));
   const agents = D.staff.filter(s => s.role === 'agent' && (s.active || s.id === c.agent_id || s.id === c.agent2_id)), drivers = D.staff.filter(s => s.role === 'driver' && (s.active || s.id === c.driver_id));
   const rq = c.req || {}, rf = (k, t, v = rq[k]) => `<label class="fld"><span>${t}</span><input id="c_r_${k}" value="${esc(v || '')}"></label>`;
@@ -437,7 +441,7 @@ async function impGo(btn) {
 // one change for every shop on screen (one of them is not as the page shows it any more: the page first)
 const BULK = 'agent_id agent2_id driver_id district category_id price_type_id debt_limit visit_days';
 function bulkSheet() {
-  if (!ready(bulkSheet, ['ref'])) return;
+  if (!ready(bulkSheet, ['ref'], ['chains'])) return;
   const l = clientsF(), ids = l.map(c => c.id), K = '__', on = new Map(SEEN.clients.map(c => [c.id, c])), see = c => JSON.stringify(wPick(c, BULK));
   if (l.some(c => see(on.get(c.id)) !== see(c))) { render(); return toast("Do'konlar shu orada o'zgargan: ro'yxat yangilandi. Ko'rib chiqib, yana bosing.", 1, 9e3); }
   const sel = (id, list, none) => `<select id="${id}">${opts([[K, "— o'zgartirilmasin —"], ...(none ? [['', none]] : []), ...list], K)}</select>`;
@@ -464,11 +468,11 @@ async function bulkGo(btn) {
 // the shops on screen as an Excel list
 async function clientsXls(btn) {
   await busy(btn, async () => {
+    const { xlsx } = await import('./xlsx.js'); await forFile('clients', 'debts', 'ref', 'chains', 'alog', 'staff');
     const l = clientsF(), rows = [['Nomi', 'Firma', 'Toifa', 'Sinfi', 'Hudud', 'Manzil', 'Oriyentir', 'Telefon', "Mas'ul shaxs", 'Agent', 'Ikkinchi agent', 'Tashrif kunlari', 'Dostavshik', 'Narx turi', "Qarz limiti", "Qarz, so'm", 'Kenglik', 'Uzunlik', 'INN', 'Holat', 'Sales Doctor ID', 'Ikkinchi telefon', 'Savdo turi', 'Arxiv sababi', 'Tarmoq'],
       ...l.map(c => [c.name, c.firm || '', M.cats.get(c.category_id)?.name || '', c.ctype || '', c.district || '', c.address || '', c.landmark || '', c.phone || '', c.contact || '',
         c.agent_id ? sName(c.agent_id) : c.sd_agent ? 'SD: ' + c.sd_agent : '', c.agent2_id ? sName(c.agent2_id) : '', daysTxt(cDays(c)), c.driver_id ? sName(c.driver_id) : '', ptOf(c)?.name || '',
         c.debt_limit != null ? Math.round(+c.debt_limit) : '', Math.round(debtOf(c.id)), hasLL(c) ? +c.lat : '', hasLL(c) ? +c.lng : '', c.inn || '', c.active === false ? 'Arxivda' : 'Faol', c.ext_id || '', c.phone2 || '', { ulgurji: 'Ulgurji', nuqta: 'Nuqta' }[c.trade_kind] || '', c.active === false ? (c.merged_into ? 'Birlashtirilgan' : archLine(c.id)) : '', chName(c)])];
-    const { xlsx } = await import('./xlsx.js');
     fileSheet(await xlsx([{ name: 'Mijozlar', rows }]), `Mijozlar_${today()}.xlsx`);
   });
 }
@@ -509,6 +513,7 @@ const actDoc = r => `${ACT_K[r.kind] || r.kind}${r.no ? ' ' + r.no : ''}${r.kind
 // the running balance after each line
 const actLines = a => { let b = +a.opening; return a.rows.map(r => ({ ...r, bal: (b += +r.debit - +r.credit) })); };
 function actSheet(cid, sup = false, p1 = '', p2 = '') {
+  if (!ready(() => actSheet(cid, sup, p1, p2), [], [], null, sup ? ['sup'] : [])) return;
   const c = sup ? D.sups.find(x => x.id === cid) : M.clients.get(cid); if (!c) return; S.act = null; S.actSup = sup;
   openSheet(`${shHead('Solishtirma dalolatnoma')}<div class="sh-b"><p style="margin:0"><b>${esc(c.name)}</b>${c.firm ? ` · ${esc(c.firm)}` : ''}</p>
     <div class="row2"><label class="fld"><span>Davr boshi</span><input type="date" id="act_1" value="${p1 || shiftMonth(today().slice(0, 7), -2) + '-01'}"></label><label class="fld"><span>Davr oxiri</span><input type="date" id="act_2" value="${p2 || today()}"></label></div>
@@ -519,6 +524,7 @@ function actSheet(cid, sup = false, p1 = '', p2 = '') {
 }
 async function actShow(cid, btn) {
   const d1 = $('#act_1').value, d2 = $('#act_2').value; if (!d1 || !d2) return toast('Davrni tanlang', 1);
+  S.act = null; for (const b of $$('#sheet [data-a="actPrint"], #sheet [data-a="actXls"]')) b.disabled = true;   // (until it has come there is nothing to print or to send: the one before is of another period)
   await busy(btn, async () => {
     // a reply for another shop or period (an earlier request) is not shown
     const key = [cid, d1, d2].join('|'); S.actKey = key;
@@ -659,6 +665,7 @@ buttons({
   cMerge: id => mergeSheet(id),
   mgSave: (id, b) => busy(b, async () => {
     const dup = $('#mg_c').value, k = M.clients.get(id), d = M.clients.get(dup); if (!dup || !d) return toast("Qo'shiladigan kartani tanlang", 1);
+    if ((await freshen('debts')).length) throw new Error("Qarzlar yuklanmadi, do'konlar birlashtirilmadi: birozdan keyin yana bosing.");
     if (!(await ask(`«${d.name}» kartasi «${k.name}» bilan birlashtirilsinmi?\n\n«${d.name}»ning barcha buyurtmalari, to'lovlari, qaytarishlari va qarzi${debtOf(dup) ? ` (${fm(debtOf(dup))} so'm)` : ''} «${k.name}»ga o'tadi, «${d.name}» kartasi faol emas bo'ladi. Buni ortga qaytarib bo'lmaydi.`))) return;
     await write('merge', { id: dup, c: dup, p: { keep: id } }, async (x, r, was) => {
     closeSheet(); if (!was) toast(`Birlashtirildi: ${r.orders} ta buyurtma, ${r.payments} ta to'lov, ${r.returns} ta qaytarish, ${r.visits} ta tashrif o'tdi`);
@@ -686,8 +693,8 @@ loaders({
   clients: async () => {
     const n = NET.n; let l;
     if (S.role === 'driver') try { l = await all(() => sb.rpc('driver_shops').order('name').order('id')); }
-      catch (e) { if (!DSHOP_OLD.test(`${e.code || ''} ${e.message || ''}`)) throw e; console.warn('driver_shops', e); l = await all(() => sb.from('clients').select('*').order('name')); }
-    else l = await all(() => sb.from('clients').select('*').order('name'));
+      catch (e) { if (!DSHOP_OLD.test(`${e.code || ''} ${e.message || ''}`)) throw e; console.warn('driver_shops', e); l = await all(() => sb.from('clients').select('*').order('name').order('id')); }
+    else l = await all(() => sb.from('clients').select('*').order('name').order('id'));
     if (!newer('clients', n)) return;
     D.clients = l; M.clients = new Map(D.clients.map(c => [c.id, c]));
   },

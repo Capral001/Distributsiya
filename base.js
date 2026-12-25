@@ -68,19 +68,27 @@ function rate(r, m) {
 const DEV = new URLSearchParams(location.search).has('dev');
 const S = { uid: null, me: null, role: null, view: null, pos: null, month: today().slice(0, 7), urls: new Map(), maps: [], ck: null, ph: null, od: null, dl: null, sel: new Set(), selDr: new Map(), onClose: null, dev: { gps: 'near', cam: 'test' },
   f: { v: { date: today(), st: '', q: '' }, c: { q: '', dist: '', map: false, cat: '', ag: '', day: '', loc: '', who: 'mine' }, y: { tab: 'near', who: 'mine', q: '' }, o: { r: 'today', from: today(), to: today(), st: '', ag: '', dr: '', q: '' }, t: { st: 'open', who: '' }, a: { date: today() }, d: { tab: 'act', map: false }, r: { dr: '' }, q: { m: today().slice(0, 7), st: '' } } };
-const D = { staff: [], products: [], clients: [], settings: {}, visits: [], locs: [], orders: [], debt: new Map(), lastOrd: new Map(),
+/* what the lists hold. list: which list of LOAD fills each of them. A person signs in: everything is empty again (what the one before had on this phone is not theirs).
+   LOOK.on: the lists that are looked at while a page or a window is being drawn or a button is pressed — the guard of the map of pages and windows (core.js: guard); LOOK.out: what is
+   looked at outside of it, in the tests only; LOOK.knew: the lists that the button pressed last has asked about or read itself */
+const D0 = () => ({ staff: [], products: [], clients: [], settings: {}, visits: [], locs: [], orders: [], debt: new Map(), lastOrd: new Map(),
   pays: [], exps: [], hands: [], cash: new Map(), stock: new Map(), receipts: [], costs: new Map(), plan: null, prevPlan: null, target: 0, rep: null, routes: [], pins: [], closed: new Set(), arch: null, tg: new Map(),
   terr: [], cats: [], ptypes: [], pp: new Map(), rets: [], reasons: [], boxes: [], ecats: [], boxrep: new Map(), moves: [], pnl: null,
   sups: [], sdebt: new Map(), spays: [], woffs: [], counts: [], tasks: [], tshops: new Map(), kpi: [], sal: [], srules: [], sadj: [], reqs: [], shopTg: new Map(), aging: new Map(), iss: [], fixes: new Map(), sfix: [], equip: [], s30: null,
-  promos: [], grants: [], watch: null, chains: [], copt: new Map(), wk: [], alog: [], rpend: [], racc: [], rstock: new Map(), cols: [], short: [] };
+  promos: [], grants: [], watch: null, chains: [], copt: new Map(), wk: [], alog: [], rpend: [], racc: [], rstock: new Map(), cols: [], rreq: [], room: new Map(), short: [] });
+const LIST = { debt: 'debts', room: 'debts', lastOrd: 'debts', prevPlan: 'plan', target: 'plan', terr: 'ref', cats: 'ref', ptypes: 'ref', pp: 'ref', ecats: 'boxes', sups: 'sup', sdebt: 'sup', tshops: 'tasks', srules: 'sal', sadj: 'sal', shopTg: 'shoptg', sfix: 'fixes', equip: 'eq', promos: 'promo', grants: 'promo', copt: 'opt', s30: '' };
+const LOOK = { on: null, knew: new Set() };
+const looked = (o, v) => { for (const k in v) { const l = LIST[k] ?? k; Object.defineProperty(o, k, { get: l ? () => { if (LOOK.on) LOOK.on.add(l); else LOOK.out?.(l); return v[k]; } : () => v[k], set: x => { v[k] = x; }, enumerable: true, configurable: true }); } return o; };
+const DV = D0(), D = looked({}, DV);   // DV: the same without being looked at
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends, and stands at the bottom of the menu
-const VER = 'dist-v45';
+const VER = 'dist-v46';
 const NOREP = { sales: 0, n: 0, gross: null, exp: null, days: {}, prod: {}, ag: {}, ap: {}, pay: { cash: 0, transfer: 0, click: 0 }, paydays: {}, ret: 0, retn: 0, ret_ag: {} };
 const rsn = k => { const l = D.reasons.filter(r => r.kind === k && r.active).map(r => r.name); return l.length ? l : RSN0[k]; };
 D.rep = NOREP;
-const M = { staff: new Map(), clients: new Map(), products: new Map(), cats: new Map(), chains: new Map(), alog: new Map() };
+const M0 = () => ({ staff: new Map(), clients: new Map(), products: new Map(), cats: new Map(), chains: new Map(), alog: new Map() }), M = looked({}, M0());
+const clean = () => { Object.assign(D, D0(), { rep: NOREP }); Object.assign(M, M0()); for (const k in HAS) delete HAS[k]; };
 
 const VIEWS = {};
 /* ---------- what each section adds itself, at the end of its own file ----------
@@ -107,4 +115,4 @@ const STAY = frozen({
   'core.js: logErr': ['the log of errors writes itself', 'log_error'], 'core.js: track': ['the GPS points write themselves', 'insert locations'], 'core.js: claimView': ['the first owner: the base takes one', 'claim_owner'],
 });
 
-export { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, pad, ymd, setSkew, tkNow, today, tkHm, tkDay, addDays, dFull, hm, tm, ago, fmDist, dayRange, opts, RL, NPR, npOf, RST, RK, DIST, DAYS, DAYN, isoDay, daysTxt, DEPOT, PM, EXP, monthName, shiftMonth, monthOpts, monthSel, dim, weekIx, WW, rate, DEV, S, D, HAS, VER, NOREP, rsn, M, VIEWS, A, LOAD, TYPED, CHANGED, MONEY, WRITE, READS, LATER, STAY, buttons, writes, loaders, typing, changing, moneyFields };
+export { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, pad, ymd, setSkew, tkNow, today, tkHm, tkDay, addDays, dFull, hm, tm, ago, fmDist, dayRange, opts, RL, NPR, npOf, RST, RK, DIST, DAYS, DAYN, isoDay, daysTxt, DEPOT, PM, EXP, monthName, shiftMonth, monthOpts, monthSel, dim, weekIx, WW, rate, DEV, S, D, DV, LOOK, clean, HAS, VER, NOREP, rsn, M, VIEWS, A, LOAD, TYPED, CHANGED, MONEY, WRITE, READS, LATER, STAY, buttons, writes, loaders, typing, changing, moneyFields };

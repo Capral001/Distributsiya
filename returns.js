@@ -18,6 +18,7 @@ const rCard = r => `<button class="card${r.status === 'cancelled' ? ' stale' : '
   <div class="m">${esc(r.no)} · ${dFull(r.date)} · ${RK[r.kind] || ''}${r.reason ? ' · ' + esc(r.reason) : ''}</div><div class="m">${esc(rItems(r))}</div>
   <div class="s"><small class="mut">${esc([r.agent_id && 'Agent: ' + sName(r.agent_id), r.driver_id && 'Dostavshik: ' + sName(r.driver_id)].filter(Boolean).join(' · '))}</small>${r.kind === 'return' ? `<b>${fm(r.total)}</b>` : ''}</div></button>`;
 VIEWS.qaytarish = {
+  need: { office: 'rets rpend racc rreq', agent: 'rets rreq', driver: 'rets rpend' },
   html() {
     const f = S.f.q, boss = isBoss(), drv = S.role === 'driver';
     let l = D.rets.filter(r => (!f.st || r.status === f.st) && (!drv || (r.driver_id === S.me.id && (r.status === 'new' || M.clients.has(r.client_id))))); if (drv) l = rTog(l);
@@ -34,7 +35,7 @@ VIEWS.qaytarish = {
 function retSheet(id, preset = {}) {
   const r = id ? D.rets.find(x => x.id === id) : null; if (id && !r) return;
   const boss = isBoss(), drv = S.role === 'driver', me = S.me.id, edit = boss && (!r || r.status === 'new'); if (!r && !boss) return;
-  if (edit && !ready(() => retSheet(id, preset), ['clients', ...(id ? ['rets'] : []), ...(preset.rq ? ['rreq'] : [])], ['reasons'])) return;
+  if (!ready(() => retSheet(id, preset), edit ? ['clients', ...(id ? ['rets'] : []), ...(preset.rq ? ['rreq'] : [])] : [], edit ? ['reasons'] : [], null, ['rets', 'orders', 'debts', 'rpend', 'racc', 'reasons', 'ref', 'stock'])) return;
   const rq = preset.rq ? D.rreq.find(x => x.id === preset.rq) : null; if (preset.rq && !rq) return toast("So'rov topilmadi: ro'yxat yangilandi, qayta ko'ring", 1);
   const od = !r && preset.order_id ? D.orders.find(o => o.id === preset.order_id) : null, oid = r?.order_id || od?.id || '';
   const fin = !!r && r.status === 'new' && drv && r.driver_id === me;
@@ -166,7 +167,7 @@ const rqNote = x => `<div class="note"><b>So'rov ${esc(x.no)}</b> · ${esc(sName
 // asked for more than may be given back: both numbers in red
 const rqShort = () => (S.od.rq?.return_request_items || []).map(i => { const s = rtSum(S.od.rl.l, i.product_id); return s.n >= +i.qty ? '' : `<p class="note red" style="margin:0">«${esc(pShort(i.product_id))}»: so'ralgan ${fmq(i.qty)}, sotib olingan ${fmq(s.b)}${s.b > s.n ? `, qaytarilgan ${fmq(s.b - s.n)}` : ''}. Ko'pi bilan ${fmq(s.n)} ta yoziladi.</p>`; }).join('');
 function rqSheet() {
-  if (!ready(() => rqSheet(), ['clients'], ['reasons'])) return;
+  if (!ready(() => rqSheet(), ['clients'], ['reasons'], null, ['rreq', 'orders', 'debts'])) return;
   S.od = { id: '', client_id: '', pcid: '', pick: '', ro: false, ret: true, ask: true, rl: null, path: null };
   S.ph = { live: false, photo: null, onChange: () => { if (S.od) S.od.path = null; }, lines: () => [`${cName(S.od?.client_id)} · ${tm(Date.now())}`, S.me.name] };
   S.onClose = () => { cam.close(); S.ph = null; };
@@ -192,6 +193,7 @@ async function rqSave(btn) {
     async () => { closeSheet(); toast("So'rov yuborildi: ofis ko'rib chiqadi"); await saved('rreq'); render(); })));
 }
 function rqNoSheet(id) {
+  if (!ready(() => rqNoSheet(id), [], [], null, ['rreq'])) return;
   const x = D.rreq.find(y => y.id === id); if (!x) return;
   openSheet(`${shHead("So'rovni rad etish")}<div class="sh-b"><p style="margin:0"><b>${esc(cName(x.client_id))}</b> · ${esc(x.no)} · ${esc(sName(x.created_by))}<br>${esc(rqItems(x))}</p>
     <label class="fld"><span>Nega rad etiladi (agent ko'radi)</span><textarea id="rq_why" rows="2" maxlength="300"></textarea></label></div>
@@ -232,7 +234,7 @@ const qbWhere = r => { const a = qbAccOf(r);
   return D.rpend.some(x => x.return_id === r.id) ? '<p class="note" style="margin:0">Mollar hali mashinada: omborga qabul qilinmagan.</p>'
     : a ? `<p class="mut" style="margin:0;font-size:13px">Omborga qabul qilingan: ${esc(a.no)} · ${tm(a.created_at)}</p>` : ''; };
 function rtCancelSheet(id) {
-  if (!ready(() => rtCancelSheet(id), [], ['rpend', 'racc'])) return;   // where its goods are now
+  if (!ready(() => rtCancelSheet(id), [], ['rpend', 'racc'], null, ['rets', 'reasons'])) return;   // where its goods are now
   const r = D.rets.find(x => x.id === id); if (!r) return;
   openSheet(`${shHead('Qaytarishni bekor qilish')}<div class="sh-b"><p style="margin:0"><b>${esc(cName(r.client_id))}</b> · ${esc(r.no)}${r.kind === 'return' ? ` · ${fm(r.total)} so'm` : ''}</p>
     ${r.status !== 'done' ? '' : HAS.qb && qbAccOf(r) ? `<p class="note red" style="margin:0">Bu qaytarishning mollari omborga qabul qilingan (${esc(qbAccOf(r).no)}): avval «Ombor → Brak ombori»da o'sha qabulni bekor qiling (rahbar).</p>`
@@ -301,7 +303,7 @@ buttons({
     await rtTry(() => write('rqno', { id, c: x?.client_id, p: { why: w }, old: S.was, ok: "So'rov rad etildi" }, rqDone)); }),
   rqBack: (id, b) => busy(b, async () => { const x = D.rreq.find(y => y.id === id); if (!x || !(await ask(`${x.no} so'rovi qaytarib olinsinmi? Ofis uni ko'rib chiqmaydi.`))) return;
     await write('rqback', { id, c: x.client_id, p: {}, old: SEEN.rreq?.find(y => y.id === id), ok: "So'rov qaytarib olindi" }, rqDone); }),
-  rqPh: id => { const x = D.rreq.find(y => y.id === id); if (!x?.photo) return; openSheet(`${shHead(cName(x.client_id))}<div class="sh-b"><img class="bigimg" data-ph="${esc(x.photo)}" alt="So'rov rasmi"><p>${esc(x.no)} · ${tm(x.created_at)} · ${esc(sName(x.created_by))}</p></div>`); fillPhotos(); },
+  rqPh: function open(id) { if (!ready(() => open(id), [], [], null, ['rreq'])) return; const x = D.rreq.find(y => y.id === id); if (!x?.photo) return; openSheet(`${shHead(cName(x.client_id))}<div class="sh-b"><img class="bigimg" data-ph="${esc(x.photo)}" alt="So'rov rasmi"><p>${esc(x.no)} · ${tm(x.created_at)} · ${esc(sName(x.created_by))}</p></div>`); fillPhotos(); },
   rqAll() { S.f.q.all = !S.f.q.all; render(); },
 });
 loaders({
@@ -315,9 +317,9 @@ loaders({
   rets: async () => {
     const m = S.f.q.m;
     try {
-      const sel = '*, return_items(*)', lists = [all(() => sb.from('returns').select(sel).eq('status', 'new').order('date'))];
-      lists.push(isBoss() ? all(() => sb.from('returns').select(sel).gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date'))
-        : all(() => sb.from('returns').select(sel).gte('date', addDays(today(), -30)).order('date')));
+      const sel = '*, return_items(*)', lists = [all(() => sb.from('returns').select(sel).eq('status', 'new').order('date').order('id'))];
+      lists.push(isBoss() ? all(() => sb.from('returns').select(sel).gte('date', m + '-01').lt('date', shiftMonth(m, 1) + '-01').order('date').order('id'))
+        : all(() => sb.from('returns').select(sel).gte('date', addDays(today(), -30)).order('date').order('id')));
       const got = await Promise.all(lists); if (m !== S.f.q.m) return;
       const mp = new Map(); for (const l of got) for (const r of l) mp.set(r.id, r);
       D.rets = [...mp.values()].sort((a, b) => (b.date + b.created_at).localeCompare(a.date + a.created_at)); MO.rets = m;

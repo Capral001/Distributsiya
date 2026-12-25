@@ -182,6 +182,7 @@ async function pinSave(key) {
 }
 
 VIEWS.marshrut = {
+  need: 'orders routes pins cols rets',
   html() {
     const drs = staffBy('driver'), un = D.orders.filter(o => o.status === 'new' && !o.driver_id), sel = drs.some(d => d.id === S.f.r.dr) ? S.f.r.dr : drs.find(d => jobCids(d.id).length)?.id || '';
     S.f.r.dr = sel;
@@ -205,6 +206,7 @@ function sweep(pts, k) {
   const r = a.slice(gi).concat(a.slice(0, gi)), out = Array.from({ length: k }, () => []); r.forEach((p, i) => out[Math.min(k - 1, Math.floor(i * k / r.length))].push(p.id)); return out;
 }
 function splitSheet() {
+  if (!ready(() => splitSheet(), [], [], null, ['orders', 'routes'])) return;
   const un = D.orders.filter(o => o.status === 'new' && !o.driver_id), drs = staffBy('driver');
   if (!un.length) return toast("Biriktirilmagan yangi buyurtma yo'q"); if (!drs.length) return toast("Dostavshiklar qo'shilmagan", 1);
   openSheet(`${shHead("Buyurtmalarni bo'lish")}<div class="sh-b"><p style="margin:0">${un.length} ta yangi buyurtma tanlangan dostavshiklarga hududlar bo'yicha teng bo'linadi: har biriga bir-biriga yaqin do'konlar tushadi. Buyurtmalar «Tasdiqlangan» bo'ladi va marshrut o'zi tuziladi.</p>
@@ -235,6 +237,7 @@ const roadK = () => +D.settings?.road_k || 1.3;
 
 /* office: where everyone is now */
 VIEWS.xarita = {
+  need: 'locs tg visits',
   html() {
     const field = D.staff.filter(s => (s.role === 'agent' || s.role === 'driver') && s.active), last = new Map();
     for (const l of D.locs) last.set(l.staff_id, l);
@@ -392,6 +395,7 @@ const wkStale = (w, s) => { const e = w.edit.get(s.id); return !!e && !wkSame(e.
 // the screen is not drawn again under the hands (a day being picked, the search being typed, saving): it waits
 const wkHold = () => S.view === 'hafta' && (!!S.wk?.saving || $('#ask')?.hidden === false || !!document.activeElement?.matches?.('.wk_sel, #wk_q'));
 VIEWS.hafta = {
+  need: 'wk',
   html() {
     const w = wkS(), ags = wkAgents();
     if (!ags.length) return `<div class="vh"><h1>Haftalik reja</h1></div><p class="empty">${S.role === 'supervisor' ? "Sizga biriktirilgan agent yo'q" : "Agentlar qo'shilmagan"}</p>`;
@@ -519,6 +523,7 @@ async function wkUndo(id) {
   finally { w.saving = false; await (ok ? saved('clients', 'wk') : load('clients', 'wk').catch(() => { })); if (S.view === 'hafta' && sheet.hidden) render(); }
 }
 VIEWS.yaqin = {
+  need: 'debts orders visits',
   html() {
     const f = S.f.y, k = yqMarks(), mine = yqMine(), r = yolGet();
     const cnt = { mine: mine.length, today: mine.filter(k.plan).length, debt: mine.filter(c => debtOf(c.id) > 0.5).length };
@@ -576,7 +581,8 @@ function yqRefresh() {
 // a shop of his: the card on the map (the office's full card is behind «Kartasi»)
 function yqOpen(id) {
   const c = M.clients.get(id); if (!c) return;
-  closeSheet();
+  if (!ready(() => yqOpen(id), [], [], null, ['debts', 'orders', 'ref', 'visits'])) return;
+  closeSheet(); S.next = ['debts', 'orders', 'ref', 'visits'];
   const k = yqMarks(), inWay = yolGet().stops.includes(id), m = S.pos && hasLL(c) ? distM(S.pos, c) : null, dv = debtOf(id), lo = D.lastOrd.get(id), days = cDays(c, S.me.id), cat = M.cats.get(c.category_id)?.name, own = isMine(c) && c.active !== false;
   openSheet(`${shHead(c.name)}<div class="sh-b">
     <p class="ytags">${k.plan(c) ? '<span class="bdg plan">Bugungi reja</span>' : ''}${k.ord.has(id) ? '<span class="bdg ok">Bugun buyurtma olindi</span>' : k.vis.has(id) ? '<span class="bdg ok">Bugun borildi</span>' : ''}${cat ? `<span class="tag">${esc(cat)}</span>` : ''}${c.trade_kind ? `<span class="tag">${c.trade_kind === 'ulgurji' ? 'Ulgurji (optom)' : 'Oddiy nuqta'}</span>` : ''}${m != null ? `<span class="tag">${yqKm(m)}</span>` : ''}</p>
@@ -746,7 +752,7 @@ loaders({
     // no table (the database update is not run): no screen; no internet: the list as it was
     catch (e) { if (!noTbl(e)) throw e; console.warn('wk', e); D.wk = []; HAS.wk = false; }
   },
-  locs: async () => { if (!isBoss()) return; const [a, b] = dayRange(S.f.v.date); D.locs = await all(() => sb.from('locations').select('*').gte('at', a).lt('at', b).order('at')); },
+  locs: async () => { if (!isBoss()) return; const [a, b] = dayRange(S.f.v.date); D.locs = await all(() => sb.from('locations').select('*').gte('at', a).lt('at', b).order('at').order('id')); },
 });
 typing({
   '#y_q': t => { S.f.y.q = t.value; clearTimeout(t._t); t._t = setTimeout(() => { if (S.view !== 'yaqin') return; render(); const i = $('#y_q'); i?.focus(); i?.setSelectionRange(i.value.length, i.value.length); }, 250); },

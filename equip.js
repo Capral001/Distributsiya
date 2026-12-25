@@ -1,5 +1,5 @@
 import { $, esc, today, dFull, opts, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing } from './base.js';
-import { sb, isBoss, sName, cName, errText, noTbl, q, all, write, wPick, wDay, toast, ask, openSheet, closeSheet, shHead, busy, fileSheet, saved, ready, render } from './core.js';
+import { sb, forFile, isBoss, sName, cName, errText, noTbl, q, all, write, wPick, wDay, toast, ask, openSheet, closeSheet, shHead, busy, fileSheet, saved, ready, render } from './core.js';
 import { shopPick } from './clients.js';
 // equipment standing at a shop, on its card
 function eqOfShop(cid, give) {
@@ -11,6 +11,7 @@ const EQS = { ok: ['ok', 'Soz'], broken: ['bad', 'Buzilgan'], lost: ['bad', "Yo'
 const eqWhere = e => e.client_id ? cName(e.client_id) : 'Omborda';
 S.f.eq = { q: '', where: '', st: '' };
 VIEWS.jihoz = {
+  need: 'eq',
   html() {
     const f = S.f.eq, ql = f.q.trim().toLowerCase(), live = D.equip.filter(e => e.state !== 'off');
     const l = D.equip.filter(e => (!f.where || (f.where === 'wh' ? !e.client_id : !!e.client_id)) && (f.st ? e.state === f.st : e.state !== 'off')
@@ -30,7 +31,7 @@ VIEWS.jihoz = {
 };
 // one sheet for a new piece of equipment (cid: given straight to that shop) and for an existing one: its data, a move, its history
 function eqSheet(id, cid = '') {
-  if (id && isBoss() && !ready(() => eqSheet(id, cid), ['eq'])) return;
+  if (id && !ready(() => eqSheet(id, cid), isBoss() ? ['eq'] : [], [], null, ['eq'])) return;
   const e = id ? D.equip.find(x => x.id === id) : { name: '', serial: '', state: 'ok', note: '', client_id: cid || null }; if (!e) return;
   const where = e.client_id ? [[e.client_id, cName(e.client_id)]] : [];
   openSheet(`${shHead(id ? e.name : 'Yangi jihoz')}<div class="sh-b">
@@ -57,7 +58,7 @@ async function eqHist(id) {
 }
 async function eqXls(btn) {
   await busy(btn, async () => {
-    const { xlsx } = await import('./xlsx.js');
+    const { xlsx } = await import('./xlsx.js'); await forFile('eq', 'clients', 'staff');
     const rows = [['Jihoz', 'Seriya raqami', 'Qayerda', 'Agent', 'Qachondan', 'Holat', 'Izoh'], ...D.equip.map(e => { const c = e.client_id ? M.clients.get(e.client_id) : null; return [e.name, e.serial || '', eqWhere(e), c?.agent_id ? sName(c.agent_id) : '', e.since ? dFull(e.since) : '', EQS[e.state][1], e.note || '']; })];
     fileSheet(await xlsx([{ name: 'Jihozlar', rows }]), `Jihozlar_${today()}.xlsx`);
   });
@@ -96,7 +97,7 @@ buttons({
 loaders({
   // equipment at shops (stage 9): every worker sees it, the office writes it
   eq: async () => {
-    try { D.equip = await all(() => sb.from('equipment').select('*').order('created_at')); HAS.eq = true; }
+    try { D.equip = await all(() => sb.from('equipment').select('*').order('created_at').order('id')); HAS.eq = true; }
     catch (e) { if (!noTbl(e)) throw e; console.warn('eq', e); D.equip = []; HAS.eq = false; }
   },
 });

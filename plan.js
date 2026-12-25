@@ -46,6 +46,7 @@ function panIns(F, m, ps, inc, ags, dsum) {
   return L;
 }
 VIEWS.panel = {
+  need: { rahbar: 'orders debts stock rep aging plan cash iss watch', office: 'orders debts stock rep aging plan cash iss' },
   html() {
     const m = S.month, F = D.rep, cur = m === today().slice(0, 7), days = dim(m), el = elapsed(m), owner = S.role === 'rahbar';
     const pl = D.plan, ps = planSum(pl), pct = ps ? F.sales / ps : 0, fc = cur && el ? F.sales / el * days : 0;
@@ -87,6 +88,7 @@ VIEWS.panel = {
 };
 
 VIEWS.natija = {
+  need: 'rep kpi plan debts aging',
   html() {
     const me = S.me.id, m = S.month, F = D.rep, g0 = F.ag[me] || { n: 0, s: 0, akb: 0 }, pl = D.target;
     const g = { ...g0, s: g0.s - (+F.ret_ag?.[me] || 0) }; // sales net of returns, as the plan counts them
@@ -106,6 +108,7 @@ VIEWS.natija = {
 };
 
 VIEWS.reja = {
+  need: 'plan rep costs',
   html() {
     const m = S.month, pl = D.plan, F = D.rep, owner = S.role === 'rahbar';
     const head = `<div class="vh"><h1>Sotuv rejasi</h1>${monthSel(true)}${isClosed(m) ? '' : `<button class="btn pri" data-a="plEdit">${pl ? 'Rejani tahrirlash' : 'Reja tuzish'}</button>`}</div>${closedNote(m)}`;

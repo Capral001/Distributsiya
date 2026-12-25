@@ -1,5 +1,5 @@
 import { esc, fm, sum, pad, today, addDays, dFull, hm, tm, opts, PM, monthName, shiftMonth, dim, S, D, HAS, NOREP, M, VIEWS, buttons, loaders, changing } from './base.js';
-import { sb, sheet, isBoss, sName, cName, ptOf, noTbl, q, all, busy, debtOf, staffBy, fmq, isClosed, fileSheet, NET, newer, load, render, drawerClose } from './core.js';
+import { sb, forFile, sheet, isBoss, sName, cName, ptOf, noTbl, q, all, busy, debtOf, staffBy, fmq, isClosed, fileSheet, NET, newer, load, render, drawerClose, noFile } from './core.js';
 import { ST, pShort, itemsOf } from './orders.js';
 import { kmTxt, roadK } from './routes.js';
 import { colStT, colPlaceT, colNoGps, boxName, IST, TUR, issTur, isBox, issRaw, issDiff, issFine, issRk, pingPut, isMol, whoOf } from './cash.js';
@@ -10,22 +10,27 @@ import { planSum } from './plan.js';
 
 /* ---------- reports (the office) ---------- */
 S.f.h = { r: 'month', from: today().slice(0, 7) + '-01', to: today(), tab: 'prod', sleep: 30, ag: '', ek: 'sum', rk: 'dr', rs: '', qv: 'prod' };
-const H = { key: '', at: 0, data: null, err: '' };
+const H = { key: '', at: 0, data: null, err: '', busy: null, n: 0, got: 0 };
 const H_PER = [['week', '7 kun'], ['month', 'Shu oy'], ['prev', "O'tgan oy"], ['year', 'Shu yil']];
 const hPer = k => { const t = today(), m = t.slice(0, 7); return k === 'week' ? [addDays(t, -6), t] : k === 'month' ? [m + '-01', t] : k === 'prev' ? [shiftMonth(m, -1) + '-01', addDays(m + '-01', -1)] : [t.slice(0, 4) + '-01-01', t]; };
-async function hLoad() {
+function hLoad() {
   const f = S.f.h; if (f.r) [f.from, f.to] = hPer(f.r); // a ready period follows the calendar (the app may stay open overnight)
-  const k = f.from + '|' + f.to; if (H.key === k && Date.now() - H.at < (H.err ? 30e3 : 10 * 60e3)) return;
+  const k = f.from + '|' + f.to; if (H.key === k && (H.busy || Date.now() - H.at < (H.err ? 30e3 : 10 * 60e3))) return H.busy || Promise.resolve();
   H.key = k; H.at = Date.now(); if (!H.data || H.data.k !== k) H.data = null; H.err = '';
+  // (who asks meanwhile waits for the same answer. Something was written while it was on its way: drawn, it is asked for again)
+  const my = H.busy = hRead(f, k).finally(() => { if (H.busy === my) H.busy = null; if (H.key === k && S.view === 'hisobot' && sheet.hidden) render(); });
+  return my;
+}
+async function hRead(f, k) {
+  const n = ++H.n, mine = () => H.key === k && n > H.got && !!(H.got = n);   // (the answer to an earlier question does not go over that to a later one)
   try {
-    const [p1, p2] = hPrevP(f);
-    const [d, pv, x, pr] = await Promise.all([q(sb.rpc('sales_report', { d1: f.from, d2: f.to })), q(sb.rpc('sales_report', { d1: p1, d2: p2 })).catch(() => null),
+    const [p1, p2] = hPrevP(f); let pe = '';   // pe: why there is no period before
+    const [d, pv, x, pr] = await Promise.all([q(sb.rpc('sales_report', { d1: f.from, d2: f.to })), q(sb.rpc('sales_report', { d1: p1, d2: p2 })).catch(e => { pe = e.message || '?'; return null; }),
       HAS.eq ? q(sb.rpc('extra_report', { d1: f.from, d2: f.to })).catch(e => ({ err: e.message })) : null,
       HAS.promo ? q(sb.rpc('promo_report', { d1: f.from, d2: f.to })).catch(e => ({ err: e.message })) : null]);
-    if (H.key === k) H.data = { ...d, k, prev: pv && { ...pv, d1: p1, d2: p2 }, x, pr };
+    if (mine()) Object.assign(H, { data: { ...d, k, prev: pv && { ...pv, d1: p1, d2: p2 }, pe, x, pr }, err: '' });
   }
-  catch (e) { if (H.key === k) H.err = e.message; }
-  if (H.key === k && S.view === 'hisobot' && sheet.hidden) render();
+  catch (e) { if (mine()) H.err = e.message; }
 }
 // ABC: sorted by the measure; A until 80% of the total is reached, B until 95%, C the rest
 const abc = (l, k = 's') => { const t = sum(l, x => x[k]) || 1; let c = 0; return [...l].sort((a, b) => b[k] - a[k]).map(x => { const before = c; c += +x[k]; return { ...x, sh: +x[k] / t, cls: before / t < 0.8 ? 'A' : before / t < 0.95 ? 'B' : 'C' }; }); };
@@ -683,6 +688,7 @@ function efHead() {
 }
 
 VIEWS.hisobot = {
+  need: 'aging debts chains eq sup hrep iss boxes promo',
   html() {
     const f = S.f.h, R = H.data; hLoad(); if (f.tab === 'eff') efLoad(); if (f.tab === 'road') rdLoad(); if (f.tab === 'rq') qrLoad(); if (f.tab === 'ink') icLoad();
     const T = hTables(), cur = T[f.tab], num_ = v => typeof v === 'number', dirs = cur ? cur[1].map(hDir) : [];
@@ -737,15 +743,21 @@ VIEWS.hisobot = {
       equip: "Do'konlardagi va ombordagi jihozlar, bugungi holat. Qatorni bosing — jihoz kartasi va tarixi.", farq: "Shu davrdagi farqlar: kassani sanaganda" + (HAS.short ? ", pul topshirishda va mol yetkazishda" : " va pul topshirishda") + ". «Farq» — hujjatdagi farq, «Hali yetishmaydi» — shundan hozir ham olib kelinmagani, «Yo'qolgan» — rahbar foydadan ayirgani; yuqoridagi «Kamomad»ga keyin olib kelingan pul" + (HAS.short ? ' va mol' : '') + " kirmaydi. Qatorni bosing — ko'rish va o'zgartirish (o'zgartirish va jarima — rahbar). Qizil — sababi yozilmagan, sariq — rahbar tekshiruvini kutmoqda, yashil — hal qilingan. Statistika: «Farqlar» bo'limida." }[f.tab] || ''}</p>`;
   },
 };
+// Excel takes every tab, not only the one on screen: all that they show is read first, the figures of the server too. Of what has not come there is no file, and it is said what it is: a sheet
+// left out in silence, «nobody owes», an old figure would be believed. (What the base cannot give at all, a period too long for it, is written in the file itself)
+const H_LISTS = ['aging', 'debts', 'clients', 'products', 'staff', 'settings', 'chains', 'eq', 'sup', 'iss', 'boxes', 'promo'], H_OFF = /bazani yangilash|bo'lgan davr uchun/;
 async function hXls(btn) {
   await busy(btn, async () => {
-    if (HAS.promo) await efLoad();
-    if (HAS.road) await rdLoad();
-    if (HAS.qb) await qrLoad();
-    if (HAS.col) await icLoad();
-    const T = hTables(), f = S.f.h, { xlsx } = await import('./xlsx.js');
+    const f = S.f.h, { xlsx } = await import('./xlsx.js'); await forFile('hrep', ...H_LISTS); await Promise.all([H, EF, RD, QR, IC].map(x => x.busy));
+    // every sum is asked for anew: what is here, or was on its way, was counted before the button was pressed
+    for (const x of [H, EF, RD, QR, IC]) x.at = 0;
+    await hLoad(); if (HAS.promo) await efLoad(); if (HAS.road) await rdLoad(); if (HAS.qb) await qrLoad(); if (HAS.col) await icLoad();
+    await forFile(...H_LISTS); const R = H.data, T = hTables(), why = k => ({ eff: EF, road: RD, rq: QR, ink: IC })[k]?.err || (/^(bonus|perm)$/.test(k) ? R?.pr : R?.x)?.err || '';
+    const off = hTabs().filter(([k]) => !T[k]).map(([k, t]) => [t, why(k)]), lost = H.err || !R ? ['savdo hisoboti'] : [...(R.pe ? ["oldingi davr"] : []), ...off.filter(([, e]) => !H_OFF.test(e)).map(([t]) => t)];
+    if (lost.length) throw noFile([...new Set(lost)].slice(0, 3).join(', ') + (lost.length > 3 ? ` va yana ${lost.length - 3} ta` : ''));
     const sheets = hTabs().flatMap(([k]) => k === 'eff' ? EFV.map(([e]) => 'eff_' + e) : k === 'road' ? RDV.map(([e]) => 'road_' + e) : k === 'rq' ? QRV.map(([e]) => 'rq_' + e) : [k]).filter(k => T[k]).map(k => ({ name: T[k][0].slice(0, 31), rows: [T[k][1], ...T[k][2]] }));
     const xr = hTabs().flatMap(([k]) => { const t = T[k === 'eff' ? 'eff_sum' : k === 'road' ? 'road_dr' : k === 'rq' ? 'rq_prod' : k]; return (t?.x || []).map(([, x], i) => [i ? '' : t[0], x]); });
+    xr.push(...off);
     if (xr.length) sheets.unshift({ name: 'Xulosa', rows: [[`Hisobot ${dFull(f.from)}–${dFull(f.to)}`, 'Xulosa'], ...xr] });
     fileSheet(await xlsx(sheets), `Hisobot_${f.from}_${f.to}.xlsx`);
   });
@@ -756,21 +768,25 @@ async function hXls(btn) {
    from the server (price_policy), which gives a supervisor his own agents only and the revenue to the office only;
    the office may hide the revenue on the screen and in the Excel file («Tushum bilan»), to show the rest to others. ---------- */
 S.f.np = { r: 'month', from: today().slice(0, 7) + '-01', to: today(), cut: 'pr', pid: '', rev: true };
-const NP = { key: '', at: 0, data: null, err: '' };
+const NP = { key: '', at: 0, data: null, err: '', busy: null, n: 0, got: 0 };
 const NPK = [['oddiy', 'Oddiy'], ['optom', 'Optom'], ['maxsus', 'Maxsus'], ['qolda', "Qo'lda"]];
 const NPH = { pr: 'Mahsulot', ar: 'Hudud', sv: 'Supervayzer', ag: 'Agent', tk: "Do'kon turi" };
 const npCuts = () => [['pr', 'Mahsulotlar'], ['ar', 'Hududlar'], ...(isBoss() ? [['sv', 'Supervayzerlar']] : []), ['ag', 'Agentlar'], ['tk', "Do'kon turi"]];
 const NPC = { all: () => '', pr: x => x.p, ar: x => x.r || '', sv: x => x.v || '', ag: x => x.a || '', tk: x => x.t || '' };
 const npName = (cut, k) => cut === 'pr' ? M.products.get(k)?.name || '—' : cut === 'ar' ? k || 'Hududsiz' : cut === 'tk' ? { ulgurji: 'Ulgurji (optom)', nuqta: 'Oddiy nuqta' }[k] || 'Belgilanmagan'
   : k ? sName(k) : cut === 'sv' ? 'Supervayzersiz' : 'Agentsiz';
-async function npLoad(force) {
+function npLoad(force) {
   const f = S.f.np; if (f.r) [f.from, f.to] = hPer(f.r); // a ready period follows the calendar
   const [p1, p2] = hPrevP(f), k = [S.me?.id, f.from, f.to, p1, p2].join('|');   // whose answer: another user never sees it
-  if (!force && NP.key === k && Date.now() - NP.at < (NP.err ? 30e3 : 10 * 60e3)) return;
+  if (!force && NP.key === k && (NP.busy || Date.now() - NP.at < (NP.err ? 30e3 : 10 * 60e3))) return NP.busy || Promise.resolve();
   NP.key = k; NP.at = Date.now(); if (NP.data?.k !== k) NP.data = null; NP.err = '';
-  try { const d = await q(sb.rpc('price_policy', { d1: f.from, d2: f.to, p1, p2 })); if (NP.key === k) NP.data = { ...d, k, p1, p2 }; }
-  catch (e) { if (NP.key === k) NP.err = /bazani yangilash|Could not find|schema cache|does not exist/i.test(e.message) ? "Bu yorliq uchun bazani yangilash kerak: Supabase'da «27-narx.sql» faylini ishga tushiring." : e.message; }
-  if (NP.key === k && S.view === 'narx' && sheet.hidden) render();
+  const my = NP.busy = npRead(f, k, p1, p2).finally(() => { if (NP.busy === my) NP.busy = null; if (NP.key === k && S.view === 'narx' && sheet.hidden) render(); });
+  return my;
+}
+async function npRead(f, k, p1, p2) {
+  const n = ++NP.n, mine = () => NP.key === k && n > NP.got && !!(NP.got = n);
+  try { const d = await q(sb.rpc('price_policy', { d1: f.from, d2: f.to, p1, p2 })); if (mine()) Object.assign(NP, { data: { ...d, k, p1, p2 }, err: '' }); }
+  catch (e) { if (mine()) NP.err = /bazani yangilash|Could not find|schema cache|does not exist/i.test(e.message) ? "Bu yorliq uchun bazani yangilash kerak: Supabase'da «27-narx.sql» faylini ishga tushiring." : e.message; }
 }
 // the server's rows added up by a cut (one product only, if chosen): this period (q, s, k by price) and the one before
 function npAgg(cut, pid) {
@@ -854,6 +870,7 @@ function npPastHtml(R) {
     ${l.slice(0, 300).map(r => `<tr class="click" data-a="ordOpen" data-id="${esc(r.id)}">${r.map((v, i) => `<td${n(i) ? ' class="n"' : ''}>${n(i) ? fmq(v) : esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${l.length > 300 ? `<p class="mut">Birinchi 300 tasi ko'rsatildi: davrni toraytiring yoki «Excel»ni bosing.</p>` : ''}` : '<p class="mut">Bu davrda yo\'q.</p>'}</section>`;
 }
 VIEWS.narx = {
+  need: 'ref opt hrep',
   html() {
     npLoad();   // first: a new period or another user drops the answer kept before
     const f = S.f.np, R = NP.data, boss = isBoss(), cuts = npCuts();
@@ -893,8 +910,9 @@ VIEWS.narx = {
 };
 async function npXls(btn) {
   await busy(btn, async () => {
-    await npLoad(); const R = NP.data; if (!R) throw new Error(NP.err || "Ma'lumot hali yuklanmadi, birozdan keyin qayta bosing");
-    const f = S.f.np, { xlsx } = await import('./xlsx.js'), pp = npPid('ag'), pn = pp ? M.products.get(pp)?.name || '' : '';
+    const { xlsx } = await import('./xlsx.js'), L = ['products', 'clients', 'staff', 'ref', 'opt']; await forFile(...L); await npLoad(true); await forFile(...L);
+    const R = NP.data; if (NP.err || !R) throw H_OFF.test(NP.err) ? new Error(NP.err) : noFile('narx hisoboti');   // (the figures kept from the reading before would stand in the file as today's)
+    const f = S.f.np, pp = npPid('ag'), pn = pp ? M.products.get(pp)?.name || '' : '';
     const sheets = npCuts().map(([k, t]) => { const C = npCols(k), rows = npRows(k);
       return { name: t, rows: [npXh(C), ...rows.map(r => npXr(C, r)), ...(rows.length > 1 ? [{ bold: true, v: ['Jami', ...npXr(C, npTot(k)).slice(1)] }] : [])] }; });
     sheets.push({ name: 'Qoidalar', rows: npRules() }, { name: "Maxsus shartli do'konlar", rows: [["Do'kon", 'Hudud', 'Agent', 'Narx turi', "O'z optom chegarasi"], ...npShops().map(x => x.row)] });
@@ -906,11 +924,13 @@ async function npXls(btn) {
 }
 /* ---------- a month to Excel: every list the office needs to check or keep it ---------- */
 async function monthBook(m) {
+  const L = ['products', 'clients', 'staff', 'settings', 'closed', 'debts', 'iss', 'boxes', 'receipts']; await forFile(...L);
   const d1 = m + '-01', d2 = shiftMonth(m, 1) + '-01', owner = S.role === 'rahbar', R = Math.round, cl = id => M.clients.get(id) || {};
   const rangeOf = (t, sel = '*') => () => sb.from(t).select(sel).gte('date', d1).lt('date', d2).order('date').order('id');
   const [rep, plan, orders, pays, exps, hands, recs, visits] = await Promise.all([
     q(sb.rpc('month_report', { m })), q(sb.from('plans').select('*').eq('month', m).maybeSingle()),
     all(rangeOf('orders', '*, order_items(*)')), all(rangeOf('payments')), all(rangeOf('expenses')), all(rangeOf('handovers')), all(rangeOf('receipts', '*, receipt_items(*)')), all(rangeOf('visits'))]);
+  const { xlsx } = await import('./xlsx.js'); await forFile(...L);   // (what has changed while the month was being read)
   const F = { ...NOREP, ...rep }, P = D.products, ps = planSum(plan), S1 = (l, f) => R(sum(l, f)), inc = F.pay.cash + F.pay.transfer + F.pay.click;
   const total = (n, at, vals) => ({ bold: true, v: Array.from({ length: n }, (x, i) => i === 0 ? 'Jami' : at.includes(i) ? vals[at.indexOf(i)] : '') });
   orders.sort((a, b) => a.date.localeCompare(b.date) || String(a.no).localeCompare(String(b.no), undefined, { numeric: true }));
@@ -960,7 +980,6 @@ async function monthBook(m) {
     ...visits.map(v => [dFull(v.date), hm(v.at), sName(v.staff_id), cl(v.client_id).name || '—', cl(v.client_id).district || '', v.kind === 'delivery' ? 'Yetkazish' : 'Tashrif', v.result || '', v.distance_m ?? '', v.verified ? 'Tasdiqlangan' : 'Tasdiqlanmagan', v.photo ? 'Bor' : '', v.note || ''])] });
   sheets.push({ name: 'Qarzlar', rows: [['Mijoz', 'Telefon', 'Tuman', 'Agent', "Qarz, so'm", 'Oxirgi buyurtma'],
     ...debtors.map(c => [c.name, c.phone || '', c.district || '', c.agent_id ? sName(c.agent_id) : '', R(debtOf(c.id)), dFull(D.lastOrd.get(c.id) || '')]), total(6, [4], [S1(debtors, c => debtOf(c.id))])] });
-  const { xlsx } = await import('./xlsx.js');
   return xlsx(sheets);
 }
 async function exportMonth(m, btn) {
@@ -991,7 +1010,8 @@ buttons({
   rdSt: id => { Object.assign(S.f.h, { rk: 'day', rs: id }); render(); },
   rdDay: async id => { const [st, d] = id.split('|'); Object.assign(S.f.v, { date: d, st, q: '' }); S.view = 'tashrif'; history.replaceState(null, '', '#tashrif'); await load('visits', 'locs'); render(); },
   mRep: id => { hTabSet(id); S.menu = null; drawerClose(); if (S.view !== 'hisobot') location.hash = 'hisobot'; else render(); },
-  hRe: (id, b) => busy(b, async () => { H.key = ''; EF.k = ''; RD.k = ''; QR.k = ''; await Promise.all([hLoad(), load('debts', 'aging'), S.f.h.tab === 'eff' ? efLoad() : null, S.f.h.tab === 'road' ? rdLoad() : null, S.f.h.tab === 'rq' ? qrLoad() : null]); render(); }),
+  hRe: (id, b) => busy(b, async () => { const t = S.f.h.tab; H.key = EF.k = RD.k = QR.k = IC.k = '';
+    await Promise.all([hLoad(), load('debts', 'aging', ...({ farq: ['iss'], equip: ['eq'], chain: ['chains'] }[t] || [])), ({ eff: efLoad, road: rdLoad, rq: qrLoad, ink: icLoad })[t]?.()]); render(); }),
   hXls: (id, b) => hXls(b),
 });
 loaders({
@@ -999,8 +1019,8 @@ loaders({
   rep: async () => { if (S.role === 'driver') return; const n = NET.n, l = await q(sb.rpc('month_report', { m: S.month })); if (newer('rep', n)) D.rep = { ...NOREP, ...l }; },
   // how old the shops' debts are (the reports; an agent's debtors list)
   aging: async () => { if (S.role === 'driver') return; const n = NET.n; try { const l = await all(() => sb.rpc('debt_aging').order('client_id')); HAS.rep6 = isBoss(); HAS.aging = true; if (newer('aging', n)) { D.aging = new Map(l.map(r => [r.client_id, r])); pingPut(); } } catch (e) { if (!noTbl(e)) throw e; D.aging = new Map(); HAS.rep6 = false; HAS.aging = false; } },
-  // the reports screen asks the server again next time it is shown
-  hrep: async () => { H.key = ''; EF.at = 0; RD.at = 0; }, // reports read again when shown (the promotion effect keeps its figures until the new ones come),
+  // the server's sums (core.js, SUMS): asks nothing itself. What the page then draws asks for its own ones again, and keeps its figures until the new ones come
+  hrep: async () => { for (const x of [H, EF, RD, QR, IC, NP, S.prm, S.prv]) if (x) x.at = 0; },
 });
 changing({
   '#h_from, #h_to': t => { if (t.value) { S.f.h[t.id.slice(2)] = t.value; S.f.h.r = ''; render(); } },

@@ -1,5 +1,5 @@
 import { $, $$, esc, fm, fmi, amt, sum, today, tkHm, tkDay, addDays, dFull, hm, tm, dayRange, RL, PM, monthName, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders, changing } from './base.js';
-import { sb, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, write, wCell, wCells, wasIn, wFresh, wSum, wItems, noDup, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, ALL, render, SEEN } from './core.js';
+import { sb, wOpen, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl, q, all, fn, write, wCell, wCells, wasIn, wFresh, wSum, wItems, noDup, toast, ask, openSheet, closeSheet, shHead, busy, fmBytes, load, saved, ready, netDraw, NET, ALL, render, SEEN, freshen } from './core.js';
 import { chNorm } from './clients.js';
 import { badge, pShort, orderSheet } from './orders.js';
 import { pastOf } from './promos.js';
@@ -43,6 +43,7 @@ function priceGrid() {
     <button class="btn pri" data-a="ppSave">Narxlarni saqlash</button>`;
 }
 VIEWS.malumot = {
+  need: 'boxes chains reasons ref',
   html() {
     return `<div class="vh"><h1>Ma'lumotnomalar</h1></div>
       <div class="grid2"><section class="sec"><h2>Hududlar</h2><p class="sub">Do'konlar shu ro'yxatdan tanlanadi. Nomini o'zgartirsangiz, do'konlarda ham o'zgaradi.</p>${refList('territories')}</section>
@@ -136,6 +137,7 @@ function tgShopSheet(cid) {
 
 /* settings */
 VIEWS.sozlama = {
+  need: 'tg', own: 'arch',
   html() {
     const s = D.settings;
     return `<div class="vh"><h1>Sozlamalar</h1></div><div class="sh-b" style="padding:0;max-width:640px">
@@ -175,8 +177,8 @@ function chkAlert(w) {
   if (+c.tried > +c.sent) out.push(['explained', "Tungi tekshiruv xabari Telegram'ga yetmadi"]);   // linked owners Telegram refused
   return out;
 }
-async function watchTick() {
-  if (document.hidden || !HAS.watch) return;
+async function watchTick() {   // (every 10 minutes and when the owner comes back to the program, but not each time he looks at another window for a second)
+  if (document.hidden || !HAS.watch || Date.now() - (NET.beg.get('watch') || 0) < 6e4) return;
   const was = watchAlert(); await load('watch').catch(() => { });
   if (S.view === 'panel' && sheet.hidden && watchAlert() !== was) render();
 }
@@ -209,6 +211,7 @@ function bkHtml() {
       : `Oxirgi nusxa: <b>${dFull(tkDay(w.backup_at))} ${tkHm(w.backup_at)}</b>${w.backup_mb != null ? ` · fayl ${String(w.backup_mb).replace('.', ',')} MB` : ''}`} <span class="bdg ${c}">${t}</span></p>`;
 }
 VIEWS.nazorat = {
+  need: 'watch alog sup receipts boxes iss', anew: 'watch', own: 'tg',   // (tg: with the nightly check, below; sup … iss: the names in what was corrected and deleted)
   html() {
     if (!$('#nz_ov')) { Object.assign(OV, { open: false, l: null }); MVD.open = false; }   // the page is opened, not drawn again
     return `<div class="vh"><h1>Nazorat</h1></div>
@@ -227,7 +230,6 @@ VIEWS.nazorat = {
       <section class="sec"><h2>Telefonlardagi xatolar</h2><p class="sub">Ilova xodimning telefonida xato bersa, shu yerga yoziladi (60 kun saqlanadi). Bir xil xato bir soat ichida bir qatorda sanaladi.</p><div id="nz_err"><p class="mut">Yuklanmoqda…</p></div></section>`;
   },
   async after() {
-    load('watch').then(() => { const k = $('#nz_bk'); if (k) k.innerHTML = bkHtml(); }, () => { });
     chkFill(); npFill(); fixDay();
     const mv = $('#nz_mv'); mv.ontoggle = () => { if (mv.open === MVD.open) return; MVD.open = mv.open; mvFill(); }; mvFill();
     const ov = $('#nz_ov'); ov.ontoggle = () => { if (ov.open === OV.open) return; OV.open = ov.open; if (ov.open) ovFill(); };   // (drawn again by itself, it stays open and is not read again)
@@ -462,7 +464,8 @@ buttons({
   async dmMake(id, b) { if (await ask("Sinov ma'lumotlari yaratilsinmi? 12 ta sinov xodimi va o'tgan hamda shu oyning savdosi (taxminan 300 + 400 mln so'm, GPS yo'llari bilan) qo'shiladi. Agenti yo'q haqiqiy do'konlar (400 tagacha) vaqtincha sinov agentlariga biriktiriladi. Keyin bitta tugma bilan o'chirasiz.")) demoRun(b, 'make_demo', 'Yaratilmoqda…'); },
   async dmDrop(id, b) { if (await ask("Barcha sinov ma'lumotlari o'chirilsinmi? Sinov xodimlari va do'konlari, sinov buyurtma, to'lov, qaytarish, tashrif, GPS yo'llari, xarajat va kirimlari o'chadi; sinov do'konlariga siz kiritganlaringiz ham. Sinov agentlariga biriktirilgan haqiqiy do'konlar yana agentsiz qoladi: do'konning o'zi va siz kiritgan haqiqiy yozuvlar qoladi. Buni qaytarib bo'lmaydi.")) demoRun(b, 'drop_demo', "O'chirilmoqda…"); },
   arClose: (m, b) => busy(b, async () => {
-    // cash differences of the month that are not settled yet: the owner should see them before closing
+    // cash differences of the month that are not settled yet: the owner should see them before closing. (This page shows none of them: what is not fresh is read first)
+    if ((await freshen('iss', 'boxes')).length) throw new Error(`«Farqlar» ro'yxati yuklanmadi, ${monthName(m)} yopilmadi: birozdan keyin yana bosing.`);
     const mi = D.iss.filter(x => x.date.startsWith(m)), w = mi.filter(x => x.status !== 'resolved'), r = w.filter(x => x.status === 'new').length;
     const sh = sum(mi.filter(x => issDiff(x) < 0), x => -issDiff(x)), ov = sum(mi.filter(x => issDiff(x) > 0), x => issDiff(x)), fines = sum(mi, issFine);
     const line = x => { const d = issDiff(x), who = [x.driver_id ? sName(x.driver_id) : isMol(x) && whoOf(x), x.agent_id && sName(x.agent_id), x.taker_id && 'qabul qildi ' + sName(x.taker_id)].filter(Boolean).join(', ');
@@ -484,7 +487,7 @@ buttons({
   // reference lists
   refAdd: (k, b) => busy(b, async () => {
     const R = REF[k], name = k === 'chains' ? chNorm($('#rn_' + k).value) : $('#rn_' + k).value.trim(); if (!name) return toast('Nomini yozing', 1);
-    if (R.rows().some(r => (k === 'chains' ? chNorm(r.name) : r.name).toLowerCase() === name.toLowerCase())) return toast(`«${name}» ro'yxatda bor`, 1);
+    if (R.rows().some(r => (k === 'chains' ? chNorm(r.name) : r.name).toLowerCase() === name.toLowerCase()) && !wOpen('refnew')) return toast(`«${name}» ro'yxatda bor`, 1);   // (his own, whose answer was lost: write() says that it is there)
     await write('refnew', { c: k, p: { name, sort: R.rows().length + 1, ...(R.kind ? { kind: R.kind } : {}) } }, async () => { toast(`Qo'shildi: ${name}`); await saved(...refLoad(k)); render(); }); }),
   refEdit: key => refSheet(key),
   refSave: (key, b) => busy(b, async () => {
@@ -492,7 +495,7 @@ buttons({
     if (R.rows().some(r => r.id !== id && (k === 'chains' ? chNorm(r.name) : r.name).toLowerCase() === name.toLowerCase())) return toast(`«${name}» ro'yxatda bor`, 1);
     await write('reffix', { id, c: k, p: { name, sort: parseInt($('#rf_s').value, 10) || 99, active: $('#rf_a').checked }, old: S.was }, async (x, r, was) => { closeSheet(); if (!was) toast('Saqlandi'); await saved(...refLoad(k)); render(); }); }),
   refDel: (key, b) => busy(b, async () => {
-    const [k, id] = key.split('|'), R = REF[k], r = R.rows().find(x => x.id === id); if (!(await ask(`«${r.name}» ro'yxatdan o'chirilsinmi?`))) return;
+    const [k, id] = key.split('|'), R = REF[k], r = R.rows().find(x => x.id === id); if (!(await ask(r ? `«${r.name}» ro'yxatdan o'chirilsinmi?` : "Bu yozuv ro'yxatdan o'chirilsinmi?"))) return;
     await write('refdel', { id, c: k }, async (x, y, was) => { closeSheet(); if (!was) toast("O'chirildi"); await saved(...refLoad(k)); render(); }); }),
   ppSave: (id, b) => ppSave(b),
   omAll() { const v = $('#om_all')?.value.trim(); if (!(amt(v) > 0)) { $('#om_all')?.focus(); return toast('Chegarani musbat son bilan yozing', 1); } for (const i of $$('.omi')) i.value = fmi(amt(v)); toast("Qo'yildi: «Narxlarni saqlash»ni bosing"); },
@@ -546,7 +549,7 @@ loaders({
   // shops in Telegram: their unanswered messages (not for drivers), and who of each shop is linked
   reqs: async () => { if (S.role === 'driver') return; try { D.reqs = (await q(sb.from('shop_requests').select('*').eq('status', 'new').order('created_at', { ascending: false }).limit(300))).reverse(); HAS.shop = true; } catch (e) { if (!noTbl(e)) throw e; D.reqs = []; } },
   shoptg: async () => {
-    try { const m = new Map(); for (const r of await all(() => sb.from('client_tg').select('*').order('linked_at'))) { if (!m.has(r.client_id)) m.set(r.client_id, []); m.get(r.client_id).push(r); } D.shopTg = m; HAS.shop = true; }
+    try { const m = new Map(); for (const r of await all(() => sb.from('client_tg').select('*').order('linked_at').order('tg_user_id'))) { if (!m.has(r.client_id)) m.set(r.client_id, []); m.get(r.client_id).push(r); } D.shopTg = m; HAS.shop = true; }
     catch (e) { if (!noTbl(e)) throw e; D.shopTg = new Map(); HAS.shop = false; }
   },
   watch: async () => { if (S.role !== 'rahbar') return; try { D.watch = await q(sb.rpc('watch_info')); HAS.watch = !!D.watch; } catch (e) { if (!noTbl(e)) throw e; console.warn('watch', e); D.watch = null; HAS.watch = false; } },

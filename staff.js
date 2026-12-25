@@ -1,5 +1,5 @@
 import { $, esc, fm, fmi, amt, sum, ymd, today, tkDay, addDays, dFull, hm, tm, dayRange, opts, RL, monthName, monthSel, rate, S, D, HAS, rsn, M, VIEWS, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, isBoss, sName, cName, cAddr, hasLL, km, ymap, errText, noTbl, q, all, write, wPick, wSum, wWho, wDay, wSome, toast, ask, openSheet, closeSheet, shHead, busy, fillPhotos, lmap, pin, debtOf, isClosed, closedNote, wFresh, dayFld, dayOk, MO, load, saved, ready, netDraw, render, SEEN } from './core.js';
+import { sb, wOpen, wCheck, isBoss, sName, cName, cAddr, hasLL, km, ymap, errText, noTbl, q, all, write, wPick, wSum, wWho, wDay, wSome, toast, ask, openSheet, closeSheet, shHead, busy, fillPhotos, lmap, pin, debtOf, isClosed, closedNote, wFresh, dayFld, dayOk, MO, load, saved, ready, netDraw, render, SEEN } from './core.js';
 import { vBadge, visitRow } from './orders.js';
 import { hasDepot, roadK } from './routes.js';
 import { onHand, delBtn, defBox, boxOpts, seeE, sumW, dfSum, openLeft, boxAsk } from './cash.js';
@@ -34,6 +34,7 @@ function routeKm(id) {
   return s * roadK();
 }
 VIEWS.tashrif = {
+  need: 'visits orders locs',
   html() {
     const f = S.f.v, field = D.staff.filter(s => s.role === 'agent' || s.role === 'driver');
     const vs = D.visits.filter(v => (!f.st || v.staff_id === f.st) && (!f.q || (f.q === 'ok' ? v.verified : !v.verified))), kv = D.visits.filter(v => !f.st || v.staff_id === f.st);
@@ -66,6 +67,7 @@ VIEWS.tashrif = {
 
 /* staff */
 VIEWS.xodim = {
+  need: 'locs alog',
   html() {
     const last = new Map(); for (const l of D.locs) last.set(l.staff_id, l);
     return `<div class="vh"><h1>Xodimlar</h1><button class="btn pri" data-a="sNew">+ Xodim qo'shish</button></div>
@@ -78,7 +80,7 @@ VIEWS.xodim = {
   },
 };
 function staffSheet(id) {
-  if (id && !ready(() => staffSheet(id), ['staff'])) return;
+  if (id && !ready(() => staffSheet(id), ['staff'], [], null, ['alog'])) return;
   const s = id ? M.staff.get(id) : null, roles = S.role === 'rahbar' ? ['operator', 'supervisor', 'agent', 'driver'] : ['supervisor', 'agent', 'driver'];
   const svs = D.staff.filter(x => x.role === 'supervisor' && (x.active || x.id === s?.supervisor_id));
   const canEdit = !s ? true : S.role === 'rahbar' ? (s.role !== 'rahbar' || s.id === S.me.id) : roles.includes(s.role);
@@ -101,7 +103,7 @@ function staffSheet(id) {
 const archLine = id => { const r = M.alog?.get(id);
   return r && r.action === 'archive' ? `${dFull(tkDay(r.at))} · ${r.reason}${r.note ? ` (${r.note})` : ''}${r.actor ? ` · ${sName(r.actor)}` : ''}` : "sababi yozilmagan (oldin o'chirilgan)"; };
 function archSheet(kind, id) {
-  if (!ready(() => archSheet(kind, id), [], kind === 'staff' ? ['orders', 'rets', 'cash', 'iss'] : ['debts'])) return;   // what stands in the way is told by these
+  if (!ready(() => archSheet(kind, id), [], kind === 'staff' ? ['orders', 'rets', 'cash', 'iss'] : ['debts'], null, ['reasons'])) return;   // what stands in the way is told by these
   const st = kind === 'staff', x = st ? M.staff.get(id) : M.clients.get(id); if (!x) return;
   const w = [], shops = st ? D.clients.filter(c => c.active !== false && !c.merged_into && (c.agent_id === id || c.agent2_id === id || c.driver_id === id)).length : 0;
   if (!st && debtOf(id) > 0.5) w.push(`<p class="note" style="margin:0">Qarzi bor: <b>${fm(debtOf(id))}</b> so'm. Qarz o'chmaydi — «Qarzdor do'konlar»da qoladi, to'lovni olish mumkin.</p>`);
@@ -150,6 +152,7 @@ const TST = { open: 'Bajarilmagan', done: 'Bajarildi', cancelled: 'Bekor qilinga
 const taskShop = t => t.client_id ? (M.clients.get(t.client_id) || D.tshops.get(t.id) || null) : null;
 const overdue = t => t.status === 'open' && t.due && t.due < today();
 VIEWS.vazifa = {
+  need: { office: 'tasks', agent: 'tasks kpi sal', driver: 'tasks kpi sal' },
   html() {
     if (!isBoss()) return myTasksHtml();
     const f = S.f.t, l = D.tasks.filter(t => (!f.st || t.status === f.st) && (!f.who || t.staff_id === f.who));
@@ -202,7 +205,9 @@ async function taskSave(id, btn) {
   await busy(btn, () => write(id ? 'taskfix' : 'task', { ...(id ? { id, old: S.was } : {}), c: who, p: row }, async (x, y, was) => { closeSheet(); if (!id || !was) toast(id ? 'Saqlandi' : `Vazifa berildi: ${sName(who)}`); await saved('tasks', 'kpi'); render(); }));
 }
 function taskDoneSheet(id) {
+  if (!ready(() => taskDoneSheet(id), [], [], null, ['tasks'])) return;
   const t = D.tasks.find(x => x.id === id);   // (the page may show as open what is not any more)
+  if (t?.status === 'done' && wOpen('taskdone', id)) { render(); return wCheck(true); }   // it is his own press whose answer was lost: said so, and not that somebody has changed it
   if (t?.status !== 'open') { render(); return toast(`Vazifa shu orada o'zgargan: ${t ? TST[t.status].toLowerCase() : "ro'yxatda yo'q"}. Ro'yxat yangilandi.`, 1); }
   openSheet(`${shHead(t.title)}<div class="sh-b"><label class="fld"><span>Natija (ixtiyoriy)</span><input id="td_note" placeholder="Masalan: 500 000 so'm undirildi"></label></div>
     <div class="sh-f"><span class="tot"></span><button class="btn" data-a="close">Bekor</button><button class="btn pri" data-a="tDoneSave" data-id="${esc(id)}">Bajarildi</button></div>`); S.was = t;
@@ -210,6 +215,7 @@ function taskDoneSheet(id) {
 
 /* ---------- staff results (KPI) ---------- */
 VIEWS.kpi = {
+  need: 'kpi',
   html() {
     const m = S.month, K = new Map(D.kpi.map(r => [r.staff_id, r]));
     const sv = S.role === 'supervisor', ags = D.staff.filter(s => s.role === 'agent' && (!sv || s.supervisor_id === S.me.id) && (s.active || +K.get(s.id)?.n)), drs = D.staff.filter(s => s.role === 'driver' && (s.active || +K.get(s.id)?.n));
@@ -230,6 +236,7 @@ VIEWS.kpi = {
 /* ---------- salary (the owner) ---------- */
 const ruleOf = (sid, m = S.month) => D.srules.find(r => r.staff_id === sid && r.month <= m) || null; // D.srules is newest first
 VIEWS.ishhaqi = {
+  need: 'sal',
   html() {
     // the salary of this month has not come: «—», not nought
     const m = S.month, kn = MO.sal === m, f = x => kn ? fm(x) : '—', R = new Map(D.sal.map(r => [r.staff_id, r])), z = { base: 0, by_pct: 0, by_orders: 0, bonus: 0, adj: 0, total: 0, paid: 0, sales: 0, n: 0, pct: 0, per_order: 0 };
@@ -334,7 +341,7 @@ writes({
   salpay: { t: "Ish haqi to'lovi", tbl: 'expenses', lists: ['sal', 'exps', 'boxrep', 'rep'], txt: x => `${sName(x.staff_id)}, ${wSum(x.amount)}`, see: x => seeE(x), open: goSal, fix: "Kassa xarajatlarida uni o'chirib, to'g'risini yozing." },
 });
 buttons({
-  photo(id) { const v = D.visits.find(x => x.id === id); if (!v) return; openSheet(`${shHead(cName(v.client_id))}<div class="sh-b"><img class="bigimg" data-ph="${esc(v.photo)}" alt="Tashrif rasmi"><p>${esc(sName(v.staff_id))} · ${tm(v.at)} · ${esc(v.result || '')}</p>${vBadge(v)}${v.lat ? `<p><a href="${esc(ymap([v.lat, v.lng]))}" target="_blank" rel="noopener">Rasm olingan joy (Yandex)</a></p>` : ''}</div>`); fillPhotos(); },
+  photo: function open(id) { if (!ready(() => open(id), [], [], null, ['visits'])) return; const v = D.visits.find(x => x.id === id); if (!v) return; openSheet(`${shHead(cName(v.client_id))}<div class="sh-b"><img class="bigimg" data-ph="${esc(v.photo)}" alt="Tashrif rasmi"><p>${esc(sName(v.staff_id))} · ${tm(v.at)} · ${esc(v.result || '')}</p>${vBadge(v)}${v.lat ? `<p><a href="${esc(ymap([v.lat, v.lng]))}" target="_blank" rel="noopener">Rasm olingan joy (Yandex)</a></p>` : ''}</div>`); fillPhotos(); },
   vq(id) { S.f.v.q = id; render(); },
   vSt(id) { S.f.v.st = id; S.view = 'tashrif'; history.replaceState(null, '', '#tashrif'); render(); },
   async vToday() { S.f.v.date = today(); await load('visits', 'locs'); render(); },
@@ -392,7 +399,7 @@ loaders({
   tasks: async () => {
     try {
       const sel = () => sb.from('tasks').select('*');
-      const [open, rest] = await Promise.all([all(() => sel().eq('status', 'open').order('due').order('created_at')),
+      const [open, rest] = await Promise.all([all(() => sel().eq('status', 'open').order('due').order('created_at').order('id')),
         q(sel().neq('status', 'open').gte('done_at', addDays(today(), -60) + 'T00:00:00').order('done_at', { ascending: false }).limit(300))]);
       const ts = isBoss() ? null : new Map((await q(sb.rpc('task_shops'))).map(r => [r.task_id, r]));
       D.tasks = [...open, ...rest]; if (ts) D.tshops = ts; HAS.task = true;
@@ -425,7 +432,7 @@ loaders({
       if (!no) throw e; D.srules = []; MO.sal = m; HAS.sal = false;
     }
   },
-  visits: async () => { D.visits = await all(() => sb.from('visits').select('*').eq('date', S.f.v.date).order('at', { ascending: false })); },
+  visits: async () => { D.visits = await all(() => sb.from('visits').select('*').eq('date', S.f.v.date).order('at', { ascending: false }).order('id')); },
 });
 typing({
   '#t_cq': t => { // a task's shop: pick from the shops whose name or address match

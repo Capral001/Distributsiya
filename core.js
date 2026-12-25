@@ -1,8 +1,8 @@
 import CFG from './config.js';
-import { $, $$, esc, fm, fmi, amt, setSkew, today, addDays, dayRange, opts, RL, DIST, DEPOT, monthName, DEV, S, D, HAS, VER, M, VIEWS, A, LOAD, WRITE, READS, LATER, STAY, buttons, changing, tkNow, tkHm, tkDay, dFull } from './base.js';
+import { $, $$, esc, fm, fmi, amt, setSkew, today, addDays, dayRange, opts, RL, DIST, DEPOT, monthName, DEV, S, D, DV, LOOK, clean, HAS, VER, M, VIEWS, A, LOAD, WRITE, READS, LATER, STAY, buttons, changing, tkNow, tkHm, tkDay, dFull } from './base.js';
 import { setRange } from './orders.js';
 import { wkHold, yqGps } from './routes.js';
-import { issWait, PING } from './cash.js';
+import { issWait, PING, fixWant } from './cash.js';
 import { hTabs } from './reports.js';
 import { watchTick, tgLive } from './settings.js';
 
@@ -14,9 +14,12 @@ const NAV = {
   // a supervisor watches their agents: their orders and shops, their figures, and gives them permissions
   supervisor: [['buyurtma', 'Buyurtmalar'], ['mijoz', 'Mijozlar'], ['hafta', 'Haftalik reja'], ['kpi', 'KPI'], ['narx', 'Narx siyosati'], ['aksiya', 'Ruxsatlar']],
 };
-// screens that need a database update: shown once its tables have loaded
+// screens that need a database update: shown unless the base has answered that it has no such tables
 const NEED = { vazifa: 'task', kpi: 'kpi', ishhaqi: 'sal', hisobot: 'rep6', farq: 'iss', jihoz: 'eq', aksiya: 'promo', nazorat: 'watch', hafta: 'wk', narx: 'opt' };
-const navOf = r => (NAV[r] || []).filter(([k]) => !NEED[k] || HAS[NEED[k]]);
+const navOf = r => (NAV[r] || []).filter(([k]) => !NEED[k] || HAS[NEED[k]] !== false);
+// what each role has of them before the base has answered: a list is read when a page needs it, and the page does not wait to learn whether the list exists
+const has0 = r => { const o = r === 'rahbar' || r === 'operator', s = o || r === 'supervisor', d = o || r === 'driver', m = {};
+  for (const [l, v] of [['ref ret opt promo chain eq task shop short', true], ['box far iss sup rep6 alog', o], ['kpi wk', s], ['qb col', d], ['pin', r !== 'agent'], ['aging rreq', r !== 'driver'], ['sal watch', r === 'rahbar']]) for (const k of l.split(' ')) m[k] = v; return m; };
 /* ---------- the lock: only the common protection writes to the database (task № 2а of the CTO) ----------
    REAL, the client of the database, lives in this file alone and is given to nobody. What the sections import as sb only reads: tables
    (select), the functions of READS, live updates, sign-in and sign-out, photos to look at. Everything else it refuses before anything
@@ -114,6 +117,9 @@ const terrNames = (keep = '') => { const l = D.terr.filter(t => t.active).map(t 
 // the price a shop pays: its price type's price if set, else the product's own price
 const ptOf = c => c?.price_type_id ? D.ptypes.find(t => t.id === c.price_type_id && t.active) : null;
 const priceOf = (pid, cid) => { const t = ptOf(M.clients.get(cid)), v = t ? D.pp.get(t.id + '|' + pid) : undefined; return v ?? +(M.products.get(pid)?.price || 0); };
+// is the price of the lists to be believed: the goods, the shop and its price type are there. The lists of a man taken off the work come empty, and a price
+// worked out of them would be 0 or the usual one instead of the shop's own: an open window keeps what stands in it
+const priceSure = (pid, cid) => { const c = M.clients.get(cid); return M.products.has(pid) && (!cid || !!c && (!c.price_type_id || D.ptypes.some(t => t.id === c.price_type_id))); };
 // the wholesale price (stage 27, the owner's word of 20.12.2026): a product's own, for a shop whose price for it is higher;
 // allowed when the line reaches the shop's own threshold for the product, else the product's (the server works it out
 // the same way and checks it)
@@ -234,6 +240,7 @@ const wAnswer = p => { let t; return Promise.race([Promise.resolve(p).then(r => 
 // what the base has under this number: { row } — null when it is surely not there; { hid } — it may be there, but this person
 // is not shown it: 'me' — dismissed or with another role, 'row' — the record may be somebody else's now, 'in' — it is there, and mine; { lost } — it could not be asked
 const wTbl = (K, c) => typeof K.tbl === 'function' ? K.tbl(c) : K.tbl;
+const wOpen = (k, id) => wMine(e => e.k === k && !e.no && (!id || wId(WRITE[k], e) === id)).length > 0;   // was sent by this person, and what became of it is not known yet
 const wId = (K, e) => K.step ? e.id.slice(e.id.indexOf(':') + 1) : e.id;   // an action keeps its kind before the number: one record may have several of them
 // sent by dist-v38 under a number the base did not keep then (guess; to be taken away in the next version): one just like what was sent (by its print), written by me since then
 const wAlike = (K, e) => sb.from(K.tbl).select('*').eq('created_by', S.me.id).gte('created_at', new Date(e.t - 6e4).toISOString()).order('created_at').limit(50).then(r => r.error ? r : { data: r.data.find(x => wSame(K, e.h, x)) || null });
@@ -374,7 +381,7 @@ async function wDone(K, kind, a, w, done, row, was) {
   wEnd(K, a, w); if (was) okKeep(K, kind, a, row, wSig(K, w.p)); if (S.wr?.[kind] === a) delete S.wr[kind]; wNote('');
   if (K.step) {
     if (was) toast(await sDid(K, a, row), 0, 7e3); else if (w.ok) toast(typeof w.ok === 'function' ? w.ok(row) : w.ok);
-    if (done) await done(w.id, row, !!was); else { if (a.win) closeSheet(); if ((K.doc || K.kept) && HAS.watch) load('watch').catch(() => { }); await saved(...K.lists); render(); }
+    if (done) await done(w.id, row, !!was); else { if (a.win) closeSheet(); if ((K.doc || K.kept) && HAS.watch) renew('watch'); await saved(...K.lists); render(); }
     return true;
   }
   if (was && !K.quiet) toast(`${wName(K, a, row)}: bazaga yozilgan ekan, ${wWhen(wAt(K, row, a))}. Ikkinchi marta yozilmadi.`, 0, 7e3);
@@ -442,7 +449,7 @@ async function write(kind, w, done) {
     if (wVague(K, a, w.p, r.row)) had = r.row; else if (f === 'mine') ed = K.redo?.(w, r.row); if (f !== 'no' && !ed && !had) return differs(r.row);
   }
   // the same one is written today already (rule 8): asked once for what is typed now
-  const x2 = !other && !ed && !had && !w.id && S.wyes?.[kind] !== now && K.twin?.(w);
+  const x2 = !other && !ed && !had && !w.id && S.wyes?.[kind] !== now && K.twin && guard(`${kind} (twin)`, () => K.twin(w));
   if (x2 && !(await wTwo(K, x2, c))) { toast('Yozilmadi: avvalgisi bazada turibdi.', 0, 6e3); return false; }
   if (x2 || other) S.wyes = { ...S.wyes, [kind]: now };
   if (w.prep && (await lend(['upload photos'], k => w.prep(a.id, k))) === false) return false;
@@ -533,6 +540,11 @@ function wPlan() { clearTimeout(WR.t); WR.t = setTimeout(wCheck, WR.next); WR.ne
 // the internet is back, the app was opened or came to the front, or some time went by: did it arrive? Only reads and tells: there is no way from here to a writing
 // (two windows of the program have one memory: a fate is settled by one of them at a time, so that the shop is told once — and each window says itself
 // what it has promised, though the other one has settled it already. a.x — this window does not know yet, a.no — it has said «not there»)
+// what was sent is named by the lists (the box, the factory, the number of the order), and the page on screen may be one that has none of them: they are read first
+async function wNamed(K, e, row) {
+  const was = LOOK.on, l = LOOK.on = new Set(); try { wName(K, e); if (row) { wName(K, e, row); K.see?.(row); } } catch (x) { } finally { LOOK.on = was; }
+  const no = [...l].filter(k => LOAD[k] && isOld(k)); if (no.length) await take(no, 3e3);
+}
 const wLock = f => navigator.locks?.request ? navigator.locks.request(WKEY, f) : f();
 async function wCheck(now) {
   clearTimeout(WR.t); WR.t = null; if (now) WR.next = 3e3;
@@ -545,7 +557,7 @@ async function wCheck(now) {
       if (S.win?.size || WR.run.has(e.id) || !e.x && !e.no && wNow() - e.t < wMs() + 5e3) { left = true; continue; }   // it is being sent right now
       let r, a, f;
       const go = await wLock(async () => {
-        r = await wLook(K, e, win()?.w); if (ep !== NET.ep) return 'end'; if (r.lost) return 'lost'; if (S.win?.size || WR.run.has(e.id)) return 'later';
+        r = await wLook(K, e, win()?.w); if (ep !== NET.ep) return 'end'; if (r.lost) return 'lost'; await wNamed(K, e, r.row); if (ep !== NET.ep) return 'end'; if (S.win?.size || WR.run.has(e.id)) return 'later';
         a = win(); if (!wGet(e.id) && !a) return 'next';   // the person was quicker, or the other window
         // (it, or the earlier one whose number it has taken: the base tells when it is sent again)
         if (r.hid === 'in' && a?.lent && a.lent.h !== a.h) return 'next';
@@ -598,8 +610,24 @@ function ask(t, why, words) {
 }
 
 // S.was: the row as the window that is open shows it (what was changed since is not written over); S.made: which steps of a writing in several steps it has done
-function openSheet(html) { S.wr = S.wyes = S.was = S.made = null; sbox.innerHTML = html; sheet.hidden = false; document.body.classList.add('lock'); }
-function closeSheet() { const f = S.onClose; S.onClose = null; f?.(); S.win = S.wr = S.wyes = S.was = S.made = null; sheet.hidden = true; sbox.innerHTML = ''; document.body.classList.remove('lock'); }
+// S.need: the lists this window was opened by (ready): while it is open they are read at once, and those of the page wait till it is closed
+function openSheet(html) { S.wr = S.wyes = S.was = S.made = null; S.need = S.next || (sheet.hidden ? [] : S.need) || []; S.next = null; sbox.innerHTML = html; sheet.hidden = false; document.body.classList.add('lock'); readSoon(); }
+function closeSheet() { const f = S.onClose; S.onClose = null; f?.(); S.win = S.wr = S.wyes = S.was = S.made = S.need = null; const was = !sheet.hidden; sheet.hidden = true; sbox.innerHTML = ''; document.body.classList.remove('lock'); if (was) setTimeout(pageAgain, 100); }
+/* the base said «… hozirgina o'zgardi»: the number in the open window is another one now. ks are read again whatever live updates do (they may be silent: the window opened
+   again would show the old number until the page is left), and f draws the window anew: what is typed stays, and so does what this window has sent.
+   was — what the window shows, val — what the lists say. Gives the new number; none — it was not read, or the person is in another window: the base's own words say how much */
+async function afresh(ks, was, val, f) {
+  const box = sbox.firstChild; await readIn(ks); const now = val();
+  if (now == null || now === was || sbox.firstChild !== box || sheet.hidden) return null;
+  redraw(f); return { was, now };
+}
+function redraw(f) {
+  const l = $$('input, select, textarea', sbox).filter(i => i.id).map(i => [i.id, i.value]), wr = S.wr;
+  S.anew = true; try { f(); } finally { S.anew = false; }
+  if (!sheet.hidden) { S.wr = wr; for (const [id, v] of l) { const i = document.getElementById(id); if (i) i.value = v; } }
+}
+// what the page under a window has been waiting with
+const pageAgain = () => { if (!sheet.hidden || !NET.on) return; if (S.late) liveRender(); readNow(); };
 // closed by hand: not while it is saving (closed then, it could be written again in a new window)
 const tryClose = () => S.win?.size ? toast("Saqlanmoqda, kuting…", 1) : closeSheet();
 sheet.addEventListener('click', e => { if (e.target === sheet) tryClose(); });
@@ -743,10 +771,12 @@ function fileSheet(blob, name) {
 
 /* ---------- what has come and what has not (the audit's SD-01 and SD-02) ---------- */
 // ok, bad: the number of the last reading of a list that came and of one that did not (a later reading decides);
-// run: the reading on its way and when it began; on: a page is on screen (not the login or «could not load»)
+// run: the reading on its way — n, when it began (at), for which month or day (sub); on: a page is on screen (not the login or «could not load»)
 // due: written since — only a reading that began later knows it;
 // at: the number of the reading each money or shop list on screen is of; lo: those begun before this login; err: what went wrong
-const NET = { on: false, ep: 0, n: 0, lo: 0, at: new Map(), err: new Map(), due: new Map(), ok: new Map(), bad: new Map(), run: new Map(), t: null, ms: 15e3, busy: false };
+// par: the month or the day a list was read for; when: the time it came; beg: when it was last asked for; slow: asked for more than 10 seconds ago, and no answer yet;
+// up: the lists a page was opened without waiting for; live: when the latest reading that was answered began
+const NET = { on: false, ep: 0, n: 0, lo: 0, at: new Map(), err: new Map(), due: new Map(), ok: new Map(), bad: new Map(), run: new Map(), par: new Map(), when: new Map(), beg: new Map(), slow: new Set(), up: new Set(), live: 0, t: null, ms: 15e3, busy: false };
 // a slow answer that began earlier never covers a newer one (a payment just counted would go off the debt again, and be
 // written twice), nor the lists of whoever has logged in since. n: NET.n when the loader began
 const newer = (k, n) => n > NET.lo && n >= (NET.at.get(k) || 0) && !!NET.at.set(k, n);
@@ -761,28 +791,152 @@ const NETN = { staff: 'xodimlar', products: 'mahsulotlar', clients: "do'konlar",
 const netNames = l => { const n = [...new Set(l.map(k => NETN[k]).filter(Boolean))]; return n.slice(0, 2).join(', ') + (n.length > 2 ? ` va yana ${n.length - 2} ta` : ''); };
 // the lists the app opens and works without, as before their database update: the person is told, nothing stops
 const SOFT = new Set(['ref', 'opt', 'reasons', 'rets', 'rreq', 'rpend', 'racc', 'rstock', 'cols', 'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'hrep', 'fixes', 'short']);
+/* ---------- the map: a page and a window read only what they show (task № С1, part 2) ----------
+   Something is written: every open program hears of it and only MARKS the lists of that record (NET.due). A marked list is read if somebody looks at it now: the page on
+   the screen (VIEWS.x.need, beside the page itself), the window that is open (what it gave to ready), or the store for a place without a connection (SPARE). The others stay
+   marked and are read when their page or window is opened. A page or a window that looks at a list it has not named is found by guard() */
+const BASE = ['staff', 'products', 'clients', 'settings', 'closed'], TOLD = ['iss', 'rreq'];   // TOLD: the numbers in the office's menu
+// an agent and a driver work where there is no connection: what their windows need is kept fresh whatever page is open
+const SPARE = { agent: 'orders debts ref opt promo reasons visits rreq rets tasks tg'.split(' '), supervisor: 'orders debts ref opt promo reasons visits rreq rets'.split(' '), driver: 'orders debts ref opt promo reasons visits cash hands pays tasks tg'.split(' ') };
+// the heavy ones are the sums of the day: on a page not oftener than once in half a minute
+const HEAVY = new Set(['rep', 'kpi', 'sal', 'stock', 'aging', 'boxrep', 'pnl', 'hrep', 'sup']);
+const words = s => (s || '').split(' ').filter(Boolean);
+// what the server adds up, and the lists of the records it adds up: one of these is written — the sum is marked with it, whether another program has written it (subscribe) or this one (saved).
+// hrep: every figure of «Hisobotlar» and «Narx siyosati», and what the promotions gave: a record left out here is a report of ten minutes ago, on the page and in its file
+// (nobody tells of a new cost, of the settings and of the GPS points written elsewhere: the base sends no event of them)
+const SUMS = Object.entries({ hrep: 'orders debts pays exps rets racc receipts spays sup woffs counts short cols visits promo costs products clients staff opt settings',
+  rep: 'orders pays exps rets racc receipts woffs counts costs', pnl: 'orders exps rets racc receipts woffs counts costs', aging: 'orders debts pays rets' }).map(([k, l]) => [k, words(l)]);
+const withSums = l => [...new Set([...l, ...SUMS.filter(([, of]) => of.some(k => l.includes(k))).map(([k]) => k)])];
+// need: the lists in one line, or a line for each role ({ office, supervisor, agent, driver }), or a function that gives either
+const needOf = (v, k = 'need') => { let x = VIEWS[v]?.[k]; if (typeof x === 'function') x = x(); if (x && typeof x === 'object') x = x[S.role] ?? x[isBoss() ? 'office' : S.role]; return words(x); };
+const MORE = {};   // what a page has looked at beside its map (guard): read with it from then on
+const ownNeed = () => [...new Set([...BASE, ...needOf(S.view), ...(MORE[S.view] || [])])];
+const pageNeed = () => S.role && S.view ? [...new Set([...ownNeed(), ...(isBoss() ? TOLD : [])])] : [];
+const spare = () => SPARE[S.role] || [];
+const wants = k => pageNeed().includes(k) || !!S.need?.includes(k) || spare().includes(k) || k === 'ping' && PING.size > 0;
+const mark = l => { for (const k of l) NET.due.set(k, NET.n); };
+// a list of a month or of a day: another one is chosen on the screen — what is here is not that
+const MONTHLY = () => S.month, PAR = { exps: MONTHLY, moves: MONTHLY, boxrep: MONTHLY, pnl: MONTHLY, rep: MONTHLY, plan: MONTHLY, kpi: MONTHLY, sal: MONTHLY, pays: () => isBoss() ? S.month : today(), hands: () => isBoss() ? S.month : '',
+  rets: () => isBoss() ? S.f.q.m : '', visits: () => S.f.v.date, locs: () => S.f.v.date, orders: () => isBoss() || S.role === 'supervisor' ? `${S.f.o.from} ${S.f.o.to}` : S.role === 'agent' ? S.f.a.date : '', fixes: () => fixWant()?.join() };
+const par = k => PAR[k]?.();
+const oldL = k => NET.bad.has(k) || (NET.ok.get(k) || 0) <= (NET.due.get(k) ?? 0) || NET.par.get(k) !== par(k);
+const isOld = k => { const o = oldL(k); if (!o) LOOK.knew.add(k); return o; };   // (asked and fresh: the guard knows that a button may look at it)
+// is it fresh? One answer for a window (ready), for a file (forFile) and for a button (freshen): the list is not marked. While live updates are silent nobody would have told: what was
+// read more than 15 seconds ago (ms) is marked here, and so it is read again
+const mute = () => LIVE.bad.size > 0 || navigator.onLine === false;
+const oldOf = (keys, ms = 15e3) => { if (NET.on && mute()) mark(keys.filter(k => Date.now() - (NET.when.get(k) || 0) > ms && !coming(k))); return keys.filter(isOld); };
+// it is on its way already, and began after the last mark. One that hangs is not waited for longer than a minute and a half: a second one beside it only makes a busy server
+// busier. The server answers what was asked later than that one: it is not busy, the answer was lost on the way — half a minute
+const HANG = 9e4, hang = r => NET.live > r.at + 2e3 ? 3e4 : HANG, coming = k => { const r = NET.run.get(k); return !!r && r.n > (NET.due.get(k) ?? 0) && r.sub === par(k) && Date.now() - r.at < hang(r); };
 // one list read once; gives back its error (never thrown) or null
 function readOne(k) {
-  const n = ++NET.n, ep = NET.ep; NET.run.set(k, [n, Date.now()]);
-  const end = f => { if (ep !== NET.ep) return; if (NET.run.get(k)?.[0] === n) NET.run.delete(k); f(); netBar(); };
-  return LOAD[k]().then(() => { end(() => { if (n > (NET.ok.get(k) || 0)) NET.ok.set(k, n); if ((NET.bad.get(k) || 0) <= n) NET.bad.delete(k); }); return null; },
+  const n = ++NET.n, ep = NET.ep, r = { n, at: Date.now(), sub: par(k) }; NET.run.set(k, r); NET.beg.set(k, r.at);
+  const end = f => { if (ep !== NET.ep) return; if (NET.run.get(k) === r) { NET.run.delete(k); NET.slow.delete(k); } f(); netBar(); };
+  return r.p = LOAD[k]().then(() => { end(() => { NET.live = Math.max(NET.live, r.at); if (n > (NET.ok.get(k) || 0)) { NET.ok.set(k, n); NET.par.set(k, r.sub); NET.when.set(k, Date.now()); } if ((NET.bad.get(k) || 0) <= n) NET.bad.delete(k); }); return null; },
     e => { console.warn(k, e); const t = errText(e), nt = /^Internet aloqasi/.test(t), was = NET.bad.has(k); if (ep === NET.ep) NET.err.set(k, nt ? '' : t);
       end(() => { if (n > (NET.ok.get(k) || 0)) NET.bad.set(k, Math.max(n, NET.bad.get(k) || 0)); }); if (SOFT.has(k) && !nt && !was) logErr(e, 'yuklash: ' + k); return e; });
 }
-async function load(...keys) { await Promise.all(keys.map(k => readOne(k).then(e => { if (e && !SOFT.has(k)) throw e; }))); }
+// one reading of a list at a time: who asks meanwhile gets the same answer. It began before the last mark — one more follows it, one for all who wait
+function read(k) {
+  const r = NET.run.get(k), left = r ? r.at + hang(r) - Date.now() : 0; if (!r || left <= 0 || r.sub !== par(k)) return readOne(k);
+  if (coming(k)) return r.p; const ep = NET.ep; let t;
+  return r.next = r.next || Promise.race([r.p, new Promise(f => { t = setTimeout(f, left); })]).then(() => { clearTimeout(t); return ep !== NET.ep ? null : isOld(k) ? read(k) : null; });
+}
+// read again, whatever is known already. (load: a list the program cannot stand without throws its error; readIn: 10 seconds of patience)
+async function load(...keys) { mark(keys); for (const k of keys) LOOK.knew.add(k); await Promise.all(keys.map(k => read(k).then(e => { if (e && !SOFT.has(k)) throw e; }))); }
+function readIn(keys, ms) { mark(keys); return take(keys, ms); }
+// marked, and read now if anybody looks at them
+function renew(...keys) { mark(keys); return take(keys.filter(wants), 1e4, came); }
 // read with 10 seconds of patience: a list that has not come by then counts as not loaded (its reading goes on, and the
-// page is drawn when it comes). Gives back the lists that are missing
-async function readIn(keys, ms = 1e4) {
-  const all = Promise.all(keys.map(readOne)); let t;
+// page is drawn when it comes). Gives back the lists that are missing. each: called as each of them comes
+async function take(keys, ms = 1e4, each = null) {
+  keys = [...new Set(keys)]; for (const k of keys) LOOK.knew.add(k); const all = Promise.all(keys.map(k => read(k).then(e => { each?.(k, e); return e; }))); let t;
   const late = await Promise.race([all.then(() => false), new Promise(r => { t = setTimeout(() => r(true), ms); })]); clearTimeout(t);
-  if (late) { for (const k of keys) { const r = NET.run.get(k); if (r) { NET.bad.set(k, Math.max(NET.bad.get(k) || 0, r[0])); NET.err.set(k, ''); } } netBar(); all.then(netDraw); }
+  if (late) { for (const k of keys) { const r = NET.run.get(k); if (r) { NET.bad.set(k, Math.max(NET.bad.get(k) || 0, r.n)); NET.err.set(k, ''); if (navigator.onLine !== false) NET.slow.add(k); } } netBar(); if (S.blank) drawSoon(); all.then(netDraw); }
   return keys.filter(k => NET.bad.has(k));
 }
+// a button that opens no window looks at these: what is not fresh is read first. Gives back what has not come
+function freshen(...keys) { return take(oldOf(keys)); }
+// a file is made of these: they are read first if they are not fresh, and without them there is no file (a debt that has not come would stand in it as nought)
+const noFile = t => new Error(`Ro'yxat yuklanmadi: ${t}. Fayl noto'g'ri bo'lib qolmasligi uchun tayyorlanmadi: birozdan keyin yana bosing.`);
+async function forFile(...keys) { const m = await freshen(...keys); if (m.length) throw noFile(netNames(m)); }
+/* ---------- who reads what is marked, and when ----------
+   Every program hears of a writing in the same second: they do not all ask at once. a, b: the first event sets the time of the reading, somewhere between them (ms), and the
+   later ones do not put it off; drv: b of a driver, who waits for his order; h: the heavy ones; far: b after a broken line and at midnight; d: what comes together is drawn
+   once; turn: how long a page that is opened waits for its marked lists; own: the lists of the window that is open. (S.dev.tempo: the tests have no time to wait) */
+const TEMPO = { a: 300, b: 2800, drv: 1000, h: 3e4, far: 8e3, d: 150, turn: 400, own: 2e3, spare: 400 }, tempo = () => S.dev.tempo ? { ...TEMPO, ...S.dev.tempo } : TEMPO;
+const SOON = { o: null, h: null, w: null, d: null, wAt: 0 };
+// marked and looked at now. (One that did not come is asked for again by netRetry; here — only if it was marked since)
+const toRead = () => { const l = sheet.hidden ? [...pageNeed(), ...spare().filter(k => NET.ok.has(k))] : [...BASE, ...(S.need || [])]; return [...new Set([...l, ...(PING.size && (sheet.hidden || l.includes('debts')) ? ['ping'] : [])])].filter(k => isOld(k) && !coming(k) && !(NET.bad.get(k) > (NET.due.get(k) ?? 0))); };
+function readSoon(far) {
+  if (!NET.on || document.hidden) return; const T = tempo(), l = toRead(), now = Date.now(); if (!l.length) return;
+  const at = (g, ms) => { if (!SOON[g]) SOON[g] = setTimeout(() => { SOON[g] = null; fire(g); }, ms); };
+  if (!sheet.hidden) return at('w', Math.max(T.d, SOON.wAt + T.own - now));
+  const hv = l.filter(k => HEAVY.has(k)), wait = T.a + Math.random() * Math.max(0, (S.role === 'driver' ? T.drv : far ? T.far : T.b) - T.a);
+  if (hv.length < l.length) at('o', wait);
+  if (hv.length) at('h', Math.max(wait, Math.max(...hv.map(k => NET.beg.get(k) || 0)) + T.h - now));
+}
+function fire(g) {
+  if (!NET.on || document.hidden || sheet.hidden === (g === 'w')) return; const l = toRead().filter(k => g === 'w' || HEAVY.has(k) === (g === 'h'));
+  if (g === 'w') SOON.wAt = Date.now(); if (l.length) take(l, 1e4, came);
+}
+// at once: the person has come back to the page (the heavy ones too, if now), or has closed a window
+function readNow(now) { if (now) { clearTimeout(SOON.h); SOON.h = null; } clearTimeout(SOON.o); SOON.o = null; fire('o'); if (now) fire('h'); else readSoon(); }
+// a list has come: it is drawn at once, without waiting for the slowest of them; what comes together is drawn together
+function came(k) { NET.up.delete(k); if (S.turning || !NET.on) return; if (!sheet.hidden) { S.late = true; return; } if (ownNeed().includes(k) || k === 'ping') drawSoon(); else if (TOLD.includes(k) && isBoss()) menuRender(); }
+function drawSoon() { if (!SOON.d) SOON.d = setTimeout(() => { SOON.d = null; liveRender(); }, tempo().d); }
+// a page is opened. Everything is fresh — drawn at once; something is marked — waited for a moment, then drawn as it was, and the bar under the header says what is on its way
+function openPage() {
+  S.turn = NET.n; S.shown = S.view; mark(needOf(S.view, 'anew')); const l = pageNeed().filter(isOld); if (navigator.onLine !== false) oldOf(ownNeed(), 6e4);   // (live updates are silent: what is older than a minute is read once more, after the usual pause. There is no clock for it: the server may be the busy one)
+  if (!l.length) return render();
+  const my = S.turning = {}; menuRender(); main.inert = true;   // (the page before is still there: not to be pressed any more)
+  const show = () => { clearTimeout(t); if (S.turning !== my) return; NET.up = new Set(l.filter(k => isOld(k) && NET.ok.has(k))); render(); }, t = setTimeout(show, tempo().turn);
+  take(l, 1e4, came).then(show);
+}
+// the program is in front of the person again: what was marked meanwhile is read at once, a driver's orders first
+async function cameBack() {
+  if (!NET.on || document.hidden) return; if (!sheet.hidden) return fire('w');
+  const l = toRead(), one = S.role === 'driver' ? l.filter(k => ['orders', 'clients', 'debts', 'pins'].includes(k)) : []; if (!l.length) return store();
+  setTimeout(() => { NET.up = new Set(l.filter(k => isOld(k) && NET.ok.has(k))); netBar(); }, tempo().turn); if (one.length) await take(one, 1e4, came); await take(l.filter(k => !one.includes(k)), 1e4, came); store();
+}
+// after the first page: the store, quietly, one list after another
+let storing = null;   // for whom: somebody else has signed in — his own store is read
+async function store() {
+  const ep = NET.ep; if (storing === ep) return; storing = ep;
+  try { for (const k of spare()) { if (NET.ok.has(k) || NET.bad.has(k)) continue; await new Promise(r => setTimeout(r, tempo().spare * (0.5 + Math.random()))); if (ep !== NET.ep || document.hidden) return; if (!NET.ok.has(k)) await take([k], 1e4, came); } }
+  finally { if (storing === ep) storing = null; }
+}
+// (a telephone in a pocket stops the program's clock: more than a minute is missing — nobody knows what was not heard, everything is marked)
+let beatAt = Date.now();
+function beat() { const now = Date.now(), slept = now - beatAt > 75e3; beatAt = now; if (slept) { for (const r of NET.run.values()) r.at = 0; mark(ALL); if (!document.hidden) cameBack(); } }
+setInterval(beat, 15e3);
+/* the guard of the map: what is looked at while a page or a window is being drawn is written down (LOOK in base.js). A list that is not in its map is read all the same, the
+   page is drawn again, and «Nazorat» gets it; a test is red. A button that opens no window asks, writes, tells or makes a file by what it sees: it is held to the map of the page
+   or of the window it stands in, and what is not there it reads itself (readIn, forFile), before it looks */
+const standsIn = () => new Set([...BASE, ...(sheet.hidden ? [...pageNeed(), ...needOf(S.view, 'own')] : S.need || []), ...(S.next || [])]);
+// (it only writes down and reads: whatever goes wrong in it, the button has done its work already)
+function guard(name, f, page) {
+  if (!NET.on) return f(); const was = LOOK.on, l = LOOK.on = new Set(), gate = S.gate, knew = page ? LOOK.knew : (LOOK.knew = new Set()); let r; try { r = f(); } finally { LOOK.on = was; for (const k of l) was?.add(k); }
+  try { if (page || S.gate === gate) judge(name, l, page, knew); } catch (e) { console.warn('guard', name, e); }   // (S.gate: its window waits for its lists, it is looked at when it opens)
+  return r;
+}
+function judge(name, l, page, knew) {
+  const has = page ? new Set([...BASE, ...ownNeed(), ...needOf(S.view, 'own')]) : standsIn(), no = [...l].filter(k => LOAD[k] && !has.has(k) && (page || !knew.has(k) || oldL(k))); if (!no.length) return;
+  devNote('__karta', `${S.role}: ${name}: ${no.join(' ')}`); if (page) MORE[S.view] = [...new Set([...(MORE[S.view] || []), ...no])];
+  const bad = no.filter(k => page || !pageNeed().includes(k)); if (bad.length) logErr({ message: `Xarita: ${name}: ${bad.join(', ')}` }, S.view); if (!page && no.some(isOld)) take(no.filter(isOld));
+}
+// …and after its first waiting (await) a button is out of the guard's sight. There only a test looks, by the way back that the browser keeps (Error.stack): at a list that is not
+// in the map, and that the button has neither read nor asked about (or it is marked again). The window that the button is opening may name it a line later: it is judged when the step is over. On a telephone this is not done
+if (DEV) LOOK.out = k => { try {
+  if (!NET.on || !S.view || !LOAD[k] || standsIn().has(k) || LOOK.knew.has(k) && !oldL(k)) return;
+  const l = new Error().stack.split('\n').slice(3).map(x => x.trim().replace(/\(?https?:\/\/[^/]+(\/app)?/, '(').replace(/\)$/, '')); if (!/\/web\//.test(l[0]) || l.some(x => LOAD[x.match(/Object\.(\w+) \(/)?.[1]] || / wCheck /.test(x) || TOLD.includes(k) && / mBadge /.test(x)) || k === 'orders' && / tmpOrder /.test(l[0])) return;   // (not a button: a reader of a list, wCheck, whose names wNamed has read, the menu counting its two numbers, and tmpOrder itself putting the order just written among the others: what the button looks at beside them is told of)
+  const at = `${S.role}: ${S.view}${sheet.hidden ? '' : ' [oyna]'}, kutgandan keyin: ${k} — ${l.slice(0, 5).join(' < ')}`, gate = S.gate; setTimeout(() => { if (S.gate === gate && !standsIn().has(k)) devNote('__karta', at); });
+} catch (e) { console.warn('guard', k, e); } };
 // after a writing that went through: the lists are read again. If they do not come, the person is told that it IS written —
 // never «try again», which would write it twice (SD-02). A refused writing never gets here: busy() says «try again», as before
 async function saved(...keys) {
-  for (const k of keys) NET.due.set(k, NET.n);
-  const l = await readIn([...new Set(keys)]);
+  const all = withSums(keys); mark(all); const l = await take(keys.filter(wants));   // those nobody looks at now stay marked
+  if (all.length > keys.length) readSoon();   // the sums the writer did not name: with the pause of the heavy ones, as after anybody's writing
   if (l.length) toast(`Bazaga yozildi, takrorlash shart emas. Ekranda hali yangilanmadi: ${netNames(l)} — aloqa qaytganda o'zi yangilanadi.`, 0, 9e3);
   return !l.length;
 }
@@ -792,7 +946,7 @@ const tmpOf = cid => [...TMP.values()].some(t => t.o.client_id === cid && t.o.st
 // such an order is opened only once the list is read (its number and its version are there)
 function tmpWait(o, again) {
   if (!o?.tmp) return true;
-  if (!NET.bad.has('orders')) toast("Buyurtma yozildi, ro'yxat yangilanmoqda: bir necha soniyadan keyin oching");
+  if (coming('orders') && !NET.bad.has('orders')) toast("Buyurtma yozildi, ro'yxat yangilanmoqda: bir necha soniyadan keyin oching");
   else ready(() => { if (D.orders.some(x => x.id === o.id && !x.tmp)) again(); }, ['orders']);
   return false;
 }
@@ -800,41 +954,49 @@ function tmpWait(o, again) {
 // else they are read once more, and it opens then, or the person is told. strict: they must be up to date; had: enough
 // that they came once since the app was opened (an agent goes on writing orders with the lists of the morning). One that has
 // not come yet since then is missing whether its reading has failed or is still on its way: an empty list is not «there is none»
-const lack = (strict, had) => [...strict.filter(k => NET.bad.has(k) || (NET.ok.get(k) || 0) <= (NET.due.get(k) ?? 0) || /^(sal|boxrep|plan)$/.test(k) && MO[k] !== S.month), ...had.filter(k => !NET.ok.has(k))];
+// nice: what the window shows or asks about beside that. Marked lists are read before it opens; if they do not come in 3 seconds (a weak connection), it opens with what
+// there is, and says so where it matters (the debt: orders.js). While live updates are silent, a list older than 15 seconds counts as marked (oldOf)
+const lack = (strict, had) => [...strict.filter(isOld), ...had.filter(k => !NET.ok.has(k))], WAITED = new Map();
 // skip: opens the window without the strict lists that do not come
-function ready(again, strict, had = [], skip = null) {
-  const l = lack(strict, had); if (!l.length) return true;
+function ready(again, strict, had = [], skip = null, nice = []) {
+  // (BASE: a price, a person or a closed month changed a second ago is waited for by every window, though none names them)
+  const own = [...new Set([...strict, ...had, ...nice])], all = [...new Set([...own, ...BASE])], now = Date.now(); oldOf(own);
+  if (S.anew) { S.next = all; return true; }   // (drawn anew from what has just been read)
+  const l = lack(strict, had).filter(k => !S.given?.has(k)), old = all.filter(k => !l.includes(k) && isOld(k)), wait = navigator.onLine === false ? [] : old.filter(k => !S.given?.has(k) && !(now - (WAITED.get(k) || 0) < 15e3));   // (waited for in vain a moment ago: not again)
+  if (!l.length && !wait.length) { S.next = all; if (old.length) take(old, 1e4, came); return true; }
   if (S.gate) S.gate.remove();   // the last tap counts
-  const was = sbox.firstChild, v = S.view, ep = NET.ep, d = S.gate = toastEl(`Ro'yxat yuklanmoqda: ${netNames(l)}…`, 0, 12e3);
-  readIn(l).then(() => {
-    d.remove(); if (ep !== NET.ep || S.gate !== d) return; S.gate = null;
+  let el = null; const was = sbox.firstChild, v = S.view, ep = NET.ep, due = new Map(strict.map(k => [k, NET.due.get(k) ?? 0])), tt = setTimeout(() => { el = toastEl(`Ro'yxat yuklanmoqda: ${netNames([...l, ...wait].filter(isOld))}…`, 0, 12e3); }, 200), d = S.gate = { remove() { clearTimeout(tt); el?.remove(); } };
+  Promise.all([l.length && take(l, 1e4, came), wait.length && Promise.race([take(wait, 1e4, came), new Promise(r => setTimeout(r, 3e3))])]).then(() => {
+    d.remove(); if (ep !== NET.ep || S.gate !== d) return; S.gate = null; for (const k of wait) if (isOld(k)) WAITED.set(k, Date.now());
     if (sbox.firstChild !== was || v && S.view !== v || S.win?.size || !$('#ask').hidden) return;   // the person went on to something else meanwhile
-    const m = lack(strict, had);
+    // what was asked for since the tap is up to date: marked once more meanwhile, it is read again under the open window. Else on a busy day it would never open, and the internet would be blamed
+    const m = lack(strict, had).filter(k => !(due.has(k) && !NET.bad.has(k) && NET.ok.get(k) > due.get(k) && NET.par.get(k) === par(k)));
     const er = m.map(k => NET.err.get(k)).find(Boolean);   // not the internet's fault: said as it is
     if (m.length && skip && m.every(k => strict.includes(k))) skip();
-    else if (m.length) toast(`Ro'yxat yuklanmadi: ${netNames(m)}. Xato yozilib qolmasligi uchun oyna ochilmadi: ${er ? `server xatosi («${er}»). Birozdan keyin yana bosing, takrorlansa rahbarga ayting.` : 'internet qaytgach yana bosing.'}`, 1); else again();
-    netDraw();
+    else if (m.length) toast(`Ro'yxat yuklanmadi: ${netNames(m)}. Xato yozilib qolmasligi uchun oyna ochilmadi: ${er ? `server xatosi («${er}»). Birozdan keyin yana bosing, takrorlansa rahbarga ayting.` : 'internet qaytgach yana bosing.'}`, 1); else { S.given = new Set(all); try { guard(S.pressed || 'ready', again); } finally { S.given = null; } }
+    if (sheet.hidden) netDraw(); else S.late = true;
   });
   return false;
 }
 // the warning under the header: which lists did not come. They are read again by themselves — at once when the internet
 // is back or the app comes to the front, else after 15 s, 30 s … 5 min. Only read: nothing is ever sent again by itself
 function netBar() {
-  const ks = NET.on ? [...NET.bad.keys()].filter(k => NETN[k]) : [], late = NET.on && !ks.length && S.netLate; let b = $('#netbar');
-  if (!b) { if (!ks.length && !late) return; main.insertAdjacentHTML('beforebegin', '<div id="netbar" class="netbar" role="status" hidden><span></span><button class="btn sm" type="button" data-a="netGo">Yangilash</button></div>'); b = $('#netbar'); }
-  const t = ks.length ? `Yuklanmadi: ${netNames(ks)}. Ekrandagi ma'lumot eski yoki to'liq emas; ${ks.some(k => NET.err.get(k)) ? "server javob bermadi, ilova o'zi qayta so'raydi" : "aloqa qaytganda o'zi yangilanadi"}.` : late ? "Yangi ma'lumot keldi: yozib bo'lishingiz bilan ekran yangilanadi." : '';
+  const seen = NET.on ? [...new Set([...pageNeed(), ...(S.need || []), ...(PING.size ? ['ping'] : [])])] : [], ks = seen.filter(k => NET.bad.has(k) && NETN[k]), up = ks.length ? [] : seen.filter(k => NET.up.has(k) && NETN[k] && isOld(k)), late = NET.on && !ks.length && S.netLate; let b = $('#netbar');
+  if (!b) { if (!ks.length && !late && !up.length) return; main.insertAdjacentHTML('beforebegin', '<div id="netbar" class="netbar" role="status" hidden><span></span><button class="btn sm" type="button" data-a="netGo">Yangilash</button></div>'); b = $('#netbar'); }
+  const t = ks.length ? `Yuklanmadi: ${netNames(ks)}. Ekrandagi ma'lumot eski yoki to'liq emas; ${ks.some(k => NET.err.get(k)) ? "server javob bermadi, ilova o'zi qayta so'raydi" : ks.some(k => NET.slow.has(k)) ? 'server hali javob bermadi: javobi kelishi bilan ekran yangilanadi' : "aloqa qaytganda o'zi yangilanadi"}.`
+    : late ? "Yangi ma'lumot keldi: yozib bo'lishingiz bilan ekran yangilanadi." : up.length ? `Yangilanmoqda: ${netNames(up)}…` : '';
   if (b.firstElementChild.textContent !== t) b.firstElementChild.textContent = t;
   b.hidden = !t; b.lastElementChild.hidden = !ks.length;
   document.documentElement.style.setProperty('--nb', t ? b.offsetHeight + 'px' : '0px');
-  if (ks.length && !NET.t && !NET.busy) netPlan();
+  if (!NET.t && !NET.busy && NET.on && [...NET.bad.keys()].some(wants)) netPlan();
 }
 function netPlan() { clearTimeout(NET.t); NET.t = setTimeout(() => netRetry(false), NET.ms); }
 async function netRetry(now) {
   clearTimeout(NET.t); NET.t = null; if (now) NET.ms = 15e3;
-  if (!NET.on || !NET.bad.size) { NET.ms = 15e3; return; }
-  const old = Date.now() - 2e4, ks = document.hidden ? [] : [...NET.bad.keys()].filter(k => !(NET.run.get(k)?.[1] > old));   // not those being read right now
-  if (ks.length) { NET.busy = true; const m = await readIn(ks); NET.busy = false; if (m.length < ks.length) netDraw(); }
-  if (NET.on && NET.bad.size) { netPlan(); NET.ms = Math.min(NET.ms * 2, 3e5); } else NET.ms = 15e3;
+  const bad = () => NET.on ? [...NET.bad.keys()].filter(wants) : []; if (!bad().length) { NET.ms = 15e3; return; }   // (those nobody looks at are read when their page is opened)
+  const ks = document.hidden ? [] : bad(); if (now) for (const k of ks) { const r = NET.run.get(k); if (r && Date.now() - r.at > 2e4) r.at = 0; }   // asked by hand: not to wait for one that hangs
+  if (ks.length) { NET.busy = true; const m = await take(ks); NET.busy = false; if (m.length < ks.length) netDraw(); }
+  if (bad().length) { netPlan(); NET.ms = Math.min(NET.ms * 2, 3e5); } else NET.ms = 15e3;
 }
 // the page is drawn with the lists that came, but not under a person's hands: not while a window is open, a field is
 // being written in, or something typed on the page is not saved yet
@@ -843,57 +1005,68 @@ const typed = i => i.matches('select') ? i.selectedIndex !== Math.max(0, [...i.o
 const FILT = /^(om_all|a_date|v_date|v_st|k_m|q_m|o_(from|to|fst|fag|fdr)|t_f(st|who)|eq_(w|st)|is_f(m|b|w2)|np_\w+|pr_d[12]|h_(from|to|ag|rs|sleep|icd)|c_(dist|cat|ag|day|st|fl)|nz_d)$/;
 const netHold = () => { const f = $$('input, select, textarea', main).filter(i => !FILT.test(i.id)); return !sheet.hidden || wkHold() || f.includes(document.activeElement) || f.some(typed); };
 function netDraw() {
-  if (!NET.on) return; clearTimeout(NET.lt); NET.lt = null;
+  if (!NET.on || S.turning) return; clearTimeout(NET.lt); NET.lt = null;
   if (netHold()) { S.netLate = true; NET.lt = setTimeout(netDraw, 1500); netBar(); return; }
   render();
 }
-window.addEventListener('online', () => { netRetry(true); wCheck(true); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { netRetry(true); wCheck(true); } });
+// the internet is back: the readings that were on their way may never come, and what was written meanwhile was not heard
+window.addEventListener('online', () => { for (const r of NET.run.values()) r.at = 0; if (NET.on) mark(ALL); netRetry(true); wCheck(true); readSoon(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; beat(); dayTick(); drvMark(); netRetry(true); wCheck(true); cameBack(); });
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'opt', 'reasons', 'rets', 'rreq', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
-  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols', 'fixes', 'short'];
-const pending = new Set(); let pTimer = null;
+  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols', 'fixes', 'hrep', 'short'];
 // drawn again after a live update; on the weekly plan not while a day is being picked, the search typed or it saves:
 // then once that is done
 // (nor over prices typed and not saved yet)
-const liveRender = () => { if (!sheet.hidden) return; if (wkHold()) { S.wkLate = true; return; } if ($$('.ppi, .opi, .omi', main).some(typed)) return netDraw(); render(); };
+// (a search that is being typed keeps its place and its cursor)
+const liveRender = () => {
+  if (!NET.on || S.turning) return; if (!sheet.hidden) { S.late = true; return; } if (wkHold()) { S.wkLate = true; return; }
+  const a = document.activeElement, f = $$('input, select, textarea', main).filter(i => !FILT.test(i.id)), q = f.includes(a) && a.type === 'search'; if (f.some(typed) || f.includes(a) && !q) return netDraw();
+  if (!q || !a.id) return render(); const [x, y] = [a.selectionStart, a.selectionEnd]; render(); const n = document.getElementById(a.id); if (n) { n.focus({ preventScroll: true }); try { n.setSelectionRange(x, y); } catch (e) { } }
+};
 document.addEventListener('focusout', e => { if (S.wkLate && e.target.matches?.('.wk_sel, #wk_q')) setTimeout(() => { if (S.wkLate && !wkHold() && sheet.hidden) render(); }, 400); });
-function reloadSoon(k) { pending.add(k); clearTimeout(pTimer); pTimer = setTimeout(async () => { const ks = [...pending]; pending.clear(); if ((await readIn(ks)).length < ks.length) liveRender(); }, 400); }
+function reloadSoon(k) { mark([k]); readSoon(); }
+// (the office's changes to his shops reach him by no event: once in 5 minutes, and when he comes back to the program they are asked for)
+const drvMark = () => { const ok = S.role === 'driver' && !document.hidden && NET.on && Date.now() - (S.drvAt || 0) > 6e4; if (ok) { S.drvAt = Date.now(); mark(['clients', 'debts', 'rpend', 'racc', 'cols', 'short']); } return ok; };   // and what the office took in of his van or wrote off, and his shops to collect from
 async function drvTick() {
-  if (S.role !== 'driver' || document.hidden) return;
-  const was = JSON.stringify([D.clients, [...(D.debt || new Map())], D.rpend, D.racc, D.cols, D.short]);
-  try { await load('clients', 'debts', ...(HAS.qb ? ['rpend', 'racc'] : []), ...(HAS.col !== false ? ['cols'] : []), ...(HAS.short !== false ? ['short'] : [])); } catch (e) { return; }   // and what the office took in of his van or wrote off, and his shops to collect from
-  if (JSON.stringify([D.clients, [...D.debt], D.rpend, D.racc, D.cols, D.short]) !== was && sheet.hidden) render();
+  const is = () => JSON.stringify([D.clients, [...D.debt], D.rpend, D.racc, D.cols, D.short]), was = is();
+  if (drvMark()) { await take(['clients', 'debts', 'rpend', 'racc', 'cols', 'short'].filter(wants)); if (is() !== was) liveRender(); }
 }
 // Live updates. The tables every database has share one channel; the tables of each later database update get a channel
 // of their own, opened only when they loaded: a channel that names a missing table stops all its live updates.
-const LIVE = { bad: new Set(), t: null, r: null };
+// The channels are opened before the first list is read: what is written while the first page is on its way is heard and marked, and read right after it.
+// The answer waited for is «system»: SUBSCRIBED comes before the base has begun to listen. One that comes after its lists were read marks them: something may have been missed.
+const LIVE = { bad: new Set(), t: null, r: null, ch: [], up: new Set() };
 function subscribe() {
+  for (const c of LIVE.ch.splice(0)) try { c.unsubscribe(); } catch (e) { } clearTimeout(LIVE.t); clearTimeout(LIVE.r); LIVE.t = LIVE.r = null; LIVE.bad.clear(); LIVE.up.clear(); const all = [];
   // own: a table the base may not have and the phone cannot know of. Its state is not watched: nothing is said, and the lists are not read again for its sake (the line
   // breaks for all the channels at once, and the others see to that). The others stand and this one is refused three times over: there is no such table, asked no more
-  const mk = (name, f, own) => {
-    let no = 0;
-    const ch = sb.channel(name), on = (t, ...ks) => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => ks.forEach(reloadSoon)); f(on, ch);
+  // flag: the sign (HAS) that the base has its tables. It refuses the channel while the others stand: is it because there is no such table? Its list says, and the channel is closed
+  const mk = (name, f, own, flag) => {
+    let no = 0, asked = false, ok; const lists = new Set(), ch = sb.channel(name); LIVE.ch.push(ch); all.push(new Promise(r => { ok = r; }));
+    // (a line of an order, a return or a receipt is deleted only when its document is written again: that one tells. The test keeps it so in the base)
+    const on = (t, ...of) => { const ks = withSums(of); for (const k of ks) lists.add(k); return ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, p => { if (p?.eventType === 'DELETE' && /_items$/.test(t)) return; mark(ks); readSoon(); }); }; f(on, ch, lists);
+    ch.on('system', {}, m => { if (m?.status && m.status !== 'ok') return; ok?.(); if (LIVE.r) return; const l = [...lists].filter(k => NET.run.has(k) || NET.ok.has(k)); if (l.length) { mark(l); readSoon(); } });
     ch.subscribe(st => {
-      if (own) { if (st === 'SUBSCRIBED') no = 0; else if (st === 'CHANNEL_ERROR' && !LIVE.bad.size && ++no > 2) ch.unsubscribe(); return; }
+      if (own) { if (st === 'SUBSCRIBED') no = 0; else { ok(); if (st === 'CHANNEL_ERROR' && !LIVE.bad.size && ++no > 2) ch.unsubscribe(); } return; }
       if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') {
-        LIVE.bad.add(name);
+        LIVE.bad.add(name); if (flag && !asked && LIVE.up.size && !LIVE.up.has(name)) { asked = true; take([[...lists][0]]).then(() => { if (HAS[flag] === false) { LIVE.bad.delete(name); ch.unsubscribe(); ok?.(); } }); }
         if (!LIVE.t) LIVE.t = setTimeout(() => { LIVE.t = null; if (LIVE.bad.size) logErr({ message: "Jonli yangilanish 2 daqiqadan ko'p uzilib qoldi", stack: [...LIVE.bad].join(', ') }, 'live'); }, 12e4);
-      } else if (st === 'SUBSCRIBED' && LIVE.bad.delete(name) && !LIVE.bad.size) {
-        clearTimeout(LIVE.t); LIVE.t = null; clearTimeout(LIVE.r);
-        LIVE.r = setTimeout(() => load(...ALL).then(liveRender, () => { }), 1500);   // what changed meanwhile
+      } else if (st === 'SUBSCRIBED') {
+        LIVE.up.add(name); if (!LIVE.bad.delete(name) || LIVE.bad.size) return;
+        clearTimeout(LIVE.t); LIVE.t = null; clearTimeout(LIVE.r); LIVE.r = setTimeout(() => { LIVE.r = null; mark(ALL); readSoon(true); }, 1500);   // what changed meanwhile: marked; read is what is looked at
       }
     });
   };
   const fx = HAS.fix !== false ? ['fixes'] : [];   // what was changed in the documents (0032): its loader reads only while a page shows it
-  mk('live', (on, ch) => {
+  mk('live', (on, ch, lists) => {
     for (const t of ['clients', 'staff']) on(t, t, ...(isBoss() ? ['alog'] : []));   // a taking off brings its reason
     if (S.role === 'driver') on('orders', 'clients', ...(HAS.pin !== false ? ['pins'] : [])); // an order given to a driver brings its shop (and its time for the day) to him at once
     on('visits', 'visits', ...(HAS.kpi !== false ? ['kpi'] : []));
-    on('orders', 'orders', 'debts', 'stock', 'rep', ...(HAS.task !== false ? ['kpi', 'sal'] : []), ...(HAS.aging !== false ? ['aging'] : []), ...(HAS.rep6 !== false ? ['hrep'] : [])); on('order_items', 'orders', 'debts', 'stock', 'rep');
-    on('payments', 'debts', 'pays', 'cash', 'rep', 'boxrep', ...(HAS.aging !== false ? ['aging'] : []), ...(HAS.rep6 !== false ? ['hrep'] : [])); on('handovers', 'hands', 'cash', 'boxrep', ...fx); on('expenses', 'exps', 'rep', 'boxrep', 'pnl', 'sal', ...fx, ...(HAS.road !== false ? ['hrep'] : [])); on('plans', 'plan');
+    on('orders', 'orders', 'debts', 'stock', 'rep', ...(HAS.task !== false ? ['kpi', 'sal'] : []), ...(HAS.aging !== false ? ['aging'] : [])); on('order_items', 'orders', 'debts', 'stock', 'rep');
+    on('payments', 'debts', 'pays', 'cash', 'rep', 'boxrep', ...(HAS.aging !== false ? ['aging'] : [])); on('handovers', 'hands', 'cash', 'boxrep', ...fx); on('expenses', 'exps', 'rep', 'boxrep', 'pnl', 'sal', ...fx); on('plans', 'plan');
     on('routes', 'routes'); on('closed_months', 'closed'); on('tg_links', 'tg');
     on('receipts', 'receipts', 'stock', 'sup', 'costs', 'rep', 'pnl'); on('receipt_items', 'receipts', 'stock'); on('products', 'products', 'costs');
-    if (isBoss()) ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'locations' }, p => {
+    if (isBoss()) lists.add('locs'); if (isBoss()) ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'locations' }, p => {
       const r = p.new; if (!r) return;
       // the operator cannot see the link table itself, so a Telegram point is the sign that live sharing may have started
       if (r.source === 'telegram' && S.role === 'operator' && !tgLive(D.tg.get(r.staff_id))) reloadSoon('tg');
@@ -901,33 +1074,34 @@ function subscribe() {
     });
   });
   // (HAS.x is false only when the database has no such table: a list that had no internet at the start still gets its channel)
-  if (HAS.ref !== false) mk('live-ref', on => { for (const t of ['territories', 'client_categories', 'price_types', 'product_prices']) on(t, 'ref'); if (HAS.opt !== false) on('client_opt', 'opt'); });
+  if (HAS.ref !== false) mk('live-ref', on => { for (const t of ['territories', 'client_categories', 'price_types', 'product_prices']) on(t, 'ref'); if (HAS.opt !== false) on('client_opt', 'opt'); }, false, 'ref');
   if (HAS.ret !== false) mk('live-ret', on => {
-    on('returns', 'rets', 'debts', 'stock', 'rep', ...(HAS.task !== false ? ['kpi', 'sal'] : []), ...(HAS.aging !== false ? ['aging'] : []), ...(HAS.rep6 !== false ? ['hrep'] : []), ...(HAS.qb !== false ? ['rpend', 'rstock'] : [])); on('return_items', 'rets', 'stock', ...(HAS.qb !== false ? ['rpend', 'rstock'] : [])); on('reasons', 'reasons');
+    on('returns', 'rets', 'debts', 'stock', 'rep', ...(HAS.task !== false ? ['kpi', 'sal'] : []), ...(HAS.aging !== false ? ['aging'] : []), ...(HAS.qb !== false ? ['rpend', 'rstock'] : [])); on('return_items', 'rets', 'stock', ...(HAS.qb !== false ? ['rpend', 'rstock'] : [])); on('reasons', 'reasons');
     if (S.role === 'driver') on('returns', 'clients', ...(HAS.pin !== false ? ['pins'] : [])); // a return given to a driver brings its shop (and its time for the day) into the driver's list (and a week later takes it away)
-  });
-  if (HAS.rreq !== false && S.role !== 'driver') mk('live-rreq', on => on('return_requests', 'rreq'));   // an agent's request, and what became of it (0036)
-  if (HAS.box !== false && isBoss()) mk('live-box', on => { on('cashboxes', 'boxes', 'boxrep'); on('cash_moves', 'moves', 'boxrep', ...fx); on('expense_categories', 'boxes'); });
-  if (HAS.shop !== false) mk('live-shop', on => { on('shop_requests', 'reqs'); });
-  if (HAS.iss !== false && isBoss()) mk('live-iss', on => on('cash_issues', 'iss'));
-  if (HAS.eq !== false) mk('live-eq', on => on('equipment', 'eq'));
-  if (HAS.promo !== false) mk('live-promo', on => { on('promos', 'promo'); on('grants', 'promo'); });
-  if (HAS.task !== false) mk('live-task', on => on('tasks', 'tasks', 'kpi'));
-  if (HAS.sal !== false && S.role === 'rahbar') mk('live-sal', on => { on('salary_rules', 'sal'); on('salary_adj', 'sal'); });
-  if (HAS.watch !== false && S.role === 'rahbar') mk('live-watch', on => on('deleted_docs', 'watch'));
-  if (HAS.wk !== false && (isBoss() || S.role === 'supervisor')) mk('live-wk', on => on('week_plans', 'wk'));   // a saving by someone else
-  if (HAS.chain !== false) mk('live-chain', on => on('chains', 'chains'));   // also when the first loading had no internet
-  if (HAS.pin !== false && S.role !== 'agent') mk('live-pin', on => on('stop_times', 'pins'));
+  }, false, 'ret');
+  if (HAS.rreq !== false && S.role !== 'driver') mk('live-rreq', on => on('return_requests', 'rreq'), false, 'rreq');   // an agent's request, and what became of it (0036)
+  if (HAS.box !== false && isBoss()) mk('live-box', on => { on('cashboxes', 'boxes', 'boxrep'); on('cash_moves', 'moves', 'boxrep', ...fx); on('expense_categories', 'boxes'); }, false, 'box');
+  if (HAS.shop !== false) mk('live-shop', on => { on('shop_requests', 'reqs'); }, false, 'shop');
+  if (HAS.iss !== false && isBoss()) mk('live-iss', on => on('cash_issues', 'iss'), false, 'iss');
+  if (HAS.eq !== false) mk('live-eq', on => on('equipment', 'eq'), false, 'eq');
+  if (HAS.promo !== false) mk('live-promo', on => { on('promos', 'promo'); on('grants', 'promo'); }, false, 'promo');
+  if (HAS.task !== false) mk('live-task', on => on('tasks', 'tasks', 'kpi'), false, 'task');
+  if (HAS.sal !== false && S.role === 'rahbar') mk('live-sal', on => { on('salary_rules', 'sal'); on('salary_adj', 'sal'); }, false, 'sal');
+  if (HAS.watch !== false && S.role === 'rahbar') mk('live-watch', on => on('deleted_docs', 'watch'), false, 'watch');
+  if (HAS.wk !== false && (isBoss() || S.role === 'supervisor')) mk('live-wk', on => on('week_plans', 'wk'), false, 'wk');   // a saving by someone else
+  if (HAS.chain !== false) mk('live-chain', on => on('chains', 'chains'), false, 'chain');   // also when the first loading had no internet
+  if (HAS.pin !== false && S.role !== 'agent') mk('live-pin', on => on('stop_times', 'pins'), false, 'pin');
   // the office takes in a van: the goods leave it and go into the stock or the brak (0021); a driver hears his own evenings
   // an assignment reaches the driver (with its shop, its debt and its time for the day), its result the office (0022)
-  if (HAS.col !== false && (isBoss() || S.role === 'driver')) mk('live-col', on => on('collections', 'cols', ...(S.role === 'driver' ? ['clients', 'debts', ...(HAS.pin !== false ? ['pins'] : [])] : [])));
-  if (HAS.qb !== false && (isBoss() || S.role === 'driver')) mk('live-qb', on => { on('ret_accepts', 'rpend', 'racc', ...(isBoss() ? ['rstock', 'stock', 'rep', 'pnl'] : [])); if (isBoss()) on('ret_accept_items', 'rpend', 'racc', 'rstock', 'stock'); });
+  if (HAS.col !== false && (isBoss() || S.role === 'driver')) mk('live-col', on => on('collections', 'cols', ...(S.role === 'driver' ? ['clients', 'debts', ...(HAS.pin !== false ? ['pins'] : [])] : [])), false, 'col');
+  if (HAS.qb !== false && (isBoss() || S.role === 'driver')) mk('live-qb', on => { on('ret_accepts', 'rpend', 'racc', ...(isBoss() ? ['rstock', 'stock', 'rep', 'pnl'] : [])); if (isBoss()) on('ret_accept_items', 'rpend', 'racc', 'rstock', 'stock'); }, false, 'qb');
   // the goods that did not reach a shop (0037): in the car, taken in by the office, written off
-  if (HAS.short !== false && (isBoss() || S.role === 'driver')) mk('live-short', on => { on('order_shorts', 'short', ...(isBoss() ? ['stock'] : [])); on('short_docs', 'short', ...(isBoss() ? ['stock', 'iss', 'woffs', 'rep', 'pnl'] : [])); });
-  if (HAS.fix !== false && isBoss()) mk('live-fix', on => on('debt_fixes', 'debts', 'aging', 'sup', 'fixes', ...(HAS.rep6 !== false ? ['hrep'] : [])));   // a correction of a debt
+  if (HAS.short !== false && (isBoss() || S.role === 'driver')) mk('live-short', on => { on('order_shorts', 'short', ...(isBoss() ? ['stock'] : [])); on('short_docs', 'short', ...(isBoss() ? ['stock', 'iss', 'woffs', 'rep', 'pnl'] : [])); }, false, 'short');
+  if (HAS.fix !== false && isBoss()) mk('live-fix', on => on('debt_fixes', 'debts', 'aging', 'sup', 'fixes'), false, 'fix');   // a correction of a debt
   // the same one reaches who names the debt to the shop — its agent, his supervisor (0034): the signal says only which shop, and only that shop's debt is read again
-  if (S.role === 'agent' || S.role === 'supervisor') mk('live-ping', (on, ch) => ch.on('postgres_changes', { event: '*', schema: 'public', table: 'debt_pings' }, p => { const c = p.new?.client_id; if (c) { PING.add(c); reloadSoon('ping'); } }), true);
-  if (HAS.sup !== false && isBoss()) mk('live-sup', on => { on('suppliers', 'sup'); on('supplier_payments', 'sup', 'spays', 'boxrep', ...fx); on('write_offs', 'woffs', 'stock', 'rep', 'pnl'); on('stock_counts', 'counts', 'stock', 'rep', 'pnl'); });
+  if (S.role === 'agent' || S.role === 'supervisor') mk('live-ping', (on, ch, lists) => lists.add('debts') && ch.on('postgres_changes', { event: '*', schema: 'public', table: 'debt_pings' }, p => { const c = p.new?.client_id; if (c) { PING.add(c); reloadSoon('ping'); } }), true);
+  if (HAS.sup !== false && isBoss()) mk('live-sup', on => { on('suppliers', 'sup'); on('supplier_payments', 'sup', 'spays', 'boxrep', ...fx); on('write_offs', 'woffs', 'stock', 'rep', 'pnl'); on('stock_counts', 'counts', 'stock', 'rep', 'pnl'); }, false, 'sup');
+  return Promise.all(all);
 }
 
 /* ---------- start ---------- */
@@ -947,7 +1121,7 @@ async function boot() {
 // the app could not load (a slow server, no internet): plain words, «try again», and the error goes to «Nazorat»
 function bootFail(e) {
   logErr(e, 'kirish');
-  if (S.dy) { clearInterval(S.dy); S.dy = null; document.removeEventListener('visibilitychange', dayTick); }
+  if (S.dy) { clearInterval(S.dy); S.dy = null; }
   main.innerHTML = `<div class="login"><h1>Ma'lumotlar yuklanmadi</h1><p>${esc(errText(e))}</p>
     <p class="mut">Internet sekin yoki server band bo'lishi mumkin: bir daqiqadan keyin «Qayta urinish»ni bosing.${S.me ? ' Takrorlansa, ofisga ayting: xato ofisga yozildi.' : ' Takrorlansa, ofisga ayting.'}</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-a="reload">Qayta urinish</button><button class="btn" data-a="logout">Chiqish</button></div></div>`;
@@ -967,28 +1141,39 @@ function loginView(msg = '') {
     try { await start(data.user); } catch (e) { bootFail(e); }
   }); };
 }
+// the first page waits for its lists. A busy server may answer in half a minute: it is said that it is the server, and how long — a page that only stands there looks broken, and
+// one opened again asks that server for everything anew
+function waitView() {
+  const t0 = Date.now(); clearInterval(S.tw); main.innerHTML = '<div class="login" role="status" id="wt"><h1>Yuklanmoqda…</h1><p hidden></p><button class="btn" data-a="reload" hidden>Qayta urinish</button></div>';
+  S.tw = setInterval(() => {
+    const el = $('#wt'); if (!el) { clearInterval(S.tw); return; } const s = Math.floor((Date.now() - t0) / 1000), [, p, b] = el.children; if (s < 10) return; p.hidden = false; b.hidden = s < 90;
+    p.textContent = navigator.onLine === false ? `Internet aloqasi yo'q: aloqa qaytishini kutyapmiz (${s} soniya).` : `Server javobini kutyapmiz: ${s} soniya bo'ldi. Server hozir band yoki internet sekin. Sahifani yangilamang: javob kelishi bilan ilova o'zi ochiladi.`;
+  }, 1000);
+}
 async function start(user) {
   S.uid = user.id;
-  Object.assign(NET, { on: false, ep: NET.ep + 1, busy: false, lo: NET.n }); clearTimeout(NET.t); NET.t = null; clearTimeout(WR.t); S.wr = S.wyes = null; for (const x of [NET.ok, NET.bad, NET.run, NET.at, NET.err, NET.due, TMP]) x.clear(); for (const k in MO) delete MO[k]; S.gate = null; S.netLate = false; netBar();
+  Object.assign(NET, { on: false, ep: NET.ep + 1, busy: false, lo: NET.n }); clearTimeout(NET.t); NET.t = null; clearTimeout(WR.t); S.wr = S.wyes = S.need = S.next = S.turning = null; S.late = false; main.inert = false; for (const g of ['o', 'h', 'w', 'd']) { clearTimeout(SOON[g]); SOON[g] = null; }
+  for (const x of [NET.ok, NET.bad, NET.run, NET.at, NET.err, NET.due, NET.par, NET.when, NET.beg, NET.slow, NET.up, TMP, WAITED, PING]) x.clear(); for (const l of [MO, MORE]) for (const k in l) delete l[k]; clean(); S.gate = null; S.netLate = false; netBar(); waitView();
   const me = await q(sb.from('staff').select('*').eq('user_id', user.id).maybeSingle());
   $('#out').hidden = false; $('#out').onclick = () => A.logout();
   if (!me) return (await q(sb.rpc('has_owner'))) ? gate("Akkauntingiz hali xodimga biriktirilmagan. Rahbarga murojaat qiling.") : claimView();
   if (!me.active) return gate("Akkauntingiz arxivda (o'chirilgan). Rahbarga murojaat qiling.");
-  S.me = me; S.role = me.role;
+  S.me = me; S.role = me.role; Object.assign(HAS, has0(S.role));
   $('#who').textContent = `${me.name} · ${RL[me.role]}`;
-  await Promise.race([clockSync().catch(() => { }), new Promise(r => setTimeout(r, 3000))]);
+  const want = location.hash.slice(1), nap = ms => new Promise(r => setTimeout(r, ms));
+  S.view = navOf(S.role).some(([k]) => k === want) ? want : navOf(S.role)[0][0];
+  // first the base begins to tell what is written (not longer than a second and a half), then the lists of the first page are read
+  await Promise.race([Promise.all([clockSync().catch(() => { }), Promise.race([subscribe(), nap(1500)])]), nap(3000)]);
   S.day = today();
-  if (!S.dy) { S.dy = setInterval(dayTick, 6e4); document.addEventListener('visibilitychange', dayTick); }
-  await load(...ALL);
+  if (!S.dy) S.dy = setInterval(dayTick, 6e4);
+  S.turn = NET.n; const own = ownNeed(); take(pageNeed().filter(k => !own.includes(k)), 1e4, came); await load(...own);   // (the numbers of the menu: the page does not wait for them)
   if (D.settings.company) $('#cname').textContent = D.settings.company;
-  subscribe();
   if (S.role === 'agent' || S.role === 'driver') track.start();
   // the office's changes to his shops (his usual ones, a new location or phone) and the 7-day end reach a driver this way
-  if (S.role === 'driver' && !S.dt) { S.dt = setInterval(drvTick, 3e5); document.addEventListener('visibilitychange', drvTick); }
+  if (S.role === 'driver' && !S.dt) S.dt = setInterval(drvTick, 3e5); S.drvAt = Date.now();
   if (S.role === 'rahbar' && !S.wt) { S.wt = setInterval(watchTick, 6e5); document.addEventListener('visibilitychange', () => { if (!document.hidden) watchTick(); }); }
-  const want = location.hash.slice(1);
-  S.view = navOf(S.role).some(([k]) => k === want) ? want : navOf(S.role)[0][0];
-  NET.on = true; render(); wCheck(true);   // what was sent before the app was closed: did it arrive
+  NET.on = true; S.shown = S.view; render(); readNow(true); store();   // (readNow: what was marked while they were being read)
+  wCheck(true);   // what was sent before the app was closed: did it arrive
 }
 // the server's clock: «today» follows it; the month and the date filters set when the app opened move with it
 async function clockSync() {
@@ -1006,13 +1191,11 @@ function moveDay(was, now) {
 }
 // the app kept open past midnight (a phone keeps it): the agent's list stayed on yesterday and his new order was not
 // seen there (the role test of 20.12.2026). Once a minute and when the app comes back, a new day moves the date
-// filters and reads everything again.
-async function dayTick() {
+// filters and marks everything: what is on the screen is read again, not by all the programs in one second.
+function dayTick() {
   const now = today(), was = S.day;
   if (document.hidden || !S.me || !was || now === was) return;
-  S.day = now; moveDay(was, now);
-  try { await load(...ALL); } catch (e) { S.day = was; return; }   // tried again on the next tick
-  liveRender();
+  S.day = now; moveDay(was, now); mark(ALL); readSoon(true);   // (what does not come is asked for again: netRetry)
 }
 const gate = t => { menuClear(); main.innerHTML = `<div class="login"><h1>Kirish cheklangan</h1><p>${esc(t)}</p><button class="btn" data-a="logout">Chiqish</button></div>`; };
 function claimView() {
@@ -1026,17 +1209,30 @@ function claimView() {
 // the lists as the page on the screen shows them. The program may know more already: they are read again by themselves, and the page waits while something
 // is being typed or chosen on it. A button of the page that says to the base «this is what was seen» takes it from here (a window remembers its own: S.was)
 const SEEN = {};
+// a page whose lists have never come shows no empty tables and no noughts: they are on their way, or they did not come. '' — it can be drawn
+// (one that does without them, as before their database update, is drawn, and the bar under the header says what is missing. hrep asks nothing itself: that it «has come» says nothing of the internet)
+function blank() {
+  const own = [...needOf(S.view), ...(MORE[S.view] || [])].filter(k => k !== 'hrep'), no = ownNeed().filter(k => !NET.ok.has(k)); if (!no.length) return '';
+  const way = no.some(k => !NET.bad.has(k) || NET.slow.has(k)), slow = no.filter(k => NET.slow.has(k)); if (!way && no.every(k => SOFT.has(k)) && !(own.length && own.every(k => !NET.ok.has(k)))) return '';
+  return `<div class="vh"><h1>${esc((NAV[S.role] || []).find(([k]) => k === S.view)?.[1] || '')}</h1></div><p class="mut" role="status">${!way ? `Yuklanmadi: ${esc(netNames(no))}.` : slow.length ? `Server javobini kutyapmiz: ${esc(netNames(slow))}. Javob kelishi bilan sahifa ochiladi.` : 'Yuklanmoqda…'}</p>`;
+}
+// a page is drawn by something that has not read for it (its month was changed, it was opened by a button): what is missing is read now
+function chase(jump) {
+  if (!NET.on || document.hidden) return; const l = pageNeed().filter(k => isOld(k) && !coming(k) && (jump || !NET.bad.has(k))), now = l.filter(k => jump || !NET.ok.has(k) || NET.par.get(k) !== par(k));
+  if (now.length) take(now, 1e4, came); if (l.length > now.length) readSoon();
+}
 function render() {
-  S.wkLate = false; S.netLate = false;
+  S.wkLate = S.netLate = S.late = false; S.turning = null; main.inert = false; const jump = S.shown !== S.view; S.shown = S.view;
   for (const m of S.maps.splice(0)) { try { m.stop(); m.remove(); } catch (e) { } }
   menuRender();
-  const v = VIEWS[S.view]; main.innerHTML = v.html(); Object.assign(SEEN, D); v.after?.(); fillPhotos().catch(() => { });
-  netBar();
+  const v = VIEWS[S.view], no = NET.on ? blank() : ''; S.blank = !!no; Object.assign(SEEN, DV);
+  if (no) main.innerHTML = no; else guard(S.view, () => { main.innerHTML = v.html(); v.after?.(); fillPhotos().catch(() => { }); }, true);
+  chase(jump); netBar();
 }
 // on phones a table turns into cards: each cell is labelled with its column's name
 new MutationObserver(() => { for (const c of $$('.stack td:not([data-l])')) { let i = 0, p = c; while ((p = p.previousElementSibling)) i += p.colSpan; c.dataset.l = c.closest('table').rows[0].cells[i]?.textContent || ''; } })
   .observe(document.body, { childList: true, subtree: true });
-window.addEventListener('hashchange', () => { const k = location.hash.slice(1); S.menu = null; drawerClose(); if (S.role && navOf(S.role).some(([x]) => x === k)) { S.view = k; closeSheet(); render(); } else if (S.role) menuRender(); });
+window.addEventListener('hashchange', () => { const k = location.hash.slice(1); S.menu = null; drawerClose(); if (S.role && navOf(S.role).some(([x]) => x === k)) { S.view = k; closeSheet(); if (NET.on) openPage(); } else if (S.role) menuRender(); });
 
 /* ---------- the menu: on a computer the sections are grouped on the left and the money, reports and GPS are on top,
    as in Sales Doctor; on a phone everything is behind ☰ ---------- */
@@ -1138,8 +1334,11 @@ buttons({
   mClose: () => drawerClose(),
 });
 changing({
-  '#k_m': async t => { S.month = t.value; await load('pays', 'exps', 'hands', 'rep', 'plan', 'boxrep', 'moves', 'pnl', 'kpi', 'sal'); render(); },   // the month on screen: one for the money, the results and the salary
+  '#k_m': async t => { S.month = t.value; await load(...pageNeed().filter(k => PAR[k] === MONTHLY || /^(pays|hands)$/.test(k))); render(); },   // the month on screen: one for the money, the results and the salary
   '.daf': t => dayShow(t),
 });
 
-export { wHalf, okDrop, sb, place, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, write, wAnswer, wMine, wAgo, wTold, wWhen, wSum, wItems, wWho, wDay, wSome, wSame, wPick, wSaw, wasIn, wFresh, wCell, wCells, noDup, sameN, NOANS, toast, ask, openSheet, closeSheet, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, dayBad, dayFld, dayOk, fileSheet, NET, newer, MO, TMP, load, readIn, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, SEEN, drawerClose, gpsLine, phRender, uploadPhoto };
+// for the tests: what is read for whom
+const theMap = () => ({ own: ownNeed(), page: pageNeed(), spare: spare(), open: S.need, stale: ALL.filter(isOld) });
+
+export { theMap, wOpen, wCheck, forFile, noFile, wHalf, okDrop, sb, place, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, priceSure, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, write, wAnswer, wMine, wAgo, wTold, wWhen, wSum, wItems, wWho, wDay, wSome, wSame, wPick, wSaw, wasIn, wFresh, wCell, wCells, noDup, sameN, NOANS, toast, ask, openSheet, closeSheet, redraw, afresh, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, dayBad, dayFld, dayOk, fileSheet, NET, newer, MO, TMP, load, readIn, freshen, renew, isOld, guard, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, SEEN, drawerClose, gpsLine, phRender, uploadPhoto };

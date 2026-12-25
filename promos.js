@@ -201,6 +201,7 @@ function pmWarn(p) {
 const pmUse = x => x ? `${fm(x.n)} buyurtma${+x.q ? ` · ${fm(x.q)} dona bonus` : ''} · ${fm(+x.c + +x.a)} so'm` : '—';
 const daysTo = d => Math.round((new Date(d) - new Date(today())) / 864e5);
 VIEWS.aksiya = {
+  need: { office: 'promo rep ref hrep', supervisor: 'promo ref', agent: 'promo ref' },   // (ref: a promotion for some kinds of prices names them)
   html() {
     const f = S.f.pr, boss = isBoss(), sv = S.role === 'supervisor', tabs = [['promo', 'Aksiyalar'], ['grant', boss || sv ? 'Ruxsatlar' : 'Ruxsatlarim'], ...(boss ? [['manual', 'Ruxsat bilan buyurtmalar']] : [])];
     if (!tabs.some(([k]) => k === f.tab)) f.tab = sv ? 'grant' : 'promo';
@@ -255,7 +256,10 @@ function prTables(R) {
 }
 function prManual() {
   const f = S.f.pr, k = f.d1 + '|' + f.d2;
-  if (!S.prv || S.prv.k !== k) { S.prv = { k, data: null, err: '' }; q(sb.rpc('promo_report', { d1: f.d1, d2: f.d2 })).then(d => { if (S.prv?.k === k) { S.prv.data = d; if (S.view === 'aksiya' && sheet.hidden) render(); } }, e => { if (S.prv?.k === k) { S.prv.err = e.message; if (S.view === 'aksiya') render(); } }); }
+  if (S.prv?.k !== k || Date.now() - S.prv.at > (S.prv.err ? 30e3 : 10 * 60e3)) {
+    const v = S.prv = { k, at: Date.now(), data: S.prv?.k === k ? S.prv.data : null, err: '' }, end = () => { if (S.prv === v && S.view === 'aksiya' && sheet.hidden) render(); };
+    q(sb.rpc('promo_report', { d1: f.d1, d2: f.d2 })).then(d => { v.data = d; end(); }, e => { v.err = e.message; end(); });
+  }
   const tools = `<div class="tools"><label class="fld"><span>Dan</span><input type="date" id="pr_d1" value="${esc(f.d1)}"></label><label class="fld"><span>Gacha</span><input type="date" id="pr_d2" value="${esc(f.d2)}"></label></div>`;
   if (S.prv.err) return tools + `<p class="note red">${esc(S.prv.err)}</p>`;
   if (!S.prv.data) return tools + '<p class="mut">Yuklanmoqda…</p>';
@@ -267,7 +271,7 @@ function prManual() {
 function promoSheet(id, copy) {
   const p = id ? D.promos.find(x => x.id === id) : null, ed = isBoss(), dis = ed ? '' : ' disabled', sid = copy ? '' : id, u = p && !copy ? prmLoad() : null;
   if (id && !p) return;
-  if (ed && !ready(() => promoSheet(id, copy), ['promo'], ['ref'])) return;
+  if (!ready(() => promoSheet(id, copy), ed ? ['promo'] : [], ed ? ['ref'] : [], null, ['promo', 'ref'])) return;
   const kind = p?.kind || 'each', has = (l, v) => (l || []).includes(v);
   const k = (ks, html) => `<div class="pmk" data-k="${ks}">${html}</div>`;
   openSheet(`${shHead(copy ? 'Yangi aksiya (nusxa)' : p ? p.name : 'Yangi aksiya')}<div class="sh-b">

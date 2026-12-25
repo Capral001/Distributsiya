@@ -1,5 +1,5 @@
 import { WRITE, $, $$, esc, fm, fmi, num, amt0, sum, tkNow, today, addDays, dFull, hm, tm, fmDist, dayRange, opts, NPR, npOf, isoDay, S, D, HAS, rsn, M, VIEWS, tkDay, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, optMin, optOf, optPick, hasLL, km, distM, radius, all, write, wAnswer, wMine, wAgo, wSum, wItems, wWho, wDay, wWhen, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, q, noTbl, errText, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, render, gpsLine, phRender, uploadPhoto, SEEN } from './core.js';
+import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, priceSure, optMin, optOf, optPick, hasLL, km, distM, radius, all, write, wAnswer, wMine, wAgo, wSum, wItems, wWho, wDay, wWhen, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, q, noTbl, errText, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, isOld, render, gpsLine, phRender, uploadPhoto, SEEN } from './core.js';
 import { drvRetCard, rTog, rtOrders, rtOver, rqTeam, rqLine } from './returns.js';
 import { pendingOf, retsOf, colsOf, pinLine, routeOf, stopNo, routeHtml, routeMap } from './routes.js';
 import { drvColCard, rsnOk, issTur, IST } from './cash.js';
@@ -12,6 +12,7 @@ const visitRow = (v, who) => `<div class="vrow">${v.photo ? `<button class="thum
   <div><b>${esc(cName(v.client_id))}</b><div class="mut" style="font-size:14px">${hm(v.at)}${who ? ' · ' + esc(sName(v.staff_id)) : ''} · ${esc(v.kind === 'delivery' ? 'Yetkazish' : v.result || 'Tashrif')}${v.note ? ' · ' + esc(v.note) : ''}</div></div>${vBadge(v)}</div>`;
 /* agent / driver: check in at a shop */
 VIEWS.keldim = {
+  need: 'visits tg',
   html() {
     const mine = D.visits.filter(v => v.staff_id === S.me.id);
     return `<div class="vh"><h1>Keldim</h1></div>
@@ -24,6 +25,7 @@ VIEWS.keldim = {
 };
 
 function ckOpen(cid = '') {
+  if (!ready(() => ckOpen(cid), [], [], null, ['clients', 'reasons', 'visits'])) return;
   S.ck = { cid, pos: null, q: '', h: null };
   S.ph = { live: false, photo: null, onChange: () => ckGps(), lines: () => [`${cName(S.ck?.cid)} · ${tm(Date.now())}`, `${S.me.name}${gpsLine(S.ck?.pos)}`] };
   S.ck.h = geo.watch(p => {
@@ -115,6 +117,7 @@ const oCard = (o, acts = '', n = null) => { const c = M.clients.get(o.client_id)
   <div class="s"><b>${fm(o.total)} so'm</b>${dv > 0.5 ? `<small class="red">Qarz: ${fm(dv)}</small>` : o.driver_id && !acts ? `<small>${esc(sName(o.driver_id))}</small>` : ''}</div>${acts}</div>`; };
 
 VIEWS.buyurtma = {
+  need: { office: 'orders stock reqs rreq', supervisor: 'orders rreq rets', agent: 'orders debts reqs' },
   html() {
     if (S.role === 'agent') {
       const l = D.orders.filter(o => o.agent_id === S.me.id && o.date === S.f.a.date), act = l.filter(o => o.status !== 'cancelled');
@@ -157,6 +160,7 @@ function oMapHtml(l) {
 }
 
 VIEWS.yetkazish = {
+  need: 'orders debts pins routes cols rets rpend racc short',
   html() {
     const act = S.f.d.tab === 'act', me = S.me.id, t0 = new Date(dayRange(today())[0]), r = routeOf(me);
     const l = act ? pendingOf(me).sort((a, b) => (stopNo(me, a.client_id) ?? 1e4) - (stopNo(me, b.client_id) ?? 1e4) || String(M.clients.get(a.client_id)?.district || '').localeCompare(M.clients.get(b.client_id)?.district || '') || a.date.localeCompare(b.date))
@@ -177,11 +181,14 @@ VIEWS.yetkazish = {
 };
 
 /* order editor */
+// the debt in a window: a window at a shop with a weak connection opens with the debts this phone has (core.js: ready); that they are old is said, and goes away by itself
+// once they come (limFresh). was: how a delivery calls it
+const debtLine = (cid, was) => { const c = M.clients.get(cid), dv = debtOf(cid); return (dv > 0.5 ? `<small class="red">${was || 'Qarzi'}: ${fm(dv)} so'm${!was && c?.debt_limit != null ? ` · limit ${fm(c.debt_limit).replace(/ /g, '\u00a0')}` : ''}</small>` : '') + (isOld('debts') ? '<small class="red">Qarz yangilanmadi</small>' : ''); };
 function pickHtml() {
   const d = S.od;
-  if (d.client_id) { const c = M.clients.get(d.client_id), dv = d.nd ? 0 : debtOf(d.client_id), pt = S.role === 'driver' ? null : ptOf(c);
+  if (d.client_id) { const c = M.clients.get(d.client_id), pt = S.role === 'driver' ? null : ptOf(c);
     return `<div class="chip"><div><b>${esc(c?.name || '—')}</b><small>${esc(cAddr(c))}${c?.phone ? ' · ' + esc(c.phone) : ''}</small>${pt ? `<small>Narx turi: ${esc(pt.name)}</small>` : ''}${!d.id && !d.ret && !d.pay && tmpOf(d.client_id) ? '<small class="grn"><b>Bu do\'konga hozirgina buyurtma yozildi</b> (ro\'yxat hali yangilanmagan)</small>' : ''}
-      ${dv > 0.5 ? `<small class="red">Qarzi: ${fm(dv)} so'm${c?.debt_limit != null ? ` · limit ${fm(c.debt_limit).replace(/ /g, '\u00a0')}` : ''}</small>` : ''}</div>${d.ro ? '' : '<button class="btn sm" type="button" data-a="oPick" data-id="">O\'zgartirish</button>'}</div>`; }
+      <span id="o_dv">${d.nd ? '' : debtLine(d.client_id)}</span></div>${d.ro ? '' : '<button class="btn sm" type="button" data-a="oPick" data-id="">O\'zgartirish</button>'}</div>`; }
   return `<input type="search" id="o_cq" placeholder="Do'kon nomi, telefon yoki manzil" value="${esc(d.pick)}" autocomplete="off" aria-label="Mijozni qidirish"><div class="plist" id="o_clist">${clistHtml()}</div>`;
 }
 function clistHtml() {
@@ -226,6 +233,7 @@ function optSync() {
   const cid = S.od.client_id, near = (a, b) => b != null && Math.abs(a - b) < 0.005, nbs = n => (fm(n) + " so'm").replace(/ /g, '\u00a0');
   for (const r of $$('.it', sbox)) {
     const oc = $('.oc', r), hl = handOf(r), qv = num($('.q', r).value), fits = hl && qv <= +hl.qty, hand = fits && (hl.price_kind !== 'optom' || qv >= +hl.opt_min); if (!oc && !S.od.keep) continue;
+    if (r.dataset.ak != null && !priceSure(r.dataset.p, cid)) continue;   // the lists have come without these goods or this shop: nothing to work the price out of
     // a kept line (see itemsHtml) of the same shop; below its threshold in the owner's fix of a delivered order it goes back to
     // its own usual price, as the delivery would have
     const pid = r.dataset.p, pi = $('.pr', r), s0 = r.dataset.sv?.split('|'), sv = s0 && s0[3] === cid ? s0.slice(0, 3).map(Number) : null;
@@ -297,7 +305,8 @@ function limShow(t) {
 }
 // the debts have come while the window of an order is open (somebody else's order of this shop, its payment): the line and the frame say the new number at once. Nothing else
 // of the window is drawn; the frame does not go from under the hands of who is writing the reason. ids: only these shops were read — then the number of a refusal is old for them
-const limFresh = ids => setTimeout(() => { const d = S.od; if (!d || !$('#o_lim')) return; if (ids?.includes(d.room?.cid)) d.room = null; limShow(d.t || 0); });   // (after the loader: only then its list counts as read)
+const limFresh = ids => setTimeout(() => { const d = S.od, a = $('#o_dv'), b = $('#d_dv'); if (a && d?.client_id && !d.nd) a.innerHTML = debtLine(d.client_id); if (b && S.dl) b.innerHTML = debtLine(S.dl.o.client_id, 'Oldingi qarzi');
+  if (!d || !$('#o_lim')) return; if (ids?.includes(d.room?.cid)) d.room = null; limShow(d.t || 0); });   // (after the loader: only then its list counts as read)
 // the base has refused by one of the three limits: its number is newer than the lists of this phone. What is typed stays, and the field that is wanted is ready
 function limSays(e) {
   const d = S.od, v = e?.details, m = e?.message || ''; if (!d || !$('#o_lim') || v == null) return;
@@ -350,6 +359,7 @@ const KM = 'Kam berish sababi', MOLW = { shelf: 'omborda', van: 'mashinada' }, k
 const kmSee = (kind, x, p) => { if (!('created_at' in x)) return kmV(x) || undefined; const v = p ? kmV(p) : '', l = sentOf(kind, kmV); return !p || !l.length || l.length === 1 && l[0] === v ? v || undefined : l.length === 1 ? l[0] : "noma'lum"; };
 const molSee = (x, p) => { const m = y => y.mol || '', w = v => [v, MOLW[v] || 'omborda'], l = sentOf('ocancel', m); return !('status' in x) ? w(m(x)) : !p || l.every(v => v === S.crMol) ? w(p ? m(p) : '') : ['?', l.length === 1 ? w(l[0])[1] : "noma'lum"]; };
 const shortL = () => HAS.short !== false ? ['short', 'iss'] : [];   // the lists it changes
+const shortIs = () => NET.ok.has('short') ? [] : ['short'];   // read once: it tells whether the base knows of such goods
 // the order as it was asked and as it was given, and where the rest is: read when the order is opened (an agent sees it too). A line that went out with the order again is of an earlier trip
 async function shortFill(o) {
   const el = $('#o_short'); if (!el || HAS.short === false) return; let l = [], er = '';
@@ -363,11 +373,12 @@ async function shortFill(o) {
     ${is.length ? `<div class="tools" style="margin:0">${is.map(x => `<button class="btn sm" data-a="isOpen" data-id="${esc(x.id)}">Farqni ochish (${esc(IST[x.status][1])})</button>`).join('')}</div>` : ''}`;
   el.hidden = !el.textContent.trim();
 }
-// an order from a case or a list of the goods: one that is not in the lists of the phone is read by itself
+// an order from a case or a list of the goods: one that is not in the lists of the phone is read by itself. The lists are read again before its window opens: it is put back (S.far)
 async function oShow(id) {
-  if (!D.orders.some(x => x.id === id)) { const x = await q(sb.from('orders').select('*, order_items(*)').eq('id', id).maybeSingle()); if (!x) return toast("Buyurtma topilmadi yoki sizga ko'rinmaydi", 1); if (!D.orders.some(y => y.id === id)) D.orders = [...D.orders, x]; }
-  orderSheet(id);
+  S.far = null; if (isOld('orders') || !D.orders.some(x => x.id === id)) { S.far = await q(sb.from('orders').select('*, order_items(*)').eq('id', id).maybeSingle()); if (!S.far) return toast("Buyurtma topilmadi yoki sizga ko'rinmaydi", 1); }
+  if (oHas(id)) orderSheet(id);
 }
+const oHas = id => D.orders.some(x => x.id === id) || S.far?.id === id && !!(D.orders = [...D.orders, S.far]);
 // the order a button of an open window is about: given to another driver meanwhile, it is in the lists no more, and the window still shows it
 const oOf = id => D.orders.find(x => x.id === id) || [S.dl?.o, S.od?.o].find(x => x?.id === id) || void toast("Buyurtma ro'yxatda yo'q: boshqa dostavshikka berilgan yoki yakunlangan. Ro'yxatni yangilang", 1);
 function recalc() {
@@ -381,6 +392,8 @@ function recalc() {
     rest.innerHTML = r > 0.5 ? `Qarzga qoladi: <b class="red">${fm(r)} so'm</b>` : r < -0.5 ? `Ortiqcha to'lov (eski qarzga): <b class="grn">${fm(-r)} so'm</b>` : '<b class="grn">To\'liq to\'landi</b>'; }
   return t;
 }
+// the list has come again, and the order is not in it: deleted, or somebody else's now
+const orderGone = () => { closeSheet(); render(); toast("Bu buyurtma ro'yxatda endi yo'q: o'chirilgan yoki boshqa xodimga berilgan", 1); };
 function orderSheet(id, preset = {}) {
   const o = id ? D.orders.find(x => x.id === id) : null, ag = S.role === 'agent';
   // only the owner changes an order with something given by permission; a supervisor only reads
@@ -390,8 +403,9 @@ function orderSheet(id, preset = {}) {
   // the prices of the window come from these lists. The office sends the price it sees, so they must be up to date; an
   // agent's price is worked out by the server: the lists of the morning are enough (unless he may write prices himself),
   // and a new order needs no promotions or wholesale terms (a written one does: it is sent back with what it was given)
-  const again = () => orderSheet(id, preset), own = ag && !D.settings.agent_price, pl = ['ref', ...(own && !o ? [] : ['opt', 'promo']), 'products', 'clients'];
-  if (!tmpWait(o, again) || (!ro && !ready(again, own ? [] : pl, own ? pl : []))) return;
+  // beside them: the debt of the shop, the orders of today (is it a second one?), what is in the stock
+  const again = () => !id || oHas(id) ? orderSheet(id, preset) : orderGone(), own = ag && !D.settings.agent_price, few = own && !o, pl = ['ref', ...(few ? [] : ['opt', 'promo']), 'products', 'clients'];
+  if (!tmpWait(o, again) || !ready(again, ro || own ? [] : pl, !ro && own ? pl : [], null, ['orders', 'debts', 'stock', ...(ro ? ['ref', 'promo', 'clients'] : few ? ['opt', 'promo'] : []), ...(o ? [...shortL(), ...(ro ? [] : ['reasons'])] : [])])) return; S.far = null;
   // what the office has given in an agent's order the base does not let him change (0033): the window opens for reading at once and says so. He may still cancel his own, with a reason
   const lock = ro ? '' : lockOf(o); ro = ro || !!lock;
   S.od = { id: o?.id || '', client_id: o?.client_id || preset.client_id || '', pcid: o?.client_id || preset.client_id || '', pick: '', ro, req: o ? '' : preset.req || '', o };
@@ -488,16 +502,17 @@ async function dlvLook(id) {
   return { visit };
 }
 function deliverSheet(id, was = null) {
-  const o = oOf(id); if (!o || !tmpWait(o, () => deliverSheet(id))) return;
+  const again = () => deliverSheet(id, was), o = oOf(id);
+  if (!o || !tmpWait(o, again) || !ready(again, [], [], null, ['orders', 'debts', 'clients', 'products', 'visits', 'promo', 'ref', 'stock', 'reasons', ...shortIs()])) return;   // (at the shop with no connection it opens with what the phone has)
   if (!was && wMine(e => e.k === 'dlv' && e.id === id || e.k === 'dphoto' && e.c === o.client_id).length) return dlvLook(id).then(x => { if (x) deliverSheet(id, x); });
-  const c = M.clients.get(o.client_id), dv = debtOf(o.client_id), need = S.role === 'driver' && D.settings.photo_deliver !== false;
+  const c = M.clients.get(o.client_id), need = S.role === 'driver' && D.settings.photo_deliver !== false;
   S.dl = { id, visit: was?.visit || D.visits.find(v => v.order_id === id && v.kind === 'delivery' && v.staff_id === S.me.id && v.photo)?.id || null,   // this order's photo is in the base already: no second one
      path: null, pos: null, need, o, debt: false };   // debt: «Hammasi qarzga» is pressed, or the question about the debt is answered
   S.dl.h = geo.watch(p => { if (S.dl) S.dl.pos = p; }, () => { });
   S.ph = { live: false, photo: null, lines: () => [`${c?.name || ''} · ${tm(Date.now())}`, `${S.me.name} · ${o.no}${gpsLine(S.dl?.pos)}`] };
   S.onClose = () => { geo.clear(S.dl?.h); cam.close(); S.dl = null; S.ph = null; };
   openSheet(`${shHead('Yetkazish · ' + o.no)}<div class="sh-b">
-    <div class="chip"><div><b>${esc(c?.name || '—')}</b><small>${esc(cAddr(c))}</small>${c?.phone ? `<small>Tel: ${telA(c.phone)}</small>` : ''}${dv > 0.5 ? `<small class="red">Oldingi qarzi: ${fm(dv)} so'm</small>` : ''}</div></div>
+    <div class="chip"><div><b>${esc(c?.name || '—')}</b><small>${esc(cAddr(c))}</small>${c?.phone ? `<small>Tel: ${telA(c.phone)}</small>` : ''}<span id="d_dv">${debtLine(o.client_id, 'Oldingi qarzi')}</span></div></div>
     <div class="fld"><span>${need ? 'Topshirish rasmi (majburiy)' : 'Topshirish rasmi'} — faqat kamerada shu zahoti</span><div class="cam" id="ph_cam"></div></div>
     ${isBoss() && D.settings.photo_deliver !== false ? `<div class="fld"><label for="d_np">Rasm olinmasa — sababi (majburiy)</label><select id="d_np">${opts(NPR.map(x => [x, x]), '', 'Sababni tanlang')}</select><input id="d_npo" maxlength="250" placeholder="Qanday sabab? (majburiy)" aria-label="Boshqa sabab" hidden></div>` : ''}
     <div class="fld"><span>Topshirilgan miqdor (o'zgargan bo'lsa tuzating)</span>${itemsHtml(itemsOf(o), { only: true, notes: savedNotes(o), asked: true })}</div>
@@ -554,7 +569,8 @@ async function dSave(btn) {
 }
 // where the goods are is asked too: of the office — an order on its way or given to a driver, of a driver — one he has not marked as on its way. His own on the way are in his car
 function cancelSheet(id) {
-  const o = oOf(id); if (!o) return; S.onClose?.(); S.onClose = null;
+  if (!oOf(id) || !ready(() => cancelSheet(id), [], [], null, ['orders', 'reasons', ...shortIs()])) return;
+  const o = oOf(id); S.onClose?.(); S.onClose = null;
   const on = o.status === 'onway', ld = o.status === 'confirmed' && !!o.driver_id, boss = isBoss(), drv = S.role === 'driver', no = HAS.short === false;
   openSheet(`${shHead('Buyurtmani bekor qilish')}<div class="sh-b"><p style="margin:0"><b>${esc(cName(o.client_id))}</b> · ${esc(o.no)} · ${fm(o.total)} so'm ${badge(o.status)}</p>
     ${o.status === 'delivered' ? `<p class="note" style="margin:0">Yetkazilgan buyurtma bekor qilinsa, mollar omborga qaytgan hisoblanadi va do'kon qarzi kamayadi; olingan to'lovlar qoladi. Faqat xato yozilgan bo'lsa bekor qiling; mol qaytsa — «Qaytarish» yozing.</p>` : ''}
@@ -663,7 +679,8 @@ buttons({
     const w = { id: dr, c: dr, p: { ids: [...S.sel], drv: dr, was: Object.fromEntries(S.selDr) } };
     try { await write('oassign', w, async (id, n) => { S.sel.clear(); toast(`${n} ta buyurtma ${sName(dr)}ga biriktirildi`); await saved('orders'); render(); }); }
     catch (e) { if (w.given?.length) { w.given.forEach(o => S.sel.delete(o.id)); render(); const s = $('#bk_dr'); if (s) s.value = dr; } throw e; } }),   // those are ticked no more, the rest and the driver stay chosen: pressed again, they are given
-  oDel: (id, b) => busy(b, async () => { const o = oOf(id); if (!o) return; if (!(await ask(`${o.no} buyurtma butunlay o'chirilsinmi? Buni qaytarib bo'lmaydi.`))) return; await write('odel', { id, c: o.client_id, s: o.total, ok: "O'chirildi" }); }),
+  oDel: (id, b) => busy(b, async () => { const o = D.orders.find(x => x.id === id) || (S.od?.o?.id === id ? S.od.o : null);   // (sent before, the answer lost and the list read since: it is asked about all the same)
+    if (!(await ask(`${o?.no || 'Bu'} buyurtma butunlay o'chirilsinmi? Buni qaytarib bo'lmaydi.`))) return; await write('odel', { id, c: o?.client_id, s: o?.total, ok: "O'chirildi" }); }),
   oCancel: id => cancelSheet(id),
   oCancelSave: (id, b) => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': '), o = S.was, m = $('#cr_mol')?.dataset.kind;
     if (m === '') return toast('Mol qayerda — tanlang: omborda yoki mashinada', 1);
@@ -683,13 +700,10 @@ buttons({
 loaders({
   // unfinished orders always; besides them, the period on screen (office), the chosen day (agent) or today's deliveries (driver)
   orders: async () => {
-    const n0 = NET.n, sel = '*, order_items(*)', lists = [all(() => sb.from('orders').select(sel).in('status', ACTIVE).order('date'))];
-    if (S.role === 'supervisor') lists.push(all(() => sb.from('orders').select(sel).gte('date', S.f.o.from).lte('date', S.f.o.to).order('date')));
-    else if (isBoss()) lists.push(all(() => sb.from('orders').select(sel).gte('date', S.f.o.from).lte('date', S.f.o.to).order('date')),
-      all(() => sb.from('orders').select(sel).eq('status', 'delivered').gte('delivered_at', dayRange(today())[0]).order('date'))); // for the Panel's "today" table
-    else if (S.role === 'agent') lists.push(...[...new Set([S.f.a.date, today()])].map(d => all(() => sb.from('orders').select(sel).eq('date', d).order('date'))));   // and today's: «Xarita» marks the shops of today's orders
-    else lists.push(all(() => sb.from('orders').select(sel).eq('status', 'delivered').gte('delivered_at', dayRange(today())[0]).order('date')));
-    const m = new Map(); for (const l of await Promise.all(lists)) for (const o of l) m.set(o.id, o);
+    const n0 = NET.n, days = `and(date.gte.${S.f.o.from},date.lte.${S.f.o.to})`, brought = `and(status.eq.delivered,delivered_at.gte."${dayRange(today())[0]}")`;   // brought today: the Panel's table, the driver's day
+    // (one question for all of them; page after page needs an order in which no two are equal)
+    const w = [`status.in.(${ACTIVE.join(',')})`, ...(S.role === 'supervisor' ? [days] : isBoss() ? [days, brought] : S.role === 'agent' ? [...new Set([S.f.a.date, today()])].map(d => `date.eq.${d}`) : [brought])];   // an agent: and today's — «Xarita» marks the shops of today's orders
+    const l = await all(() => sb.from('orders').select('*, order_items(*)').or(w.join(',')).order('date').order('id')), on = o => ACTIVE.includes(o.status), m = new Map([...l.filter(on), ...l.filter(o => !on(o))].map(o => [o.id, o]));
     if (!newer('orders', n0)) return;
     // written on this phone after this reading began: it cannot know them yet; one that began later does
     for (const [id, t] of TMP) { if (t.n < n0) TMP.delete(id); else m.set(id, t.o); }

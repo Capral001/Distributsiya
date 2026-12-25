@@ -1,5 +1,5 @@
 import { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, today, addDays, dFull, hm, tm, dayRange, opts, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, sheet, sbox, isBoss, isRahbar, sName, cName, noTbl, q, write, wSum, wItems, wDay, noDup, sameN, toast, errText, ask, openSheet, closeSheet, shHead, busy, wHalf, okDrop, fmq, dayFld, dayOk, NET, newer, load, readIn, netDraw, saved, ready, render } from './core.js';
+import { sb, wOpen, sheet, sbox, isBoss, isRahbar, sName, cName, noTbl, q, write, wSum, wItems, wDay, noDup, sameN, toast, errText, ask, openSheet, closeSheet, shHead, busy, wHalf, okDrop, fmq, dayFld, dayOk, NET, newer, load, readIn, netDraw, saved, ready, render, freshen } from './core.js';
 import { pShort, itemsOf, itemsHtml, readItems, segOf } from './orders.js';
 import { delBtn, defBox, boxOf, boxOpts, sumW, boxW, dfSum, fixHtml, fixFill, fixWhy, docFix, fixW, boxAsk, lostExp } from './cash.js';
 import { ACT_K } from './clients.js';
@@ -103,6 +103,7 @@ async function s30Load() {
   if (S.view === 'ombor' && sheet.hidden) render();
 }
 VIEWS.ombor = {
+  need: 'stock costs counts receipts rpend racc rstock sup spays woffs fixes boxes short iss',   // (iss: which of the goods written off are of a case)
   html() {
     const rows = D.products.map(p => { const s = D.stock.get(p.id) || { in: 0, out: 0, res: 0 }; return { p, s, q: s.in - s.out, f: s.in - s.out - s.res }; });
     const started = rows.some(r => r.s.in); s30Load();
@@ -216,6 +217,7 @@ async function qbSave(btn) {
   await busy(btn, () => write('accept', { c: did, p: { driver_id: did === '-' ? '' : did, note, items } }, async () => { closeSheet(); toast('Qabul qilindi'); await saved('rpend', 'racc', 'rstock', 'stock', 'rep', 'pnl'); render(); }));
 }
 function qbOpen(id) {
+  if (!ready(() => qbOpen(id), [], [], null, ['racc', 'rets'])) return;
   const a = D.racc.find(x => x.id === id); if (!a) return;
   const rt = rid => D.rets.find(r => r.id === rid);
   openSheet(`${shHead(`Qabul ${a.no}`)}<div class="sh-b">
@@ -243,7 +245,7 @@ function supHtml() {
     ${D.spays.slice(0, 20).map(p => `<tr><td>${dFull(p.date)}</td><td>${esc(supName(p.supplier_id))}</td><td>${esc(boxOf(p.cashbox_id, 'cash'))}</td><td>${esc(p.note || '')}${p.created_by ? `<br><small class="mut">${esc(sName(p.created_by))}</small>` : ''}${fixHtml(p.id)}</td><td class="n">${fm(p.amount)}</td><td><div class="tools" style="flex-wrap:nowrap"><button class="btn sm" data-a="spEdit" data-id="${esc(p.id)}">O'zgartirish</button>${delBtn('spDel', p.id)}</div></td></tr>`).join('')}</tbody></table>` : ''}</section>`;
 }
 function supSheet(id) {
-  if (id && !ready(() => supSheet(id), ['sup'])) return;
+  if (!ready(() => supSheet(id), id ? ['sup'] : [], ['sup'], null, id ? ['receipts', 'spays', 'fixes'] : [])) return;   // (a new one: its name is looked for among those there are)
   const s = id ? D.sups.find(x => x.id === id) : { name: '', phone: '', inn: '', note: '', active: true }; if (!s) return;
   const d = id && D.sdebt.get(id), used = d && (d.b || d.p || d.d);
   const hist = id ? [...D.receipts.filter(r => r.supplier_id === id).map(r => ({ date: r.date, t: `${minT(r) || 'Kirim'}${r.note ? ': ' + r.note : ''}`, v: +r.total, at: r.created_at })),
@@ -261,13 +263,13 @@ function supSheet(id) {
 }
 async function supSave(id, btn) {
   const name = $('#su_n').value.trim(); if (!name) return toast('Nomini yozing', 1);
-  if (D.sups.some(s => s.id !== id && s.id !== S.wr?.supnew?.id && s.name.toLowerCase() === name.toLowerCase())) return toast(`«${name}» ro'yxatda bor`, 1);
+  if (D.sups.some(s => s.id !== id && s.id !== S.wr?.supnew?.id && s.name.toLowerCase() === name.toLowerCase()) && !(!id && wOpen('supnew'))) return toast(`«${name}» ro'yxatda bor`, 1);   // (his own, whose answer was lost: write() says that it is there)
   const v = s => $(s).value.trim() || null, row = { name, phone: v('#su_ph'), inn: v('#su_inn'), note: v('#su_note'), ...(id ? { active: $('#su_a').checked } : {}) };
   await busy(btn, () => write(id ? 'supfix' : 'supnew', { p: row, ...(id ? { id, old: S.was } : {}) }, async () => { closeSheet(); toast('Saqlandi'); await saved('sup'); render(); }));
 }
 // x: one that is there is being changed
 function spSheet(sid, x = null) {
-  if (!ready(() => { const y = x && D.spays.find(p => p.id === x.id); if (!x || y) spSheet(y ? y.supplier_id : sid, y || null); }, ['sup', ...(x ? ['spays'] : [])], ['boxes'])) return;
+  if (!ready(() => { const y = x && D.spays.find(p => p.id === x.id); if (!x || y) spSheet(y ? y.supplier_id : sid, y || null); }, ['sup', ...(x ? ['spays'] : [])], ['boxes'], null, x ? ['fixes'] : [])) return;
   const s = D.sups.find(x => x.id === sid), d = D.sdebt.get(sid); if (!s) return;
   openSheet(`${shHead(x ? "To'lovni o'zgartirish" : `To'lov: ${s.name}`)}<div class="sh-b">
     ${x ? `<label class="fld"><span>Kimga</span><select id="sp_sup">${opts(D.sups.filter(y => y.active || y.id === sid).map(y => [y.id, y.name]), sid)}</select></label>` : ''}
@@ -282,11 +284,12 @@ async function spSave(sid, btn) {
   const date = dayOk('#sp_date'), old = S.was; if (!date) return;
   const p = { supplier_id: old ? $('#sp_sup').value : sid, amount: a, date, note: $('#sp_note').value.trim() || null, ...(D.boxes.length ? { cashbox_id: $('#sp_box').value || null } : {}) };
   if (old) return docFix(btn, 'suppayfix', old.id, p, async () => { closeSheet(); toast("O'zgartirildi"); await saved('sup', 'spays', 'boxrep', 'fixes'); render(); });
+  const name = supName(sid);
   await busy(btn, async () => { if (await boxAsk('suppay', 'supplier_payments', p)) await write('suppay', { c: sid, s: a, p }, async () => {
-    closeSheet(); toast(`To'lov saqlandi: ${supName(sid)}, ${fm(a)} so'm`); await saved('sup', 'spays', 'boxrep'); render(); }); });
+    closeSheet(); toast(`To'lov saqlandi: ${name}, ${fm(a)} so'm`); await saved('sup', 'spays', 'boxrep'); render(); }); });
 }
 function recSheet() {
-  if (!ready(recSheet, [], ['sup'])) return;
+  if (!ready(recSheet, [], ['sup'], null, ['costs', 'stock', 'ref'])) return;
   const sups = D.sups.filter(s => s.active);
   openSheet(`${shHead('Kirim')}<div class="sh-b">
     <div class="row2">${dayFld('r_date')}<label class="fld"><span>Hujjat yoki izoh</span><input id="r_note" placeholder="Nakladnoy raqami"></label></div>
@@ -382,7 +385,7 @@ async function mnSave(btn) {
 }
 // goods written off: spoiled, damaged, lost; out of stock, and a loss at purchase cost
 function woSheet(brak = false) {
-  if (!ready(() => woSheet(brak), brak ? ['rstock'] : [], ['reasons', 'sup', 'stock'])) return;
+  if (!ready(() => woSheet(brak), brak ? ['rstock'] : [], ['reasons', 'sup', 'stock'], null, ['costs', 'rstock', 'ref'])) return;
   const rs = D.reasons.filter(r => r.kind === 'writeoff' && r.active);
   const bl = brak ? D.products.filter(p => (D.rstock.get(p.id)?.b || 0) > 1e-9) : [];
   if (brak && !bl.length) return toast("Brak omborida mol yo'q", 1);
@@ -406,7 +409,7 @@ async function woSave(btn, brak = false) {
 }
 // a stock count: what is really in the warehouse; the difference corrects the stock
 function cntSheet() {
-  if (!ready(cntSheet, [], ['counts', 'rpend', 'rets', 'orders', 'stock', ...(HAS.short === false ? [] : ['short'])])) return;   // (what is in the vans is asked and told by these)
+  if (!ready(cntSheet, ['stock', 'orders', 'rets', 'rpend', 'counts', ...(HAS.short === false ? [] : ['short'])])) return;   // up to date only: what is in the vans is asked and told by these, and the difference corrects the stock
   const none = !D.counts.length, first = none && ![...D.stock.values()].some(s => s.in);
   // orders given to drivers: their goods may be in the van already or still on the shelf; the count asks (finding 6)
   const dro = D.orders.filter(o => !o.archive && (o.status === 'onway' || (o.status === 'confirmed' && o.driver_id)));
@@ -452,7 +455,7 @@ async function cntSave(btn) {
   await busy(btn, () => write('count', { p: { note: $('#c_note').value.trim(), opening, where, wseen, items: items.map(i => ({ product_id: i.product_id, actual: i.actual, seen: i.h })) } }, async () => { closeSheet(); toast('Sanoq saqlandi'); await saved('counts', 'stock', 'rep', 'pnl'); render(); }));
 }
 function prodSheet(id) {
-  if (id && !ready(() => prodSheet(id), ['products', 'costs'])) return;   // its price and cost are written back
+  if (!ready(() => prodSheet(id), id ? ['products', 'costs'] : [], [], null, ['costs'])) return;   // its price and cost are written back
   const p = id ? M.products.get(id) : { name: '', short: '', unit: 'blok', price: 0, sort: D.products.length + 1, active: true };
   openSheet(`${shHead(id ? p.name : 'Yangi mahsulot')}<div class="sh-b">
     <label class="fld"><span>Nomi</span><input id="pr_name" value="${esc(p.name)}"></label>
@@ -563,6 +566,8 @@ buttons({
   qbSave: (id, b) => qbSave(b),
   qbOpen: id => qbOpen(id),
   qbCancel: (id, b) => busy(b, async () => { const a = D.racc.find(x => x.id === id); if (!a) return;
+    // (is it sold already? The window does not show the stock: what is not fresh is read first)
+    if ((await freshen('stock')).length) throw new Error("Ombor qoldig'i yuklanmadi, qabul bekor qilinmadi: birozdan keyin yana bosing.");
     const minus = [...qbTot((a.ret_accept_items || []).filter(i => i.active).map(i => ({ product_id: i.product_id, qty: i.good })))]
       .filter(([p, g]) => { const s = D.stock.get(p); return g > 0 && (s ? s.in - s.out : 0) < g; }).map(([p]) => pShort(p));
     const why = await ask(`${a.no} qabuli bekor qilinsinmi? Uning mollari yana «mashinada» bo'ladi: sotuv omboridan va brakdan chiqadi, keyin qaytadan qabul qilinadi.${minus.length ? ` Diqqat: ${minus.join(', ')} omborda kamroq qolgan (sotilgan) — qoldiq minusga tushadi, to'g'ri qabul qilinganda tiklanadi.` : ''}`, 1); if (!why) return;
