@@ -1,7 +1,8 @@
-import { $, $$, esc, fm, fmi, num, sum, today, addDays, dFull, dayRange, tm, opts, RST, RK, monthName, shiftMonth, monthOpts, S, D, HAS, rsn, M, VIEWS, tkDay, buttons, writes, loaders, changing } from './base.js';
-import { sb, sbox, isBoss, sName, cName, cAddr, errText, noTbl, all, write, wAnswer, wSum, wItems, wWho, wDay, toast, ask, openSheet, closeSheet, shHead, busy, cam, fillPhotos, phRender, uploadPhoto, staffBy, fmq, MO, load, readIn, saved, ready, netDraw, render, SEEN } from './core.js';
+import { $, $$, esc, fm, fmi, num, sum, today, addDays, dFull, dayRange, tm, opts, RST, RK, monthName, shiftMonth, monthOpts, SQB, S, D, HAS, rsn, M, VIEWS, tkDay, buttons, writes, loaders, changing } from './base.js';
+import { sb, sbox, isBoss, sName, cName, cAddr, errText, noTbl, all, write, wAnswer, wSum, wItems, wWho, wDay, toast, ask, openSheet, closeSheet, shHead, busy, qtyOk, cam, fillPhotos, phRender, uploadPhoto, staffBy, fmq, MO, load, readIn, saved, ready, netDraw, render, SEEN } from './core.js';
 import { pShort, telA, navLinks, pickHtml, itemsHtml, readItems, recalc } from './orders.js';
 import { pinLine } from './routes.js';
+import { sqHtml, sqDraw, sqNew, sqSays, sqTake, sqRead } from './sanoq.js';
 // two returns of one shop (goods of two deliveries) stand one after the other, and each says that there is another one
 const rTog = l => l.flatMap((x, i) => l.findIndex(y => y.client_id === x.client_id) === i ? l.filter(y => y.client_id === x.client_id) : []);
 const rMore = x => x?.driver_id ? D.rets.filter(r => r.id !== x.id && r.client_id === x.client_id && r.driver_id === x.driver_id && r.status === 'new') : [];
@@ -58,13 +59,14 @@ function retSheet(id, preset = {}) {
       : `<div class="fld"><span>${fin ? "Olingan miqdor (kam bo'lsa tuzating)" : 'Mahsulotlar'}</span>${itemsHtml(r.return_items || [], { ro: !fin, only: true })}</div>`}
     <p class="mut" id="r_hint" style="margin:0;font-size:13px">${rHint(kind)}</p>
     <label class="fld"><span>Izoh</span><textarea id="r_note" rows="2"${edit || fin ? '' : ' readonly'}>${esc((r || rq)?.note || '')}</textarea></label>
-    ${edit ? `<div class="over" id="r_byb" hidden><label class="fld"><span>Mollarni kim olib keldi?</span><select id="r_by">${opts([...drs, ['office', "Dostavshiksiz: mollar ofisda (do'kon o'zi keltirgan)"]], '', 'Tanlang')}</select></label></div>` : ''}
+    ${edit ? `<div class="over" id="r_byb" hidden><label class="fld"><span>Mollarni kim olib keldi?</span><select id="r_by">${opts([...drs, ['office', "Dostavshiksiz: mollar ofisda (do'kon o'zi keltirgan)"]], '', 'Tanlang')}</select></label></div>${boss ? sqHtml('ket') : ''}` : ''}
     ${r?.status === 'cancelled' && r.cancel_reason ? `<p class="note red">Bekor qilish sababi: ${esc(r.cancel_reason)}</p>` : ''}${r && HAS.qb && r.status === 'done' ? qbWhere(r) : ''}
     ${r ? `<p class="mut" style="font-size:13px;margin:0">Yozildi: ${tm(r.created_at)}${r.created_by ? ' · ' + esc(sName(r.created_by)) : ''}${r.req_id && D.rreq.some(x => x.id === r.req_id) ? ` · so'rov ${esc(D.rreq.find(x => x.id === r.req_id).no)}` : ''}${r.done_at ? `<br>Olindi: ${tm(r.done_at)}${r.done_by ? ' · ' + esc(sName(r.done_by)) : ''}` : ''}</p>` : ''}
   </div><div class="sh-f"><span class="tot">Qiymati: <b id="o_tot">0</b> so'm</span>
     ${r && r.status !== 'cancelled' && (boss || fin) ? `<button class="btn danger" data-a="rtCancel" data-id="${esc(r.id)}">Bekor qilish</button>` : ''}
     ${edit ? `<button class="btn" data-a="close">Yopish</button><button class="btn" data-a="rtSave">Saqlash</button><button class="btn pri" data-a="rtSave" data-id="done">Olindi</button>`
       : fin ? `<button class="btn" data-a="close">Yopish</button><button class="btn pri" data-a="rtFinish" data-id="${esc(r.id)}">Mollarni oldim</button>` : '<button class="btn" data-a="close">Yopish</button>'}</div>`);
+  if (edit) $('#r_date').onchange = () => sqNew();
   recalc(); if (rq?.photo) fillPhotos();
   if (edit) rtOrders(S.od.client_id);
 }
@@ -130,7 +132,7 @@ const rtLines = () => $$('#r_ord .it', sbox).map(x => ({ o: x.dataset.o, p: x.da
 function rtReady(l) {
   const d = S.od, st = d.rl?.st; if (!d.client_id) return toast('Mijozni tanlang', 1), false;
   if (st !== 'ok') return toast(st === 'err' ? "Do'kon olgan mollar o'qilmadi: «Qayta o'qish»ni bosing. Hech narsa yozilmadi." : "Do'kon olgan mollar hali o'qilmoqda, biroz kuting", 1), false;
-  if (!l.length) return toast('Kamida bitta mahsulot sonini kiriting', 1), false;
+  if (!qtyOk()) return false; if (!l.length) return toast('Kamida bitta mahsulot sonini kiriting', 1), false;
   const bad = l.find(i => i.q < 0 || !d.ask && i.q > i.n + 1e-9); if (!bad) return true;
   const o = bad.row.closest('details'); if (o) o.open = true; $('.q', bad.row).focus();
   toast(bad.q < 0 ? "Miqdor manfiy bo'lishi mumkin emas" : `«${pShort(bad.p)}»: ko'pi bilan ${fmq(bad.n)} qaytarish mumkin`, 1); return false;
@@ -204,22 +206,25 @@ async function rtSave(btn, done) {
   const d = S.od, l = rtLines(); if (!rtReady(l)) return;
   // «Olindi»: who has brought the goods is asked, never guessed (the driver above is only who is to go for them)
   const by = $('#r_by').value; if (done && !by) { $('#r_byb').hidden = false; $('#r_byb').scrollIntoView({ block: 'center' }); $('#r_by').focus(); return toast('Mollarni kim olib kelganini tanlang', 1); }
+  // an exchange moves the stock at once: goods that were counted are asked about (sanoq.js)
+  const sq = done ? sqRead() : {}; if (!sq) return;
   const items = l.map(i => ({ order_id: i.o || null, product_id: i.p, qty: i.q })), docs = new Set(l.map(i => i.o)).size;
   const p = { id: d.id || null, client_id: d.client_id, kind: $('#r_kind').value, reason: $('#r_reason').value, note: $('#r_note').value.trim(), items, driver_id: (done ? by === 'office' ? '' : by : $('#o_dr').value) || null,
-    restock: $('#r_restock').checked, date: $('#r_date').value || today(), done: !!done, ...(done ? { by: by === 'office' ? 'office' : 'driver' } : {}) };
+    restock: $('#r_restock').checked, date: $('#r_date').value || today(), done: !!done, ...(done ? { by: by === 'office' ? 'office' : 'driver' } : {}), ...sq };
   if (done && !(await ask(`Mollar qaytib keldimi? Olib kelgan: ${by === 'office' ? "dostavshiksiz (mollar ofisda)" : sName(by)}.${p.kind === 'return' ? ` Do'kon qarzi ${fm(recalc())} so'mga kamayadi.` : ''}`))) return;
   await busy(btn, () => rtTry(async () => {
+    S.sqNow = null;
     try {
       await write(d.id ? 'retfix' : d.rq ? 'retreq' : 'ret', { c: d.client_id, s: recalc(), p, ...(d.id ? { id: d.id, seen: d.seen } : {}), ...(d.rq ? { rq: d.rq.id } : {}) },
-        async () => { closeSheet(); toast((done ? 'Olindi' : d.id ? 'Saqlandi' : 'Qaytarish yozildi') + (docs > 1 ? `: ${docs} ta hujjat, har yetkazish bo'yicha alohida` : '')); await saved('rets', 'debts', 'stock', 'rep', ...(HAS.qb ? ['rpend', 'rstock'] : []), ...(d.rq ? ['rreq'] : [])); render(); });
+        async () => { closeSheet(); toast((done ? 'Olindi' : d.id ? 'Saqlandi' : 'Qaytarish yozildi') + (docs > 1 ? `: ${docs} ta hujjat, har yetkazish bo'yicha alohida` : '')); await saved('rets', 'debts', 'stock', 'rep', ...(HAS.qb ? ['rpend', 'rstock'] : []), ...(d.rq ? ['rreq'] : []), ...(sq.sanoq ? ['counts', 'iss'] : [])); render(); });
     } catch (e) {   // the numbers have changed meanwhile: they are read again, what is typed stays
-      if (S.od === d && /ko'pi bilan|qaytarish mumkin/.test(e.message)) rtOrders(d.client_id, 'again'); else if (d.rq && /So'rov allaqachon/.test(e.message)) readIn(['rreq', 'rets']).then(netDraw);
+      if (S.od === d && sqTake()) throw e; if (S.od === d && /ko'pi bilan|qaytarish mumkin/.test(e.message)) rtOrders(d.client_id, 'again'); else if (d.rq && /So'rov allaqachon/.test(e.message)) readIn(['rreq', 'rets']).then(netDraw);
       throw e;
     }
   }));
 }
 async function rtFinish(id, btn) {
-  const items = readItems(true), r = D.rets.find(x => x.id === id), was = new Map((r?.return_items || []).map(i => [i.product_id, +i.qty]));
+  if (!qtyOk()) return; const items = readItems(true), r = D.rets.find(x => x.id === id), was = new Map((r?.return_items || []).map(i => [i.product_id, +i.qty]));
   if (items.some(i => Number.isNaN(i.price))) return toast("Narxni to'g'ri yozing: masalan 12000 yoki 12 000", 1);
   if (!items.some(i => i.qty > 0)) return toast("Miqdor kiritilmagan. Qaytarish bo'lmasa, «Bekor qilish»ni bosing", 1);
   if (items.some(i => i.qty < 0)) return toast("Miqdor manfiy bo'lishi mumkin emas", 1);
@@ -257,7 +262,7 @@ const retLook = async id => { const get = () => sb.from('returns').select('*, re
   const o = await get().eq('client_id', x.client_id).eq('created_by', x.created_by).eq('created_at', x.created_at).order('no'); if (o.error) return o; const l = o.data.some(y => y.id === id) ? o.data : [x];
   return { data: { ...x, no: l.map(y => y.no).join(', '), total: sum(l, y => y.total), return_items: l.flatMap(y => y.return_items.map(i => ({ ...i, order_id: y.order_id }))) }, error: null }; };
 const retTxt = r => [cName(r.client_id), r.no, +r.total ? wSum(r.total) : ''].filter(Boolean).join(', ');
-const retW = { rpc: 'save_return', tbl: 'returns', sel: '*, return_items(*)', lists: ['rets', 'debts', 'stock', 'rep', 'rpend', 'rstock'], see: seeR, txt: retTxt, open: id => retSheet(id) };
+const retW = { rpc: 'save_return', tbl: 'returns', sel: '*, return_items(*)', lists: ['rets', 'debts', 'stock', 'rep', 'rpend', 'rstock', 'counts', 'iss'], blind: [SQB, p => p.sanoq], says: e => sqSays(e), see: seeR, txt: retTxt, open: id => retSheet(id) };
 const retNew = { ...retW, look: retLook,   // a new one
   twin: w => D.rets.find(r => { const its = w.p.items.filter(i => i.order_id === r.order_id); return its.length && r.client_id === w.p.client_id && r.kind === w.p.kind && r.status !== 'cancelled' && tkDay(r.created_at) === today() && JSON.stringify(rGoods(r)[0]) === JSON.stringify(rGoods({ items: its })[0]); }) };
 const rqStep = { step: 1, tbl: 'return_requests', rpc: 'return_req_set', lists: ['rreq', 'rets'], txt: rqTxt, act: x => x.status !== 'new', at: x => x.done_at, who: x => x.done_by };
@@ -266,16 +271,16 @@ writes({
   // a waiting return changed or taken back: with the version this window showed (the base refuses an older one); mine is what holds what this
   // window sent, whoever's name is on it
   retfix: { ...retW, t: 'Qaytarish', arg: w => ({ p: { ...w.p, seen: w.seen } }), at: r => r.done_at || r.updated_at || r.created_at, act: () => true },
-  retfin: { ...retW, t: 'Qaytgan mollarni olish', rpc: 'finish_return', arg: w => ({ p: { ...w.p, seen: w.seen } }), at: r => r.done_at, act: r => r.status === 'done', open: null, fix: "Xato bo'lsa, ofisga ayting.",
+  retfin: { ...retW, blind: null, t: 'Qaytgan mollarni olish', rpc: 'finish_return', arg: w => ({ p: { ...w.p, seen: w.seen } }), at: r => r.done_at, act: r => r.status === 'done', open: null, fix: "Xato bo'lsa, ofisga ayting.",
     see: x => ({ Mahsulotlar: wItems(x.items || x.return_items), Izoh: x.note || undefined }) },
-  rcancel: { step: 1, t: 'Qaytarishni bekor qilish', tbl: 'returns', rpc: 'cancel_return_was', arg: (w, old) => ({ rid: w.id, reason: w.p.reason, was: old?.status ?? null }), lists: ['rets', 'debts', 'stock', 'rep'], act: r => r.status === 'cancelled',
+  rcancel: { step: 1, t: 'Qaytarishni bekor qilish', tbl: 'returns', rpc: 'cancel_return_was', arg: (w, old) => ({ rid: w.id, reason: w.p.reason, was: old?.status ?? null }), lists: ['rets', 'debts', 'stock', 'rep', 'rpend', 'rstock', 'counts', 'iss', 'late'], act: r => r.status === 'cancelled',
     says: (e, x, w) => x && w.old && x.status !== w.old.status ? `Qaytarish holati shu orada o'zgargan. Bazada — ${RST[x.status] || x.status}. Bekor qilinmadi: oynani yopib, qayta oching.` : '', txt: retTxt, see: x => ({ Sababi: (x.status ? x.cancel_reason : x.reason) || '' }) },
   // an agent's request; written into a return by the office — the base writes both together, and once; rejected, or taken back by the agent
   rreq: { t: "Qaytarish so'rovi", tbl: 'return_requests', sel: '*, return_request_items(*)', rpc: 'rec_new', arg: (w, id) => ({ fn: 'save_return_req', p: { ...w.p, rid: id } }), lists: ['rreq'], txt: rqTxt, loose: ['Rasm'],
     see: x => ({ Mijoz: [x.client_id, cName(x.client_id)], Turi: [x.kind, RK[x.kind]], Mahsulotlar: wItems(x.items || x.return_request_items), Sabab: x.reason || '', Izoh: x.note || '', Rasm: [x.photo || '', x.photo ? 'bor' : "yo'q"] }),
     twin: w => D.rreq.find(x => x.client_id === w.p.client_id && x.kind === w.p.kind && x.status === 'new' && x.created_by === S.me.id && tkDay(x.created_at) === today() && JSON.stringify(wItems(x.return_request_items)[0]) === JSON.stringify(wItems(w.p.items)[0])),
     fix: "Xato bo'lsa, ro'yxatda «Qaytarib olish»ni bosib, yangisini yozing." },
-  retreq: { ...retNew, t: "So'rov bo'yicha qaytarish", rpc: 'rec_new', arg: (w, id) => ({ fn: 'return_from_request', p: { ...w.p, rid: id }, req: w.rq }), lists: [...retNew.lists, 'rreq'], about: (r, w) => r.req_id === w.rq },
+  retreq: { ...retNew, sure: 1, t: "So'rov bo'yicha qaytarish", rpc: 'rec_new', arg: (w, id) => ({ fn: 'return_from_request', p: { ...w.p, rid: id }, req: w.rq }), lists: [...retNew.lists, 'rreq'], about: (r, w) => r.req_id === w.rq },
   rqno: { ...rqStep, t: "So'rovni rad etish", arg: w => ({ rid: w.id, st: 'rejected', why: w.p.why }), see: x => ({ Holat: rqSt(x, 'rejected'), Sababi: x.why || '' }) },
   rqback: { ...rqStep, t: "So'rovni qaytarib olish", arg: w => ({ rid: w.id, st: 'withdrawn', why: null }), see: x => ({ Holat: rqSt(x, 'withdrawn') }) },
 });
@@ -289,7 +294,7 @@ buttons({
   rtCancel: id => rtCancelSheet(id),
   rtCancelSave: (id, b) => busy(b, async () => { const r = [$('#cr').value, $('#crn').value.trim()].filter(Boolean).join(': ');
     const x = D.rets.find(y => y.id === id);
-    await rtTry(() => write('rcancel', { id, c: x?.client_id, s: x?.total, p: { reason: r }, old: S.was, ok: 'Qaytarish bekor qilindi' }, async () => { closeSheet(); await saved('rets', 'debts', 'stock', 'rep', ...(HAS.qb ? ['rpend', 'rstock'] : [])); render(); })); }),
+    await rtTry(() => write('rcancel', { id, c: x?.client_id, s: x?.total, p: { reason: r }, old: S.was, ok: 'Qaytarish bekor qilindi' }, async () => { closeSheet(); await saved('rets', 'debts', 'stock', 'rep', ...(HAS.qb ? ['rpend', 'rstock'] : []), 'counts', 'iss', 'late'); render(); })); }),
   cRet: id => retSheet('', { client_id: id }),
   oRet: id => retSheet('', { order_id: id }),
   rtAgain: () => rtOrders(S.od?.client_id),
@@ -334,7 +339,7 @@ changing({
   '#q_m': t => { S.f.q.m = t.value; load('rets').then(render); },
   // who has brought them is the driver of the return: the field above shows the same person, one answer in the window, not two
   '#r_by': t => { const o = $('#o_dr'); if (t.value) o.value = t.value === 'office' ? '' : t.value; o.disabled = !!t.value; },
-  '#r_kind': t => { $('#r_hint').textContent = rHint(t.value); const rs = $('#r_restock'); if (rs) rs.checked = t.value === 'return'; },
+  '#r_kind': t => { $('#r_hint').textContent = rHint(t.value); const rs = $('#r_restock'); if (rs) rs.checked = t.value === 'return'; sqDraw(); },
 });
 
 export { drvRetCard, rTog, rtOrders, rtOver, rqTeam, rqLine };

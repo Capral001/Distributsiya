@@ -3,7 +3,7 @@ import { sb, wOpen, sheet, isBoss, sName, cName, hasLL, parseLoc, errText, noTbl
 import { chNorm } from './clients.js';
 import { badge, pShort, orderSheet } from './orders.js';
 import { pastOf } from './promos.js';
-import { boxName, IST, issDiff, issFine, isBox, isMol, whoOf, issWhere, issOf, moveWhy, fixBits, dfSum } from './cash.js';
+import { boxName, IST, issDiff, issFine, isBox, isMol, isGoods, noCost, kamOf, kamTxt, issCarry, issSince, whoOf, issWhere, issOf, moveWhy, fixBits, dfSum } from './cash.js';
 import { supName, minT } from './stock.js';
 /* reference lists: territories, shop categories, price types and their prices, reasons (office) */
 // key → table, its name in the app, its rows, the shops using a row (reasons are kept as text, so any can go)
@@ -18,6 +18,9 @@ const REF = {
   r_cash: { tbl: 'reasons', kind: 'cash', t: 'Kassa farqi sababi', rows: () => D.reasons.filter(x => x.kind === 'cash') },
   r_hand: { tbl: 'reasons', kind: 'hand', t: 'Kam topshirish sababi', rows: () => D.reasons.filter(x => x.kind === 'hand') },
   r_short: { tbl: 'reasons', kind: 'short', t: 'Kam yetkazish sababi', rows: () => D.reasons.filter(x => x.kind === 'short') },
+  r_accept: { tbl: 'reasons', kind: 'accept', t: 'Qabulda kam chiqish sababi', rows: () => D.reasons.filter(x => x.kind === 'accept') },
+  r_cless: { tbl: 'reasons', kind: 'count_less', t: 'Sanoqda kam chiqish sababi', rows: () => D.reasons.filter(x => x.kind === 'count_less') },
+  r_cmore: { tbl: 'reasons', kind: 'count_more', t: "Sanoqda ko'p chiqish sababi", rows: () => D.reasons.filter(x => x.kind === 'count_more') },
   r_cout: { tbl: 'reasons', kind: 'cash_out', t: 'Pul olish sababi', rows: () => D.reasons.filter(x => x.kind === 'cash_out') },
   r_cin: { tbl: 'reasons', kind: 'cash_in', t: 'Pul kiritish sababi', rows: () => D.reasons.filter(x => x.kind === 'cash_in') },
   exp_cats: { tbl: 'expense_categories', t: 'Xarajat turi', rows: () => D.ecats },
@@ -51,7 +54,7 @@ VIEWS.malumot = {
       <section class="sec"><h2>Narx turlari</h2><p class="sub">Har xil do'konlarga har xil narx: do'kon kartasida narx turini tanlaysiz (yoki «Mijozlar»da birdan ko'p do'konga). Narx turi yo'q do'kon asosiy narxni to'laydi.</p>${refList('price_types')}${priceGrid()}</section>
       ${HAS.chain ? `<section class="sec"><h2>Tarmoqlar</h2><p class="sub">Bir nechta filiali bor do'konlar (masalan, «Buka fitness»): do'kon kartasida tarmog'ini tanlaysiz. Har filialning qarzi, hisobi, mas'ul shaxsi va telefoni alohida; «Hisobotlar → Tarmoqlar»da — tarmoq bo'yicha jami va har filial.</p>${refList('chains')}</section>` : ''}
       <section class="sec"><h2>Sabablar</h2><p class="sub">Agent va dostavshik ro'yxatdan tanlaydi. Avval yozilganlar o'zgarmaydi: nomni o'zgartirsangiz, yangisi keyingi yozuvlarga qo'llanadi.</p>
-      <div class="grid2"><div><h3>Tashrif natijasi («Keldim»)</h3>${refList('r_visit')}</div><div><h3>Buyurtmani bekor qilish</h3>${refList('r_cancel')}</div><div><h3>Qaytarish sababi</h3>${refList('r_return')}</div>${HAS.sup ? `<div><h3>Hisobdan chiqarish sababi</h3>${refList('r_writeoff')}</div>` : ''}${HAS.iss ? `<div><h3>Kassa farqi sababi</h3>${refList('r_cash')}</div>` : ''}${HAS.far ? `<div><h3>Kam topshirish sababi</h3>${refList('r_hand')}</div><div><h3>Kassadan pul olindi</h3>${refList('r_cout')}</div><div><h3>Kassaga pul kiritildi</h3>${refList('r_cin')}</div>` : ''}${HAS.short ? `<div><h3>Buyurtma kam yetkazildi</h3>${refList('r_short')}</div>` : ''}</div></section>
+      <div class="grid2"><div><h3>Tashrif natijasi («Keldim»)</h3>${refList('r_visit')}</div><div><h3>Buyurtmani bekor qilish</h3>${refList('r_cancel')}</div><div><h3>Qaytarish sababi</h3>${refList('r_return')}</div>${HAS.sup ? `<div><h3>Hisobdan chiqarish sababi</h3>${refList('r_writeoff')}</div>` : ''}${HAS.iss ? `<div><h3>Kassa farqi sababi</h3>${refList('r_cash')}</div>` : ''}${HAS.far ? `<div><h3>Kam topshirish sababi</h3>${refList('r_hand')}</div><div><h3>Kassadan pul olindi</h3>${refList('r_cout')}</div><div><h3>Kassaga pul kiritildi</h3>${refList('r_cin')}</div>` : ''}${HAS.short ? `<div><h3>Buyurtma kam yetkazildi</h3>${refList('r_short')}</div>` : ''}${HAS.sq ? `<div><h3>Qaytgan mol qabulda kam chiqdi</h3>${refList('r_accept')}</div><div><h3>Sanoqda kam chiqdi</h3>${refList('r_cless')}</div><div><h3>Sanoqda ko'p chiqdi</h3>${refList('r_cmore')}</div>` : ''}</div></section>
       ${D.boxes.length ? `<section class="sec"><h2>Pul</h2><p class="sub">Kassalar: pul turadigan joylar (naqd kassa, bank hisobi, Click, seyf). Xarajat turlari foyda hisobotida alohida qator bo'ladi; nomini o'zgartirsangiz, ochiq oylardagi xarajatlarda ham o'zgaradi.</p>
       <div class="grid2"><div><h3>Kassalar</h3>${refList('boxes')}</div><div><h3>Xarajat turlari</h3>${refList('exp_cats')}</div></div></section>` : ''}`;
   },
@@ -193,7 +196,7 @@ function docLine(r) {
   if (d.category) bits.push(d.category);
   if (d.method) bits.push(PM[d.method] || d.method);
   if (r.tbl === 'cash_moves') bits.push(`${d.from_id ? boxName(d.from_id) : 'tashqaridan'} → ${d.to_id ? boxName(d.to_id) : 'tashqariga'}`);
-  if (r.tbl === 'cash_issues') bits.push(issWhere(d), isBox(d) ? `kutilgan ${fm(d.expected)}, sanalgan ${fm(d.actual)}` : `topshirishi kerak edi ${fm(d.expected)}, topshirdi ${fm(d.actual)}`);
+  if (r.tbl === 'cash_issues') bits.push(issWhere(d), isBox(d) ? `kutilgan ${fm(d.expected)}, sanalgan ${fm(d.actual)}` : isGoods(d) ? `kam: ${fm(d.expected - d.actual)}` : `topshirishi kerak edi ${fm(d.expected)}, topshirdi ${fm(d.actual)}`);
   if (r.tbl === 'cash_moves' && d.reason_kind) bits.push(d.reason_kind);
   if (r.tbl === 'handovers' && d.why_kind) bits.push(`kam topshirdi: ${d.why_kind}`);
   if (r.tbl === 'write_offs' && d.reason) bits.push(d.reason);
@@ -302,6 +305,7 @@ async function chkFill() {
       q(sb.from('tekshiruv_log').select('id, at, took_ms, total, red, yellow, sent, tried, items').is('note', null).order('id', { ascending: false }).limit(1)),
       q(sb.rpc('tekshiruv_qoidalar')), load('tg').catch(() => { })]);
   } catch (e) { l = e; }
+  if (last?.items?.some(i => i.k === 'sanoq_farqi' && i.n > 0)) await load('late').catch(() => { });   // (some of these are questions that wait for the office)
   const el = $('#nz_chk'); if (!el) return;
   if (l instanceof Error) { el.innerHTML = /bazani yangilash/i.test(l.message) ? '<p class="mut">Bazani yangilash kerak (29-tekshiruv.sql).</p>' : `<p class="red">${esc(l.message)}</p>`; return; }
   const at = t => `${dFull(tkDay(t))} ${tkHm(t)}`, sec = ms => `${String(((+ms || 0) / 1000).toFixed(1)).replace('.', ',')} soniya`;
@@ -320,7 +324,7 @@ async function chkFill() {
         const r = R.get(i.k), ls = i.l || [];
         return `<div class="iss-al iss-${isRed(i) ? 'new' : 'explained'}"><b>${isRed(i) ? '🔴' : '🟡'} ${esc(r.m)}</b> — ${i.n < 0 ? 'tekshiruv ishlamadi' : `${i.n} ta`}
           <br><small class="mut">${esc(r.izoh)}</small>${ls.length ? `<ul style="margin:8px 0 0;padding-left:20px">${ls.map(x => `<li style="word-break:break-word">${esc(x)}</li>`).join('')}</ul>` : ''}
-          ${i.n > ls.length ? `<p class="mut" style="margin:4px 0 0">… va yana ${i.n - ls.length} ta</p>` : ''}</div>`;
+          ${i.n > ls.length ? `<p class="mut" style="margin:4px 0 0">… va yana ${i.n - ls.length} ta</p>` : ''}${i.k !== 'sanoq_farqi' ? '' : D.late?.length ? `<p style="margin:8px 0 0"><a class="btn sm pri" href="#ombor">Javob berish: «Ombor» (${D.late.length})</a></p>` : ls.some(x => /mashinada edimi yoki omborda, aytilmagan/.test(x)) ? '<p style="margin:8px 0 0">Savollarga javob berilgan: keyingi tungi tekshiruvda bu qatorlar yo\'qoladi.</p>' : ''}</div>`;
       }).join('')
       + `<p class="sub">Telegram: ${tgSent(last)}.</p>`;
   }
@@ -465,14 +469,14 @@ buttons({
   async dmDrop(id, b) { if (await ask("Barcha sinov ma'lumotlari o'chirilsinmi? Sinov xodimlari va do'konlari, sinov buyurtma, to'lov, qaytarish, tashrif, GPS yo'llari, xarajat va kirimlari o'chadi; sinov do'konlariga siz kiritganlaringiz ham. Sinov agentlariga biriktirilgan haqiqiy do'konlar yana agentsiz qoladi: do'konning o'zi va siz kiritgan haqiqiy yozuvlar qoladi. Buni qaytarib bo'lmaydi.")) demoRun(b, 'drop_demo', "O'chirilmoqda…"); },
   arClose: (m, b) => busy(b, async () => {
     // cash differences of the month that are not settled yet: the owner should see them before closing. (This page shows none of them: what is not fresh is read first)
-    if ((await freshen('iss', 'boxes')).length) throw new Error(`«Farqlar» ro'yxati yuklanmadi, ${monthName(m)} yopilmadi: birozdan keyin yana bosing.`);
-    const mi = D.iss.filter(x => x.date.startsWith(m)), w = mi.filter(x => x.status !== 'resolved'), r = w.filter(x => x.status === 'new').length;
-    const sh = sum(mi.filter(x => issDiff(x) < 0), x => -issDiff(x)), ov = sum(mi.filter(x => issDiff(x) > 0), x => issDiff(x)), fines = sum(mi, issFine);
+    if ((await freshen('iss', 'boxes', 'counts')).length) throw new Error(`«Farqlar» ro'yxati yuklanmadi, ${monthName(m)} yopilmadi: birozdan keyin yana bosing.`);
+    const mi = D.iss.filter(x => x.date.startsWith(m)), old = issCarry(m + '-01').filter(x => x.status !== 'resolved'), w = mi.filter(x => x.status !== 'resolved'), r = w.filter(x => x.status === 'new').length;
+    const sh = kamTxt(kamOf(mi)), ov = sum(mi.filter(x => issDiff(x) > 0), x => issDiff(x)), fines = sum(mi, issFine);
     const line = x => { const d = issDiff(x), who = [x.driver_id ? sName(x.driver_id) : isMol(x) && whoOf(x), x.agent_id && sName(x.agent_id), x.taker_id && 'qabul qildi ' + sName(x.taker_id)].filter(Boolean).join(', ');
-      return `• ${dFull(x.date)}, ${issWhere(x)}: ${!d ? isMol(x) ? "mol hisobi to'liq" : 'pul olib kelingan' : `${d > 0 ? 'ortiqcha' : isBox(x) ? 'kamomad' : x.lost_id ? "yo'qolgan" : isMol(x) ? 'mol hali mashinada,' : 'hali yetishmaydi'} ${fm(Math.abs(d))}`}${who ? ' — ' + who : ''} (${IST[x.status][1].toLowerCase()}${issFine(x) ? `, jarima ${fm(issFine(x))} — ${sName(x.fine_staff)}` : ''})`; };
+      return `• ${dFull(x.date)}, ${issWhere(x)}: ${noCost(x) ? "tannarx yo'q" : !d ? isGoods(x) ? "mol hisobi to'liq" : 'pul olib kelingan' : `${d > 0 ? 'ortiqcha' : isBox(x) || isGoods(x) && !isMol(x) ? 'kamomad' : x.lost_id ? "yo'qolgan" : isMol(x) ? 'mol hali mashinada,' : 'hali yetishmaydi'} ${fm(Math.abs(d))}`}${who ? ' — ' + who : ''} (${IST[x.status][1].toLowerCase()}${issFine(x) ? `, jarima ${fm(issFine(x))} — ${sName(x.fine_staff)}` : ''})`; };
     const top = [...mi].sort((a, b) => issDiff(a) - issDiff(b)).slice(0, 8);
-    const iw = mi.length ? `\n\nFarqlar, ${monthName(m)}: kamomad ${fm(sh)} so'm, ortiqcha ${fm(ov)} so'm${fines ? `, jarimalar ${fm(fines)} so'm` : ''}.\n${top.map(line).join('\n')}${mi.length > top.length ? `\n… yana ${mi.length - top.length} ta — «Farqlar»da` : ''}${w.length ? `\nDiqqat: ${w.length} ta farq hal qilinmagan (${r} qizil, ${w.length - r} sariq). Yopilgandan keyin ham sabab, jarima va «hal qilindi» yoziladi.` : ''}` : '';
-    if (!(await ask(`${monthName(m)} yopilsinmi? Shundan keyin bu oyning buyurtma, to'lov, xarajat, kirim va tashriflarini hech kim o'zgartira olmaydi, orqa sana bilan yozuv ham qo'shib bo'lmaydi. Kerak bo'lsa, oyni qayta ochishingiz mumkin.${iw}`))) return;
+    const iw = mi.length ? `\n\nFarqlar, ${monthName(m)}: kamomad ${sh || "yo'q"}; ortiqcha ${fm(ov)} so'm${fines ? `, jarimalar ${fm(fines)} so'm` : ''}.\n${top.map(line).join('\n')}${mi.length > top.length ? `\n… yana ${mi.length - top.length} ta — «Farqlar»da` : ''}${w.length ? `\nDiqqat: ${w.length} ta farq hal qilinmagan (${r} qizil, ${w.length - r} sariq). Yopilgandan keyin ham sabab, jarima va «hal qilindi» yoziladi.` : ''}` : '', io = old.length ? `\n\nOldingi oylardan hali ochiq: ${old.length} ta (bu oy jamiga kirmaydi).\n${old.slice(0, 4).map(x => `${line(x).replace(/\)$/, '')}, ${issSince(x)})`).join('\n')}${old.length > 4 ? `\n… yana ${old.length - 4} ta — «Farqlar»da` : ''}` : '';
+    if (!(await ask(`${monthName(m)} yopilsinmi? Shundan keyin bu oyning buyurtma, to'lov, xarajat, kirim va tashriflarini hech kim o'zgartira olmaydi, orqa sana bilan yozuv ham qo'shib bo'lmaydi. Kerak bo'lsa, oyni qayta ochishingiz mumkin.${iw}${io}`))) return;
     await write('mclose', { id: m }, async (x, r, was) => { if (!was) toast(`${monthName(m)} yopildi`); await saved('closed'); await archFill(true); }); }),
   arOpen: (m, b) => busy(b, async () => { const old = SEEN.arch?.months.find(r => r.month === m);
     if (!(await ask(`${monthName(m)} qayta ochilsinmi? Bu oyning yozuvlarini yana o'zgartirish mumkin bo'ladi.`))) return;
@@ -544,8 +548,11 @@ loaders({
       D.terr = t; D.cats = c; D.ptypes = pt; D.pp = new Map(pp.map(r => [r.price_type_id + '|' + r.product_id, +r.price])); M.cats = new Map(c.map(x => [x.id, x])); HAS.ref = true;
     } catch (e) { if (!noTbl(e)) throw e; console.warn('ref', e); D.terr = []; D.cats = []; D.ptypes = []; D.pp = new Map(); M.cats = new Map(); HAS.ref = false; }
   },
-  // reason lists and returns (until the database update is run they do not exist: built-in lists, no returns)
-  reasons: async () => { try { D.reasons = await q(sb.from('reasons').select('*').order('sort').order('name')); HAS.ret = true; } catch (e) { if (!noTbl(e)) throw e; console.warn('reasons', e); D.reasons = []; HAS.ret = false; } },
+  // reason lists and returns (until the database update is run they do not exist: built-in lists, no returns). Is it the base of the counts (0039)? Its own table says so, not its lists: a person
+  // may delete every reason of a list. The office is asked once, until it is there
+  reasons: async () => { try {
+      const [l, sq] = await Promise.all([q(sb.from('reasons').select('*').order('sort').order('name')), HAS.sq || !isBoss() ? HAS.sq : q(sb.from('count_fixes').select('id').limit(1)).then(() => true, e => { if (!noTbl(e)) throw e; return false; })]);
+      D.reasons = l; HAS.ret = true; HAS.sq = sq; } catch (e) { if (!noTbl(e)) throw e; console.warn('reasons', e); D.reasons = []; HAS.ret = false; } },
   // shops in Telegram: their unanswered messages (not for drivers), and who of each shop is linked
   reqs: async () => { if (S.role === 'driver') return; try { D.reqs = (await q(sb.from('shop_requests').select('*').eq('status', 'new').order('created_at', { ascending: false }).limit(300))).reverse(); HAS.shop = true; } catch (e) { if (!noTbl(e)) throw e; D.reqs = []; } },
   shoptg: async () => {

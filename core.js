@@ -306,10 +306,12 @@ async function wCells(l) {
 // what was typed and what is in the base, compared by everything the person typed
 const wRaw = v => JSON.stringify(Array.isArray(v) ? v[0] ?? '' : v ?? ''), wShow = v => String((Array.isArray(v) ? v[1] : v) ?? '') || '—';
 const wDiff = (K, p, row) => { if (!K.see) return []; const a = K.see(p, p), b = K.see(row, p); return Object.keys(a).filter(k => a[k] !== undefined && wRaw(a[k]) !== wRaw(b[k])).map(k => [k, wShow(b[k]), wShow(a[k])]); };
-const wBlind = (K, p) => JSON.stringify(K.blind[1](p));
+const wBlind = (K, p) => JSON.stringify(K.blind[1](p)) ?? '';   // nothing said of it: as if there were no such field (the prints of dist-v45 are the same)
 // a print of what was typed, by the names of the fields: from what was sent, and from the row by the same fields
 const wSum53 = t => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909); b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909); return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
 const wSig = (K, x, keys) => { const a = K.see ? K.see(x, keys ? null : x) : {}, l = keys || Object.keys(a).filter(k => a[k] !== undefined && !K.loose?.includes(k)); return wSum53(l.map(k => k + wRaw(a[k])).join('\n') + (K.blind && !keys ? wBlind(K, x) : '')) + '|' + l.map(k => k.replace(/,/g, ';')).join(); };   // a name may have a comma of its own («Chegirma, %»)
+// of a kind with a blind field: the print of the part that the base shows (o of what is kept on the phone), to tell a row by it
+const wBare = (K, p) => K.blind ? { o: wSig({ ...K, blind: null }, p) } : {};
 const wSame = (K, h, row) => !!h && wSig(K, row, h.slice(h.indexOf('|') + 1).split(',').filter(Boolean).map(k => k.replace(/;/g, ','))) === h;
 const wIn = (...l) => { const t = l.filter(Boolean).join(', '); return t && ` (${t})`; };
 const wSum = v => v == null || v === '' ? '' : `${+v % 1 ? fmq(v) : fm(v)} so'm`;
@@ -318,8 +320,8 @@ const wItems = l => { const x = (l || []).filter(i => +i.qty || +i.bonus).map(i 
 // a list where two of one name there cannot be: the refusal of the base in words; one found under its number is that very one
 const noDup = e => /duplicate key|_key\b|_uq\b/i.test(e?.message || '') ? "Bunday nomli yozuv bazada bor: ro'yxatdan tanlang yoki boshqa nom yozing." : '';
 const sameN = (x, w) => (x.name || '').trim().toLowerCase() === (w.p.name || '').trim().toLowerCase();
-// in the window, above its buttons: stays until the next step (a message on top of the screen goes away)
-function wNote(t) { let n = $('#wr_note'); if (!t) return n?.remove(); if (!n) { const f = $('.sh-f', sbox); if (!f) return; f.insertAdjacentHTML('beforebegin', '<p class="note" id="wr_note" role="status" style="margin:0 16px 10px"></p>'); n = $('#wr_note'); } n.textContent = t; }
+// in the window, above its buttons and always in sight with them: stays until the next step (a message on top of the screen goes away)
+function wNote(t) { let n = $('#wr_note'); if (!t) return n?.remove(); if (!n) { const f = $('.sh-f', sbox); if (!f) return; f.insertAdjacentHTML('afterbegin', '<p class="note" id="wr_note" role="status"></p>'); n = $('#wr_note'); } n.textContent = t; }
 // has anything in the window been changed since it was sent
 const wPrint = () => JSON.stringify([$$('input, select, textarea', sbox).map(i => /^(checkbox|radio)$/.test(i.type) ? i.checked : i.value), $$('[data-kind], [data-mode]', sbox).map(i => i.dataset.kind || i.dataset.mode), $$('img', sbox).length, S.od?.client_id]);
 const wOf = (K, id) => { if (typeof K.of === 'function') return K.of(id); const x = K.of[0]().find(y => y.id === id); return x ? K.of[1](x) : ''; };
@@ -333,7 +335,9 @@ function wEnd(K, e, w) { const mine = !!wGet(e.id); wDrop(e.id); if (!e.told) { 
 // the shop's message goes only from here, once a writing is confirmed: a section that asks for one gets a refusal
 const wTold = () => refuse('told');
 // what the base does not keep as it was typed (K.blind): was it the same in everything sent under this number that looks like what is there
-const wBlindOff = (K, a, p, row) => !!K.blind && ((a.ps || []).some(x => wBlind(K, x) !== wBlind(K, p) && !wDiff(K, x, row).length) || !a.ps?.length && !!a.h0 && a.h0 !== wSig(K, p));
+// (or in an earlier record whose number this one has taken: it may be that one which is there)
+const wBlindOff = (K, a, p, row) => !!K.blind && ((a.ps || []).some(x => wBlind(K, x) !== wBlind(K, p) && !wDiff(K, x, row).length) || !a.ps?.length && !!a.h0 && a.h0 !== wSig(K, p)
+  || !!a.lent && a.lent.h !== wSig(K, p) && (!a.lent.o || wSame(K, a.lent.o, row)));
 // several such ones were sent, what is typed now among them: which of them is there, only the base can tell — sent again, the very same is «written», another is refused
 const wVague = (K, a, p, row) => !!row && !!K.blind && (K.sure || NEWREC.includes(K.rpc)) && !wDiff(K, p, row).length && wBlindOff(K, a, p, row) && (a.ps || []).some(x => JSON.stringify(x) === JSON.stringify(p));
 /* what the base holds, by the number and by what is in it (never by whose name is on it):
@@ -342,7 +346,7 @@ const wVague = (K, a, p, row) => !!row && !!K.blind && (K.sure || NEWREC.include
 function wFate(K, a, row, p) {
   if (K.step) return sFate(K, a, row, p);
   if (!row || K.act && (!K.act(row) || a.seen && Date.parse(wVer(K, row)) === Date.parse(a.seen))) return 'no';
-  if (!p) return !K.act || K.look || wSame(K, a.h, row) ? 'is' : 'other';  // its window is closed: its own number, or the print of what was sent
+  if (!p) return !K.act || K.look || wSame(K, a.o || a.h, row) ? 'is' : 'other';  // its window is closed: its own number, or the print of what was sent
   const js = JSON.stringify(p), sent = (a.ps || []).filter(x => JSON.stringify(x) !== js).some(x => !wDiff(K, x, row).length);   // what this window sent before what is typed now
   // no difference to be seen, but the earlier one looks the same (what was changed is a field the base does not show back): it may be the earlier one
   if (!wDiff(K, p, row).length && !wBlindOff(K, a, p, row) && !(K.redo && sent)) return 'is';
@@ -431,7 +435,7 @@ async function write(kind, w, done) {
   // what is there is not what is typed now. If the number was an earlier record's, and it is that one that has arrived after all, this one is another: asked (rule 4)
   const fresh = () => { wDrop(a.id); delete wr[kind]; S.wyes = { ...S.wyes, [kind]: JSON.stringify(w.p) }; return write(kind, w, done); };
   const differs = async row => { const l = a.lent, mine = l && l.r && l.r !== S.role && row.created_by === S.me.id;   // sent in another role: the fields of its window were others, so its print tells nothing, but its number does
-    if (!l || l.h === sig || !K.blind && !mine && !wSame(K, l.h, row)) return wOther(K, a, w.p, row); wEnd(K, l); a.told = true; return await wTwo(K, row, c, l) ? fresh() : wOther(K, a, w.p, row); };
+    if (!l || l.h === sig || (!K.blind || l.o) && !mine && !wSame(K, l.o || l.h, row)) return wOther(K, a, w.p, row); wEnd(K, l); a.told = true; return await wTwo(K, row, c, l) ? fresh() : wOther(K, a, w.p, row); };
   // what was sent from this window is there, though it is not shown to me now: this very thing — done; typed over since — that is not written, and it is said
   const there = () => { if (a.ps?.length ? !a.ps.some(p => JSON.stringify(p) !== now) : a.h0 === sig) return wDone(K, kind, a, w, done, {}, true);
     wEnd(K, a); okKeep(K, kind, a, null, a.h || a.h0); const t = `${wThere(K, a)} Keyin o'zgartirganingiz saqlanmadi: tuzatishni ofisdan so'rang.`; wNote(t); toast(t, 1, 12e3); return false; };
@@ -453,8 +457,8 @@ async function write(kind, w, done) {
   if (x2 && !(await wTwo(K, x2, c))) { toast('Yozilmadi: avvalgisi bazada turibdi.', 0, 6e3); return false; }
   if (x2 || other) S.wyes = { ...S.wyes, [kind]: now };
   if (w.prep && (await lend(['upload photos'], k => w.prep(a.id, k))) === false) return false;
-  const again = a.sent, lent = a.lent, e = { u: S.me.id, r: S.role, k: kind, c, s: w.s ?? null, t: again ? a.t : a.t = wNow(), id: a.id, h: sig, ...(seen ? { v: seen } : {}) };
-  wNote(''); wKeep(e); Object.assign(a, { k: kind, sent: true, w, done, c, s: e.s, h: sig, fp: wPrint(), x: 0, no: 0, hid: 0 });   // c — the shop of what was sent: another may be chosen in the window later
+  const again = a.sent, lent = a.lent, e = { u: S.me.id, r: S.role, k: kind, c, s: w.s ?? null, t: again ? a.t : a.t = wNow(), id: a.id, h: sig, ...wBare(K, w.p), ...(seen ? { v: seen } : {}) };
+  wNote(''); wKeep(e); Object.assign(a, { k: kind, sent: true, w, done, c, s: e.s, h: sig, o: e.o, fp: wPrint(), x: 0, no: 0, hid: 0 });   // c — the shop of what was sent: another may be chosen in the window later
   (a.ps = a.ps || []).push(JSON.parse(JSON.stringify(w.p)));
   const x = await wSend(K, w, a.id, ed); if (a.over) return true;
   if (x.lost) { wKeep({ ...e, x: 1 }); a.x = 1; return wUnk(K, a); }
@@ -549,7 +553,7 @@ const wLock = f => navigator.locks?.request ? navigator.locks.request(WKEY, f) :
 async function wCheck(now) {
   clearTimeout(WR.t); WR.t = null; if (now) WR.next = 3e3;
   if (WR.busy || !S.me || !REAL || !NET.on) return;
-  const ep = NET.ep, own = Object.values(S.wr || {}).filter(a => a.sent && a.x && !a.over && !a.no && !WRITE[a.k].free), l = [...wMine(e => now || !(e.no || e.hid) || own.some(a => a.id === e.id)), ...own.filter(a => !wGet(a.id)).map(a => ({ u: S.me.id, k: a.k, c: a.c, s: a.s, t: a.t, id: a.id, h: a.h, x: 1, own: 1 }))], keys = new Set(); let left = false; if (!l.length) return;
+  const ep = NET.ep, own = Object.values(S.wr || {}).filter(a => a.sent && a.x && !a.over && !a.no && !WRITE[a.k].free), l = [...wMine(e => now || !(e.no || e.hid) || own.some(a => a.id === e.id)), ...own.filter(a => !wGet(a.id)).map(a => ({ u: S.me.id, k: a.k, c: a.c, s: a.s, t: a.t, id: a.id, h: a.h, o: a.o, x: 1, own: 1 }))], keys = new Set(); let left = false; if (!l.length) return;
   WR.busy = true;
   try {
     for (const e of l) {
@@ -607,6 +611,14 @@ function ask(t, why, words) {
     $('#askR').onkeydown = e => { if (e.key === 'Enter') $('#askY').click(); };
     $('#askN').onclick = () => done(false);
   });
+}
+
+// a quantity typed with letters («0.5L», «5 ta»): num() would read its first digits, and nobody would notice. The goods are named, and nothing is sent
+const badQ = v => !/^([-−]?\d+([.,]\d+)?)?$/.test(String(v ?? '').replace(/\s/g, ''));
+function qtyOk(sel = $('#o_bm')?.checked ? '.q, .bq' : '.q') {
+  const i = $$(sel, sbox).find(x => badQ(x.value)); if (!i) return true;
+  const d = i.closest('details'), p = M.products.get(i.closest('[data-p]')?.dataset.p); if (d) d.open = true; i.focus();
+  toast(`«${p?.short || p?.name || '—'}»: miqdorni faqat raqam bilan yozing («${i.value.trim().slice(0, 20)}» emas). Hech narsa saqlanmadi.`, 1); return false;
 }
 
 // S.was: the row as the window that is open shows it (what was changed since is not written over); S.made: which steps of a writing in several steps it has done
@@ -787,10 +799,10 @@ const NETN = { staff: 'xodimlar', products: 'mahsulotlar', clients: "do'konlar",
   orders: 'buyurtmalar', debts: 'qarzlar', pays: "to'lovlar", exps: 'xarajatlar', hands: 'topshirilgan pullar', cash: "qo'ldagi pul", stock: "ombor qoldig'i", receipts: 'kirimlar', costs: 'tannarxlar', rep: 'oy hisoboti', plan: 'reja', routes: 'marshrutlar',
   closed: 'yopilgan oylar', arch: 'arxiv hajmi', tg: 'Telegram ulanishlari', boxes: 'kassalar', boxrep: "kassa qoldig'i", moves: "pul ko'chirishlar", pnl: "o'tgan oy foydasi", sup: 'yetkazib beruvchilar', spays: "yetkazib beruvchi to'lovlari",
   woffs: 'hisobdan chiqarishlar', counts: 'sanoqlar', tasks: 'vazifalar', kpi: 'KPI', sal: 'ish haqi', reqs: "do'konlar xabarlari", shoptg: "do'konlar Telegrami", aging: 'qarz muddatlari', iss: 'farqlar', eq: 'jihozlar', promo: 'aksiyalar',
-  wk: 'haftalik reja', watch: 'nazorat', alog: 'arxiv tarixi', chains: 'tarmoqlar', pins: 'borish vaqtlari', rpend: 'mashinadagi mollar', racc: 'qabul qilingan qaytarishlar', rstock: 'brak ombori', cols: 'inkassatsiya', fixes: 'tuzatishlar', ping: 'qarzlar', short: 'topshirilmagan mollar' };
+  wk: 'haftalik reja', watch: 'nazorat', alog: 'arxiv tarixi', chains: 'tarmoqlar', pins: 'borish vaqtlari', rpend: 'mashinadagi mollar', racc: 'qabul qilingan qaytarishlar', rstock: 'brak ombori', cols: 'inkassatsiya', fixes: 'tuzatishlar', ping: 'qarzlar', short: 'topshirilmagan mollar', late: 'almashtirishlar savoli' };
 const netNames = l => { const n = [...new Set(l.map(k => NETN[k]).filter(Boolean))]; return n.slice(0, 2).join(', ') + (n.length > 2 ? ` va yana ${n.length - 2} ta` : ''); };
 // the lists the app opens and works without, as before their database update: the person is told, nothing stops
-const SOFT = new Set(['ref', 'opt', 'reasons', 'rets', 'rreq', 'rpend', 'racc', 'rstock', 'cols', 'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'hrep', 'fixes', 'short']);
+const SOFT = new Set(['ref', 'opt', 'reasons', 'rets', 'rreq', 'rpend', 'racc', 'rstock', 'cols', 'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'hrep', 'fixes', 'short', 'late']);
 /* ---------- the map: a page and a window read only what they show (task № С1, part 2) ----------
    Something is written: every open program hears of it and only MARKS the lists of that record (NET.due). A marked list is read if somebody looks at it now: the page on
    the screen (VIEWS.x.need, beside the page itself), the window that is open (what it gave to ready), or the store for a place without a connection (SPARE). The others stay
@@ -1013,7 +1025,7 @@ function netDraw() {
 window.addEventListener('online', () => { for (const r of NET.run.values()) r.at = 0; if (NET.on) mark(ALL); netRetry(true); wCheck(true); readSoon(true); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) return; beat(); dayTick(); drvMark(); netRetry(true); wCheck(true); cameBack(); });
 const ALL = ['staff', 'products', 'clients', 'settings', 'ref', 'opt', 'reasons', 'rets', 'rreq', 'visits', 'locs', 'orders', 'debts', 'pays', 'exps', 'hands', 'cash', 'stock', 'receipts', 'costs', 'rep', 'plan', 'routes', 'closed', 'tg',
-  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols', 'fixes', 'hrep', 'short'];
+  'boxes', 'boxrep', 'moves', 'pnl', 'sup', 'spays', 'woffs', 'counts', 'tasks', 'kpi', 'sal', 'reqs', 'shoptg', 'aging', 'iss', 'eq', 'promo', 'wk', 'watch', 'alog', 'chains', 'pins', 'rpend', 'racc', 'rstock', 'cols', 'fixes', 'hrep', 'short', 'late'];
 // drawn again after a live update; on the weekly plan not while a day is being picked, the search typed or it saves:
 // then once that is done
 // (nor over prices typed and not saved yet)
@@ -1076,7 +1088,7 @@ function subscribe() {
   // (HAS.x is false only when the database has no such table: a list that had no internet at the start still gets its channel)
   if (HAS.ref !== false) mk('live-ref', on => { for (const t of ['territories', 'client_categories', 'price_types', 'product_prices']) on(t, 'ref'); if (HAS.opt !== false) on('client_opt', 'opt'); }, false, 'ref');
   if (HAS.ret !== false) mk('live-ret', on => {
-    on('returns', 'rets', 'debts', 'stock', 'rep', ...(HAS.task !== false ? ['kpi', 'sal'] : []), ...(HAS.aging !== false ? ['aging'] : []), ...(HAS.qb !== false ? ['rpend', 'rstock'] : [])); on('return_items', 'rets', 'stock', ...(HAS.qb !== false ? ['rpend', 'rstock'] : [])); on('reasons', 'reasons');
+    on('returns', 'rets', 'debts', 'stock', 'rep', ...(HAS.task !== false ? ['kpi', 'sal'] : []), ...(HAS.aging !== false ? ['aging'] : []), ...(HAS.qb !== false ? ['rpend', 'rstock'] : []), ...(isBoss() ? ['late'] : [])); on('return_items', 'rets', 'stock', ...(HAS.qb !== false ? ['rpend', 'rstock'] : [])); on('reasons', 'reasons');
     if (S.role === 'driver') on('returns', 'clients', ...(HAS.pin !== false ? ['pins'] : [])); // a return given to a driver brings its shop (and its time for the day) into the driver's list (and a week later takes it away)
   }, false, 'ret');
   if (HAS.rreq !== false && S.role !== 'driver') mk('live-rreq', on => on('return_requests', 'rreq'), false, 'rreq');   // an agent's request, and what became of it (0036)
@@ -1100,7 +1112,7 @@ function subscribe() {
   if (HAS.fix !== false && isBoss()) mk('live-fix', on => on('debt_fixes', 'debts', 'aging', 'sup', 'fixes'), false, 'fix');   // a correction of a debt
   // the same one reaches who names the debt to the shop — its agent, his supervisor (0034): the signal says only which shop, and only that shop's debt is read again
   if (S.role === 'agent' || S.role === 'supervisor') mk('live-ping', (on, ch, lists) => lists.add('debts') && ch.on('postgres_changes', { event: '*', schema: 'public', table: 'debt_pings' }, p => { const c = p.new?.client_id; if (c) { PING.add(c); reloadSoon('ping'); } }), true);
-  if (HAS.sup !== false && isBoss()) mk('live-sup', on => { on('suppliers', 'sup'); on('supplier_payments', 'sup', 'spays', 'boxrep', ...fx); on('write_offs', 'woffs', 'stock', 'rep', 'pnl'); on('stock_counts', 'counts', 'stock', 'rep', 'pnl'); }, false, 'sup');
+  if (HAS.sup !== false && isBoss()) mk('live-sup', on => { on('suppliers', 'sup'); on('supplier_payments', 'sup', 'spays', 'boxrep', ...fx); on('write_offs', 'woffs', 'stock', 'rep', 'pnl'); on('stock_counts', 'counts', 'stock', 'rep', 'pnl', 'late'); }, false, 'sup');
   return Promise.all(all);
 }
 
@@ -1341,4 +1353,4 @@ changing({
 // for the tests: what is read for whom
 const theMap = () => ({ own: ownNeed(), page: pageNeed(), spare: spare(), open: S.need, stale: ALL.filter(isOld) });
 
-export { theMap, wOpen, wCheck, forFile, noFile, wHalf, okDrop, sb, place, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, priceSure, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, write, wAnswer, wMine, wAgo, wTold, wWhen, wSum, wItems, wWho, wDay, wSome, wSame, wPick, wSaw, wasIn, wFresh, wCell, wCells, noDup, sameN, NOANS, toast, ask, openSheet, closeSheet, redraw, afresh, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, dayBad, dayFld, dayOk, fileSheet, NET, newer, MO, TMP, load, readIn, freshen, renew, isOld, guard, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, SEEN, drawerClose, gpsLine, phRender, uploadPhoto };
+export { theMap, wOpen, wCheck, forFile, noFile, wHalf, okDrop, sb, place, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, priceSure, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, write, wAnswer, wMine, wAgo, wTold, wWhen, wSum, wItems, wWho, wDay, wSome, wSame, wPick, wSaw, wasIn, wFresh, wCell, wCells, noDup, sameN, NOANS, toast, ask, openSheet, closeSheet, redraw, afresh, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, dayBad, dayFld, dayOk, fileSheet, NET, newer, MO, TMP, load, readIn, freshen, renew, isOld, guard, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, SEEN, drawerClose, gpsLine, phRender, uploadPhoto, badQ, qtyOk };

@@ -38,8 +38,9 @@ const NPR = ['Dostavshikning telefoni ishlamadi', 'Dostavshik rasm ololmadi (kam
 // the reason sent: the one picked, or «Boshqa: » and the words typed for it ('' = no reason yet)
 const npOf = (s, x) => s === 'Boshqa' ? (x ? 'Boshqa: ' + x : '') : s;
 const RSN0 = { visit: VR, cancel: ["Do'kon yopiq", 'Mijoz rad etdi', "Pul yo'q", 'Mahsulot yetmadi', 'Manzil topilmadi', 'Boshqa'], return: ["Muddati o'tgan", 'Shikastlangan', 'Sifatsiz', 'Sotilmadi', "Noto'g'ri mahsulot", 'Boshqa'],
-  cash: ['Sanashda xato', "Qaytim noto'g'ri berilgan", "To'lov yozilmagan", 'Xarajat yozilmagan', "Pul yo'qolgan", 'Soxta pul', 'Boshqa'], hand: ['Boshqa'], cash_in: ['Boshqa'], cash_out: ['Boshqa'], short: ['Boshqa'],   // (the lists of 0035 and 0037: a name that is not in the base's list is refused there, «Boshqa» with words never)
+  cash: ['Sanashda xato', "Qaytim noto'g'ri berilgan", "To'lov yozilmagan", 'Xarajat yozilmagan', "Pul yo'qolgan", 'Soxta pul', 'Boshqa'], hand: ['Boshqa'], cash_in: ['Boshqa'], cash_out: ['Boshqa'], short: ['Boshqa'], accept: ['Boshqa'], count_less: ['Boshqa'], count_more: ['Boshqa'],   // (the lists of 0035, 0037 and 0039: a name that is not in the base's list is refused there, «Boshqa» with words never)
   arch_client: ["Do'kon yopildi", "Ko'chib ketdi", 'Takror (ikkinchi karta)', 'Biz bilan ishlamaydi', 'Boshqa'], arch_staff: ['Ishdan ketdi', 'Vaqtincha ishlamaydi', 'Boshqa'] };
+const SQB = 'sanoqdan oldin yoki keyin';   // what the base does not keep in a paper itself: its kinds of writing say so (core.js: blind)
 const RST = { new: 'Kutilmoqda', done: 'Olindi', cancelled: 'Bekor qilingan' }, RK = { return: 'Qaytarish', exchange: 'Almashtirish' };
 const DIST = ['Bektemir', 'Chilonzor', 'Mirobod', "Mirzo Ulug'bek", 'Olmazor', 'Sergeli', 'Shayxontohur', 'Uchtepa', 'Yakkasaroy', 'Yangihayot', 'Yashnobod', 'Yunusobod', 'Toshkent viloyati'];
 const DAYS = ['Du', 'Se', 'Ch', 'Pa', 'Ju', 'Sh', 'Ya'], DAYN = ['Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba', 'Yakshanba'];
@@ -75,7 +76,7 @@ const D0 = () => ({ staff: [], products: [], clients: [], settings: {}, visits: 
   pays: [], exps: [], hands: [], cash: new Map(), stock: new Map(), receipts: [], costs: new Map(), plan: null, prevPlan: null, target: 0, rep: null, routes: [], pins: [], closed: new Set(), arch: null, tg: new Map(),
   terr: [], cats: [], ptypes: [], pp: new Map(), rets: [], reasons: [], boxes: [], ecats: [], boxrep: new Map(), moves: [], pnl: null,
   sups: [], sdebt: new Map(), spays: [], woffs: [], counts: [], tasks: [], tshops: new Map(), kpi: [], sal: [], srules: [], sadj: [], reqs: [], shopTg: new Map(), aging: new Map(), iss: [], fixes: new Map(), sfix: [], equip: [], s30: null,
-  promos: [], grants: [], watch: null, chains: [], copt: new Map(), wk: [], alog: [], rpend: [], racc: [], rstock: new Map(), cols: [], rreq: [], room: new Map(), short: [] });
+  promos: [], grants: [], watch: null, chains: [], copt: new Map(), wk: [], alog: [], rpend: [], racc: [], rstock: new Map(), cols: [], rreq: [], room: new Map(), short: [], late: [] });
 const LIST = { debt: 'debts', room: 'debts', lastOrd: 'debts', prevPlan: 'plan', target: 'plan', terr: 'ref', cats: 'ref', ptypes: 'ref', pp: 'ref', ecats: 'boxes', sups: 'sup', sdebt: 'sup', tshops: 'tasks', srules: 'sal', sadj: 'sal', shopTg: 'shoptg', sfix: 'fixes', equip: 'eq', promos: 'promo', grants: 'promo', copt: 'opt', s30: '' };
 const LOOK = { on: null, knew: new Set() };
 const looked = (o, v) => { for (const k in v) { const l = LIST[k] ?? k; Object.defineProperty(o, k, { get: l ? () => { if (LOOK.on) LOOK.on.add(l); else LOOK.out?.(l); return v[k]; } : () => v[k], set: x => { v[k] = x; }, enumerable: true, configurable: true }); } return o; };
@@ -83,7 +84,7 @@ const DV = D0(), D = looked({}, DV);   // DV: the same without being looked at
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends, and stands at the bottom of the menu
-const VER = 'dist-v46';
+const VER = 'dist-v47';
 const NOREP = { sales: 0, n: 0, gross: null, exp: null, days: {}, prod: {}, ag: {}, ap: {}, pay: { cash: 0, transfer: 0, click: 0 }, paydays: {}, ret: 0, retn: 0, ret_ag: {} };
 const rsn = k => { const l = D.reasons.filter(r => r.kind === k && r.active).map(r => r.name); return l.length ? l : RSN0[k]; };
 D.rep = NOREP;
@@ -106,7 +107,7 @@ const buttons = adder(A, 'buttons'), loaders = adder(LOAD, 'loaders'), typing = 
    LATER: the places not moved there yet — none is left. STAY: the three that the core writes by itself, not on a person's press —
    «file: function» → why, then exactly what it may write. The core takes the access by that name (byName) and can do nothing else with
    it; a section has no name to take. These lists only get shorter. */
-const READS = Object.freeze(['archive_info', 'cash_on_hand', 'cashbox_balance', 'cashbox_report', 'client_act', 'client_debts', 'debt_aging', 'demo_info', 'drive_report', 'driver_shops', 'extra_report', 'has_owner', 'kpi_report',
+const READS = Object.freeze(['archive_info', 'cash_on_hand', 'cashbox_balance', 'cashbox_report', 'client_act', 'count_late', 'client_debts', 'debt_aging', 'demo_info', 'drive_report', 'driver_shops', 'extra_report', 'has_owner', 'kpi_report',
   'month_report', 'my_rec', 'my_target', 'price_policy', 'promo_effect', 'promo_report', 'ret_left', 'ret_pending', 'ret_report', 'ret_stock', 'salary_report', 'sales_report', 'server_time', 'shop_history', 'short_pending', 'stock_levels',
   'supplier_act', 'supplier_debts', 'task_shops', 'tekshiruv_qoidalar', 'tg_status', 'watch_info']);
 const frozen = l => Object.freeze(Object.assign(Object.create(null), Object.fromEntries(Object.entries(l).map(([k, v]) => [k, Object.freeze(v)]))));
@@ -115,4 +116,4 @@ const STAY = frozen({
   'core.js: logErr': ['the log of errors writes itself', 'log_error'], 'core.js: track': ['the GPS points write themselves', 'insert locations'], 'core.js: claimView': ['the first owner: the base takes one', 'claim_owner'],
 });
 
-export { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, pad, ymd, setSkew, tkNow, today, tkHm, tkDay, addDays, dFull, hm, tm, ago, fmDist, dayRange, opts, RL, NPR, npOf, RST, RK, DIST, DAYS, DAYN, isoDay, daysTxt, DEPOT, PM, EXP, monthName, shiftMonth, monthOpts, monthSel, dim, weekIx, WW, rate, DEV, S, D, DV, LOOK, clean, HAS, VER, NOREP, rsn, M, VIEWS, A, LOAD, TYPED, CHANGED, MONEY, WRITE, READS, LATER, STAY, buttons, writes, loaders, typing, changing, moneyFields };
+export { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, pad, ymd, setSkew, tkNow, today, tkHm, tkDay, addDays, dFull, hm, tm, ago, fmDist, dayRange, opts, RL, NPR, npOf, RST, RK, DIST, DAYS, DAYN, isoDay, daysTxt, DEPOT, PM, EXP, monthName, shiftMonth, monthOpts, monthSel, dim, weekIx, WW, rate, DEV, S, D, DV, LOOK, clean, HAS, VER, NOREP, rsn, M, VIEWS, A, LOAD, TYPED, CHANGED, MONEY, WRITE, READS, LATER, STAY, buttons, writes, loaders, typing, changing, moneyFields, SQB };

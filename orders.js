@@ -1,5 +1,5 @@
 import { WRITE, $, $$, esc, fm, fmi, num, amt0, sum, tkNow, today, addDays, dFull, hm, tm, fmDist, dayRange, opts, NPR, npOf, isoDay, S, D, HAS, rsn, M, VIEWS, tkDay, buttons, writes, loaders, typing, changing, moneyFields } from './base.js';
-import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, priceSure, optMin, optOf, optPick, hasLL, km, distM, radius, all, write, wAnswer, wMine, wAgo, wSum, wItems, wWho, wDay, wWhen, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, q, noTbl, errText, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, isOld, render, gpsLine, phRender, uploadPhoto, SEEN } from './core.js';
+import { sb, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, ptOf, priceOf, priceSure, optMin, optOf, optPick, hasLL, km, distM, radius, all, write, wAnswer, wMine, wAgo, wSum, wItems, wWho, wDay, wWhen, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, fillPhotos, lmap, debtOf, staffBy, fmq, q, noTbl, errText, NET, newer, TMP, load, saved, tmpOrder, tmpOf, tmpWait, ready, isOld, render, gpsLine, phRender, uploadPhoto, SEEN, qtyOk } from './core.js';
 import { drvRetCard, rTog, rtOrders, rtOver, rqTeam, rqLine } from './returns.js';
 import { pendingOf, retsOf, colsOf, pinLine, routeOf, stopNo, routeHtml, routeMap } from './routes.js';
 import { drvColCard, rsnOk, issTur, IST } from './cash.js';
@@ -7,6 +7,7 @@ import { drvCar, drvShort, lowStock } from './stock.js';
 import { promoCtx, promoShow, savedNotes, savedPromo, promoCtl, promoForm, pastOf, mnFld, MN_T, LOCK_M, lockOf } from './promos.js';
 import { planTot } from './plan.js';
 import { notifyShop, reqsHtml, tgCard } from './settings.js';
+import { sqDraw } from './sanoq.js';
 const vBadge = v => v.verified ? `<span class="bdg ok">GPS ✓ ${fmDist(v.distance_m)}</span>` : `<span class="bdg bad">GPS tasdiqlanmagan${v.distance_m != null ? ' · ' + fmDist(v.distance_m) : ''}</span>`;
 const visitRow = (v, who) => `<div class="vrow">${v.photo ? `<button class="thumbb" data-a="photo" data-id="${esc(v.id)}" aria-label="Rasmni kattalashtirish"><img class="thumb" data-ph="${esc(v.photo)}" alt="Tashrif rasmi"></button>` : '<span class="thumb"></span>'}
   <div><b>${esc(cName(v.client_id))}</b><div class="mut" style="font-size:14px">${hm(v.at)}${who ? ' · ' + esc(sName(v.staff_id)) : ''} · ${esc(v.kind === 'delivery' ? 'Yetkazish' : v.result || 'Tashrif')}${v.note ? ' · ' + esc(v.note) : ''}</div></div>${vBadge(v)}</div>`;
@@ -341,7 +342,10 @@ function kamShow() {
     d.innerHTML = `Buyurtma: ${t(+i.qty, +i.bonus)}${v === +i.qty && b === +(i.bonus || 0) ? '' : ` · <b class="${v + b < kamQ(i) - 1e-9 ? 'red' : ''}">berildi: ${t(v, b)}</b>`}`;
   }
   const d0 = kamO()?.driver_id, d1 = $('#o_dr')?.value;   // a delivered order: the base refuses another driver and another quantity by one saving
-  if (nt) { nt.hidden = !l.length; nt.textContent = d1 && d1 !== d0 ? "Dostavshik va miqdorni birga o'zgartirib bo'lmaydi: avval dostavshikni saqlang, keyin miqdorni." : `Kamaytirildi: ${kamT(l)}. Bu mol omborga o'zi qaytmaydi: ${d0 ? sName(d0) + ' nomiga ' : ''}«Farqlar»ga yoziladi. Omborga qaytgan bo'lsa, o'sha yerda «Omborga qaytdi»ni bosing.`; }
+  if (nt) {   // (a case is on a driver only: an order that is on somebody else, or on nobody, leaves one without a name)
+    const two = d1 != null && (d1 || '') !== (d0 || '') && (l.length || $$('.it', sbox).some(r => Math.abs(num($('.q', r).value) + (+r.dataset.gb || 0) - sum(itemsOf(kamO()).filter(i => i.product_id === r.dataset.p), kamQ)) > 1e-9));
+    nt.hidden = !l.length && !two; nt.textContent = two ? "Dostavshik va miqdorni birga o'zgartirib bo'lmaydi: avval dostavshikni saqlang, keyin miqdorni." : `Kamaytirildi: ${kamT(l)}. Bu mol omborga o'zi qaytmaydi: ${M.staff.get(d0)?.role === 'driver' ? sName(d0) + ' nomiga' : 'dostavshiksiz,'} «Farqlar»ga yoziladi. Omborga qaytgan bo'lsa, o'sha yerda «Omborga qaytdi»ni bosing.`;
+  }
   if (!el) return; el.hidden = !(l.length && HAS.short !== false || w?.kam);
   $('#km_t').textContent = !l.length ? "Bazaning hisobida mol buyurtmadan kam: sababini tanlang" : S.dl ? `Kam berilyapti: ${kamT(l)}${isBoss() ? '' : ". Qolgani mashinangizda hisoblanadi: omborga topshiring"}` : `${kamBack() ? "Buyurtma yo'ldan qaytarilyapti" : 'Kamaytirilyapti'}: ${kamT(l)}`;
 }
@@ -387,7 +391,7 @@ function recalc() {
   if (pc) t = promoShow(pc);
   else for (const r of $$('.it', sbox)) { const qv = num($('.q', r).value), pi = $('.pr', r); r.classList.toggle('has', qv !== 0); t += qv * (amt0(pi?.dataset.v ?? pi?.value) || 0); } // data-v: a price with tiyins, shown rounded
   const el = $('#o_tot'); if (el) el.textContent = fm(t); if ($('#o_lim')) { lowShow(); limShow(t); }
-  if (S.od?.ret) rtOver(); else kamShow();
+  if (S.od?.ret) rtOver(); else kamShow(); sqDraw();
   const rest = $('#d_rest'); if (rest) { const r = t - (amt0($('#pc')?.value) || 0) - (amt0($('#pt')?.value) || 0) - (amt0($('#pk')?.value) || 0);
     rest.innerHTML = r > 0.5 ? `Qarzga qoladi: <b class="red">${fm(r)} so'm</b>` : r < -0.5 ? `Ortiqcha to'lov (eski qarzga): <b class="grn">${fm(-r)} so'm</b>` : '<b class="grn">To\'liq to\'landi</b>'; }
   return t;
@@ -450,7 +454,7 @@ function orderSheet(id, preset = {}) {
 const NOT_SEEN = '2000-01-01T00:00:00Z';
 async function oSave(btn) {
   const d = S.od, items = readItems();
-  if (!d.client_id) return toast('Mijozni tanlang', 1);
+  if (!d.client_id) return toast('Mijozni tanlang', 1); if (!qtyOk()) return;
   if (items.some(i => Number.isNaN(i.price))) return toast("Narxni to'g'ri yozing: masalan 12000 yoki 12 000", 1);
   if (!items.length) return toast('Kamida bitta mahsulot sonini kiriting', 1);
   // seen: the version this window showed; if someone changed the order since, the server refuses (no silent overwrite)
@@ -532,6 +536,7 @@ function deliverSheet(id, was = null) {
 }
 async function dSave(btn) {
   const d = S.dl, o = d.o, items = readItems(true), ph = S.ph?.photo;   // (the window's own: given to another driver meanwhile, it is in the list no more; the base says so)
+  if (!qtyOk()) return;
   if (!items.some(i => i.qty > 0) && !(o.bonus_manual && itemsOf(o).length)) return toast("Miqdor kiritilmagan. Buyurtma bekor bo'lsa, «Bekor qilish»ni bosing", 1);
   if (d.need && !ph && !d.visit) return toast('Topshirish rasmini oling: «Kamerani ochish»', 1);
   // the office without a photo: a reason (with «Boshqa», its own words)
@@ -692,7 +697,7 @@ buttons({
     await write('oonway', { id, c: o?.client_id, s: o?.total, old: SEEN.orders.find(x => x.id === id) }, async (x, row) => { tmpOrder({ ...o, status: row?.status || 'onway' }); render(); await saved('orders', 'stock'); render(); }); }),
   dTab(id) { S.f.d.tab = id; render(); },
   dOpen: id => deliverSheet(id),
-  dAllCash() { S.dl.debt = false; $('#pc').value = fmi(recalc()); for (const k of ['#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },
+  dAllCash() { S.dl.debt = false; const t = Math.round(recalc() * 100) / 100, k = Math.round(t * 100) % 100; $('#pc').value = fmi(Math.trunc(t)) + (k ? ',' + String(k).padStart(2, '0') : ''); for (const k of ['#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },
   dAllDebt() { S.dl.debt = true; for (const k of ['#pc', '#pt', '#pk']) if ($(k)) $(k).value = ''; recalc(); },
   dSave: (id, b) => dSave(b),
   oMap: () => { S.f.o.map = !S.f.o.map; render(); },

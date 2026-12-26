@@ -7,6 +7,7 @@ import './returns.js';
 import './routes.js';
 import './cash.js';
 import './stock.js';
+import './sanoq.js';
 import './equip.js';
 import './staff.js';
 import './promos.js';
