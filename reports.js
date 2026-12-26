@@ -1,4 +1,4 @@
-import { esc, fm, sum, pad, today, addDays, dFull, hm, tm, opts, PM, monthName, shiftMonth, dim, S, D, HAS, NOREP, M, VIEWS, buttons, loaders, changing } from './base.js';
+import { esc, fm, sum, lastOf, pad, today, addDays, dFull, hm, tm, opts, PM, monthName, shiftMonth, dim, S, D, HAS, NOREP, M, VIEWS, buttons, loaders, changing } from './base.js';
 import { sb, forFile, sheet, isBoss, sName, cName, ptOf, noTbl, q, all, busy, debtOf, staffBy, fmq, isClosed, fileSheet, NET, newer, load, render, drawerClose, noFile } from './core.js';
 import { ST, pShort, itemsOf } from './orders.js';
 import { kmTxt, roadK } from './routes.js';
@@ -53,7 +53,7 @@ function hPrevP(f) {
   return r;
 }
 // a difference as a row of a table, for the reports and the month's Excel file. What is missing now of a handover's one is not what its first document says: columns of their own
-const ISS_H = ['Sana', 'Holat', 'Turi', "Kassa, do'kon yoki hujjat", "Kerak edi, so'm", "Chiqdi, so'm", "Farq, so'm", "Hali yetishmaydi, so'm", "Yo'qolgan, so'm", 'Dostavshik', 'Agent', 'Kassani qabul qildi', 'Sabab', 'Sabab haqida', "Jarima, so'm", 'Jarima kimga', 'Jarima izohi'];
+const ISS_H = ['Sana', 'Holat', 'Turi', "Kassa, do'kon yoki hujjat", "Kerak edi, so'm", "Chiqdi, so'm", "Farq, so'm", "Hali yetishmaydi, so'm", "Yo'qolgan, so'm", 'Dostavshik', 'Agent', 'Kassani qabul qildi', 'Sabab', 'Sabab haqida', "Jarima (farq kuni bo'yicha), so'm", 'Jarima kimga', 'Jarima izohi'];
 const issNo = x => isCnt(x) ? `Sanoq ${dFull(x.date)}` : D.racc.find(a => a.id === x.doc_id)?.no || `Qabul ${dFull(x.date)}`;
 const issRow = x => [dFull(x.date), IST[x.status][1], TUR[issTur(x)] || 'Farq', isBox(x) ? boxName(x.cashbox_id) : isDoc(x) ? issNo(x) : x.client_id ? cName(x.client_id) : '', ...(noCost(x) ? ['', '', "tannarx yo'q"] : [+x.expected, +x.actual, issRaw(x)]), +x.left_sum || '', +x.lost_sum || '', x.driver_id ? sName(x.driver_id) : isMol(x) || isDoc(x) && !isCnt(x) ? whoOf(x) : '', x.agent_id ? sName(x.agent_id) : '',
   x.taker_id ? sName(x.taker_id) : '', issRk(x) || 'yozilmagan', x.reason || '', issFine(x) || '', x.fine && x.fine_staff ? sName(x.fine_staff) : '', x.fine ? x.fine_note || '' : ''];
@@ -111,7 +111,7 @@ function insProd(P, P0) {
 function insAgent(A, P0) {
   const L = [], nm = id => id === '-' ? 'Ofis (agentsiz)' : sName(id), ts = sum(A, x => x.s), real = A.filter(x => x.id !== '-' && x.s > 0);
   if (!ts) return L;
-  if (real.length) L.push(['', `Eng ko'p sotgan: ${nm(real[0].id)} — savdoning ${pc1(real[0].s / ts)}${real.length > 1 ? `; eng kam: ${nm(real.at(-1).id)} — ${pc1(real.at(-1).s / ts)}` : ''}.`]);
+  if (real.length) L.push(['', `Eng ko'p sotgan: ${nm(real[0].id)} — savdoning ${pc1(real[0].s / ts)}${real.length > 1 ? `; eng kam: ${nm(lastOf(real).id)} — ${pc1(lastOf(real).s / ts)}` : ''}.`]);
   const off = A.find(x => x.id === '-'); if (off && off.s / ts >= 0.2) L.push(['', `Ofis (agentsiz) buyurtmalari — savdoning ${pc1(off.s / ts)}.`]);
   if (P0) {
     const pm = new Map(P0.agent.map(x => [x.id, +x.s])), ch = real.filter(x => pm.get(x.id) > 0).map(x => ({ ...x, b: pm.get(x.id), g: x.s / pm.get(x.id) - 1 }));
@@ -240,7 +240,7 @@ function insRefuse(rows, vt, vo) {
   return L;
 }
 function insMove(rows, car) {
-  const L = [], neg = rows.filter(r => r.at(-1) < -0.001), van = car ? rows.filter(r => r[9] > 0) : [], short = rows.filter(r => r[8] > 0), wo = rows.filter(r => r[7] > 0), tp = hiOf(rows, r => r[5]);
+  const L = [], neg = rows.filter(r => lastOf(r) < -0.001), van = car ? rows.filter(r => r[9] > 0) : [], short = rows.filter(r => r[8] > 0), wo = rows.filter(r => r[7] > 0), tp = hiOf(rows, r => r[5]);
   if (neg.length) L.push(['bad', `Qoldig'i minusga tushgan: ${nmList(neg.map(r => r[0]))} — kirim yozilmagan bo'lishi mumkin.`]);
   if (short.length) L.push(['warn', `Sanoqda kam chiqqan: ${nmList(short.map(r => `${r[0]} (${fm(r[8])})`))}.`]);
   if (wo.length) L.push(['', `Hisobdan chiqarilgan: ${nmList(wo.map(r => `${r[0]} (${fm(r[7])})`))}.`]);

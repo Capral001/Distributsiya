@@ -10,6 +10,7 @@ import './stock.js';
 import './sanoq.js';
 import './equip.js';
 import './staff.js';
+import './oylik.js';
 import './promos.js';
 import './plan.js';
 import { H, hTables, EF, efTables } from './reports.js';

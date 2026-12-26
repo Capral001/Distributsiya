@@ -20,8 +20,8 @@ async function unzip(buf) {
     const s = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true), data = u8.subarray(s, s + f.size);
     if (f.method === 0) return td.decode(data);
     if (f.method !== 8) throw new Error("Faylni o'qib bo'lmadi (siqish usuli " + f.method + ')');
-    if (typeof DecompressionStream === 'undefined') throw new Error("Bu brauzer Excel faylni o'qiy olmaydi. Chrome, Edge yoki yangi Safari'da oching.");
-    return td.decode(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    let z; try { z = new DecompressionStream('deflate-raw'); } catch (e) { throw new Error("Bu brauzer Excel faylni o'qiy olmaydi. Yangi Chrome, Edge yoki Safari'da oching."); }   // (none at all, or one that does not know this kind)
+    return td.decode(await new Response(new Blob([data]).stream().pipeThrough(z)).arrayBuffer());
   };
 }
 

@@ -12,6 +12,7 @@ const amt = v => { const s = String(v ?? '').replace(/\s/g, ''), g = s.match(/^[
 const amt0 = v => String(v ?? '').trim() === '' ? 0 : amt(v); // an amount that may be left empty (= 0)
 const qn = v => { const s = String(v ?? '').replace(/\s/g, ''); return /^\d+([.,]\d+)?$/.test(s) ? +s.replace(',', '.') : NaN; }; // a counted quantity
 const sum = (a, f) => a.reduce((s, x) => s + (+f(x) || 0), 0);
+const lastOf = l => l[l.length - 1];   // (an older browser has no Array.at: aloqa.html?3 names what may not be used)
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 // «today» by Tashkent time (UTC+5, no summer time) and by the server's clock, not the phone's: a phone set to another
@@ -75,16 +76,16 @@ const S = { uid: null, me: null, role: null, view: null, pos: null, month: today
 const D0 = () => ({ staff: [], products: [], clients: [], settings: {}, visits: [], locs: [], orders: [], debt: new Map(), lastOrd: new Map(),
   pays: [], exps: [], hands: [], cash: new Map(), stock: new Map(), receipts: [], costs: new Map(), plan: null, prevPlan: null, target: 0, rep: null, routes: [], pins: [], closed: new Set(), arch: null, tg: new Map(),
   terr: [], cats: [], ptypes: [], pp: new Map(), rets: [], reasons: [], boxes: [], ecats: [], boxrep: new Map(), moves: [], pnl: null,
-  sups: [], sdebt: new Map(), spays: [], woffs: [], counts: [], tasks: [], tshops: new Map(), kpi: [], sal: [], srules: [], sadj: [], reqs: [], shopTg: new Map(), aging: new Map(), iss: [], fixes: new Map(), sfix: [], equip: [], s30: null,
+  sups: [], sdebt: new Map(), spays: [], woffs: [], counts: [], tasks: [], tshops: new Map(), kpi: [], sal: [], srules: [], sadj: [], sfine: [], skech: [], reqs: [], shopTg: new Map(), aging: new Map(), iss: [], fixes: new Map(), sfix: [], equip: [], s30: null,
   promos: [], grants: [], watch: null, chains: [], copt: new Map(), wk: [], alog: [], rpend: [], racc: [], rstock: new Map(), cols: [], rreq: [], room: new Map(), short: [], late: [] });
-const LIST = { debt: 'debts', room: 'debts', lastOrd: 'debts', prevPlan: 'plan', target: 'plan', terr: 'ref', cats: 'ref', ptypes: 'ref', pp: 'ref', ecats: 'boxes', sups: 'sup', sdebt: 'sup', tshops: 'tasks', srules: 'sal', sadj: 'sal', shopTg: 'shoptg', sfix: 'fixes', equip: 'eq', promos: 'promo', grants: 'promo', copt: 'opt', s30: '' };
+const LIST = { debt: 'debts', room: 'debts', lastOrd: 'debts', prevPlan: 'plan', target: 'plan', terr: 'ref', cats: 'ref', ptypes: 'ref', pp: 'ref', ecats: 'boxes', sups: 'sup', sdebt: 'sup', tshops: 'tasks', srules: 'sal', sadj: 'sal', sfine: 'sal', skech: 'sal', shopTg: 'shoptg', sfix: 'fixes', equip: 'eq', promos: 'promo', grants: 'promo', copt: 'opt', s30: '' };
 const LOOK = { on: null, knew: new Set() };
 const looked = (o, v) => { for (const k in v) { const l = LIST[k] ?? k; Object.defineProperty(o, k, { get: l ? () => { if (LOOK.on) LOOK.on.add(l); else LOOK.out?.(l); return v[k]; } : () => v[k], set: x => { v[k] = x; }, enumerable: true, configurable: true }); } return o; };
 const DV = D0(), D = looked({}, DV);   // DV: the same without being looked at
 // which database updates have been run (their tables loaded): set by the loaders
 const HAS = {};
 // the app's version, the same as CACHE in sw.js: it goes with every error the phone sends, and stands at the bottom of the menu
-const VER = 'dist-v47';
+const VER = 'dist-v48';
 const NOREP = { sales: 0, n: 0, gross: null, exp: null, days: {}, prod: {}, ag: {}, ap: {}, pay: { cash: 0, transfer: 0, click: 0 }, paydays: {}, ret: 0, retn: 0, ret_ag: {} };
 const rsn = k => { const l = D.reasons.filter(r => r.kind === k && r.active).map(r => r.name); return l.length ? l : RSN0[k]; };
 D.rep = NOREP;
@@ -116,4 +117,4 @@ const STAY = frozen({
   'core.js: logErr': ['the log of errors writes itself', 'log_error'], 'core.js: track': ['the GPS points write themselves', 'insert locations'], 'core.js: claimView': ['the first owner: the base takes one', 'claim_owner'],
 });
 
-export { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, pad, ymd, setSkew, tkNow, today, tkHm, tkDay, addDays, dFull, hm, tm, ago, fmDist, dayRange, opts, RL, NPR, npOf, RST, RK, DIST, DAYS, DAYN, isoDay, daysTxt, DEPOT, PM, EXP, monthName, shiftMonth, monthOpts, monthSel, dim, weekIx, WW, rate, DEV, S, D, DV, LOOK, clean, HAS, VER, NOREP, rsn, M, VIEWS, A, LOAD, TYPED, CHANGED, MONEY, WRITE, READS, LATER, STAY, buttons, writes, loaders, typing, changing, moneyFields, SQB };
+export { $, $$, esc, fm, fmi, num, amt, amt0, qn, sum, lastOf, pad, ymd, setSkew, tkNow, today, tkHm, tkDay, addDays, dFull, hm, tm, ago, fmDist, dayRange, opts, RL, NPR, npOf, RST, RK, DIST, DAYS, DAYN, isoDay, daysTxt, DEPOT, PM, EXP, monthName, shiftMonth, monthOpts, monthSel, dim, weekIx, WW, rate, DEV, S, D, DV, LOOK, clean, HAS, VER, NOREP, rsn, M, VIEWS, A, LOAD, TYPED, CHANGED, MONEY, WRITE, READS, LATER, STAY, buttons, writes, loaders, typing, changing, moneyFields, SQB };

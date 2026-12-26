@@ -1,4 +1,4 @@
-import { $, $$, esc, fm, sum, today, tkDay, dFull, hm, tm, ago, dayRange, opts, RL, DAYS, DAYN, isoDay, daysTxt, S, D, HAS, M, VIEWS, WRITE, buttons, writes, loaders, typing, changing } from './base.js';
+import { $, $$, esc, fm, sum, lastOf, today, tkDay, dFull, hm, tm, ago, dayRange, opts, RL, DAYS, DAYN, isoDay, daysTxt, S, D, HAS, M, VIEWS, WRITE, buttons, writes, loaders, typing, changing } from './base.js';
 import { sb, logErr, sheet, sbox, isBoss, sName, cName, isMine, cAddr, cDays, hasLL, depot, km, distM, ymap, errText, noTbl, q, all, write, wAgo, wSame, wSome, wPick, wCell, wCells, wWhen, NOANS, toast, ask, openSheet, closeSheet, shHead, busy, lmap, pin, debtOf, staffBy, load, saved, ready, netDraw, render, SEEN } from './core.js';
 import { shpOpen, clientSheet } from './clients.js';
 import { ckOpen, telA, orderSheet } from './orders.js';
@@ -674,7 +674,7 @@ function yolHtml(r, k) {
   if (!r.stops.length) return `<div class="rbar"><span>Bugungi yo'lingizda hali do'kon yo'q. Bugungi rejadagi do'konlarni qo'shing yoki «Yaqin do'konlar»da kerakligini «+ Yo'lga» bilan tanlang: tartibni dastur taklif qiladi, xohlasangiz o'zingiz o'zgartirasiz.</span>${tools}</div>`;
   return `<div class="rbar"><span><b>Bugungi yo'lim:</b> ${r.stops.length} ta do'kon · borildi ${done}${left.length ? ` · qolgan yo'l taxminan ${kmTxt(yolKm(r, k))} km` : ''} · ${r.manual ? "tartibni o'zingiz belgilagansiz" : 'eng qisqa tartib'}</span>${tools}</div>
     ${next ? `<div class="tools"><a class="btn pri" href="${esc(ynav([llOf(next)]))}" target="_blank" rel="noopener">Keyingisi: ${esc(next.name)} — yo'l</a></div>` : done === r.stops.length ? `<p class="note">Yo'ldagi hamma do'konga borildi.</p>` : ''}
-    ${ch.length > 1 || left.length > 1 ? `<div class="links" style="margin-bottom:12px"><span>Hammasi navigatorda (Yandex):</span>${ch.map((c, i) => `<a href="${esc(ynav(c.map(yolLL), i ? yolLL(ch[i - 1].at(-1)) : null))}" target="_blank" rel="noopener">${i * 10 + 1}–${i * 10 + c.length}</a>`).join('')}</div>` : ''}
+    ${ch.length > 1 || left.length > 1 ? `<div class="links" style="margin-bottom:12px"><span>Hammasi navigatorda (Yandex):</span>${ch.map((c, i) => `<a href="${esc(ynav(c.map(yolLL), i ? yolLL(lastOf(ch[i - 1])) : null))}" target="_blank" rel="noopener">${i * 10 + 1}–${i * 10 + c.length}</a>`).join('')}</div>` : ''}
     <div id="y_map" class="lmap yq"></div>${yqLeg()}
     <div class="sec"><div class="ylist">${r.stops.map((id, i) => { const c = M.clients.get(id), dn = yolDone(id, k);
       return `<div class="yr${dn ? ' dn' : ''}"><button class="yb" data-a="yqOpen" data-id="${esc(id)}">${yqDot(c, k, i + 1)}<span class="yt"><b>${esc(c.name)}</b>${k.ord.has(id) ? ' <span class="tag">Buyurtma ✓</span>' : k.vis.has(id) ? ' <span class="tag">Borildi</span>' : ''}<small>${esc(cAddr(c) || '—')}</small>${yolLL(id) ? '' : '<small class="red">Joylashuvsiz: navigator ko\'rsatmaydi</small>'}</span></button>

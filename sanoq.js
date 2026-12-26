@@ -1,4 +1,4 @@
-import { $, $$, esc, fm, num, qn, sum, dFull, tkHm, tm, opts, S, D, M, HAS, SQB, rsn, buttons, writes, loaders, typing, changing } from './base.js';
+import { $, $$, esc, fm, num, qn, sum, lastOf, dFull, tkHm, tm, opts, S, D, M, HAS, SQB, rsn, buttons, writes, loaders, typing, changing } from './base.js';
 import { sb, sbox, isBoss, isRahbar, sName, cName, noTbl, q, write, toast, ask, openSheet, closeSheet, shHead, busy, qtyOk, fmq, readIn, freshen, saved, ready, render } from './core.js';
 import { pShort, itemsOf } from './orders.js';
 import { delBtn, rsnOk, issRk, issDoc, issRaw, IST } from './cash.js';
@@ -21,7 +21,7 @@ const SQ = {
 const sqT = o => [dFull(o.kun), o.vaqt].filter(Boolean).join(' '), sqS = (o, l) => new Set(l.map(x => x.kun.slice(0, 4))).size > 1 ? sqT(o) : [dFull(o.kun).slice(0, 5), o.vaqt].filter(Boolean).join(' ');   // several of them, all of one year: without the year
 // the answers there may be: of one count — before it or after it; of several — a line of time, the first one on top
 const sqOpts = (l, k) => l.length === 1 ? [['oldin', SQ[k].one[0]], ['keyin', SQ[k].one[1]]]
-  : [['oldin', `${sqS(l[0], l)} dan oldin ${k === 'shelf' ? 'ham omborda edi' : SQ[k].v}`], ...l.slice(1).map((o, i) => [o.id, `${sqS(l[i], l)} va ${sqS(o, l)} orasida ${SQ[k].v}`]), ['keyin', `${sqS(l.at(-1), l)} dan keyin ${SQ[k].v}`]];
+  : [['oldin', `${sqS(l[0], l)} dan oldin ${k === 'shelf' ? 'ham omborda edi' : SQ[k].v}`], ...l.slice(1).map((o, i) => [o.id, `${sqS(l[i], l)} va ${sqS(o, l)} orasida ${SQ[k].v}`]), ['keyin', `${sqS(lastOf(l), l)} dan keyin ${SQ[k].v}`]];
 // the goods of a paper mostly came or went together: those of the same counts are asked about by one question, until each is wanted by itself
 const sqGroups = (askL, ps, split) => [...qbBy(ps.filter(p => askL[p]?.length), p => split ? p : askL[p].map(o => o.id).join())].map(([, l]) => l);
 const sqHtml = k => `<div class="over" id="sq" data-sq="${k}" hidden></div>`;
@@ -305,7 +305,7 @@ writes({
     look: async id => { const [w, f] = await Promise.all([sb.from('count_waits').select('*').eq('return_id', id).eq('late', true), sb.from('count_fixes').select('*').eq('tbl', 'returns').eq('doc_id', id)]);
       return w.error ? w : f.error ? f : { data: w.data.length ? { id, w: w.data, fx: f.data } : null, error: null }; },
     act: (x, p) => p?.first ? Object.keys(p.sanoq).every(k => lateIs(x, p).some(i => i.product_id === k)) : lateIs(x).length > 0,
-    at: x => lateIs(x).map(i => i.created_at).sort().at(-1), who: x => lateIs(x).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))).at(-1)?.created_by },
+    at: x => lastOf(lateIs(x).map(i => i.created_at).sort()), who: x => lastOf(lateIs(x).sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))))?.created_by },
   countdel: { step: 1, gone: 1, doc: 1, t: 'Sanoqni bekor qilish', tbl: 'stock_counts', lists: CNTW, of: [() => D.counts, x => dFull(x.date)] },
 });
 buttons({

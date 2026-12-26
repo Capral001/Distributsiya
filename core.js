@@ -278,7 +278,8 @@ function wRpc(K, w, id) {
   const f = w.rpc || K.rpc, a = K.arg ? K.arg(w, id) : { p: { ...w.p, rid: id } }; if (w.id || !NEWREC.includes(f)) return REAL.rpc(f, a).then(r => K.sure && !w.id && !r.error ? { ...r, sure: true } : r);
   return REAL.rpc('rec_new', { fn: f, p: a.p, ...(a.rid ? { req: a.rid } : {}) }).then(r => /^(42883|PGRST202)$/.test(r.error?.code || '') ? REAL.rpc(f, a).then(o => ({ ...o, old: true })) : r.error ? r : { ...r, sure: true });   // sure: exactly this lies under the number now; old: not known what does
 }
-const wSend = (K, w, id, ed) => wAnswer(K.step ? sSend(K, w, ed) : ed ? REAL.rpc(ed.rpc, ed.arg) : K.tbl && !K.rpc ? REAL.from(wTbl(K, w.c)).insert({ ...w.p, id }) : wRpc(K, w, id));
+// w.saw: what the window showed beside what is typed in it, for a table that compares it with what is there now: it goes to the base only, it is no part of the record's print
+const wSend = (K, w, id, ed) => wAnswer(K.step ? sSend(K, w, ed) : ed ? REAL.rpc(ed.rpc, ed.arg) : K.tbl && !K.rpc ? REAL.from(wTbl(K, w.c)).insert({ ...w.p, ...w.saw, id }) : wRpc(K, w, id));
 // what the window showed of these fields: a function of the base compares it with what is there (0031). null — nothing was shown
 const wPick = (x, keys) => x ? Object.fromEntries(keys.split(' ').map(k => [k, x[k] ?? null])) : null, wSaw = x => x ? x.updated_at || x.created_at : null;
 // the same of a cell on a page: v — what the program knows now; the cell shows another number — then that one was seen
@@ -837,6 +838,9 @@ const isOld = k => { const o = oldL(k); if (!o) LOOK.knew.add(k); return o; };  
 // read more than 15 seconds ago (ms) is marked here, and so it is read again
 const mute = () => LIVE.bad.size > 0 || navigator.onLine === false;
 const oldOf = (keys, ms = 15e3) => { if (NET.on && mute()) mark(keys.filter(k => Date.now() - (NET.when.get(k) || 0) > ms && !coming(k))); return keys.filter(isOld); };
+// a list the base tells only a part of: of what is let go of a debt and of the days of work (0040) it sends no event, so the salary written on another phone would stand here with its old number, and be
+// paid by it. Read more than 10 seconds ago — it is marked by its page (anew) and by every window that stands on it (ready). Without the internet there is nobody to ask: as before (mute)
+const UNTOLD = { sal: 1e4 }, untold = l => navigator.onLine === false ? [] : l.filter(k => UNTOLD[k] && Date.now() - (NET.when.get(k) || 0) > UNTOLD[k] && !coming(k));
 // it is on its way already, and began after the last mark. One that hangs is not waited for longer than a minute and a half: a second one beside it only makes a busy server
 // busier. The server answers what was asked later than that one: it is not busy, the answer was lost on the way — half a minute
 const HANG = 9e4, hang = r => NET.live > r.at + 2e3 ? 3e4 : HANG, coming = k => { const r = NET.run.get(k); return !!r && r.n > (NET.due.get(k) ?? 0) && r.sub === par(k) && Date.now() - r.at < hang(r); };
@@ -972,7 +976,7 @@ const lack = (strict, had) => [...strict.filter(isOld), ...had.filter(k => !NET.
 // skip: opens the window without the strict lists that do not come
 function ready(again, strict, had = [], skip = null, nice = []) {
   // (BASE: a price, a person or a closed month changed a second ago is waited for by every window, though none names them)
-  const own = [...new Set([...strict, ...had, ...nice])], all = [...new Set([...own, ...BASE])], now = Date.now(); oldOf(own);
+  const own = [...new Set([...strict, ...had, ...nice])], all = [...new Set([...own, ...BASE])], now = Date.now(); if (NET.on && !S.anew) mark(untold(own)); oldOf(own);
   if (S.anew) { S.next = all; return true; }   // (drawn anew from what has just been read)
   const l = lack(strict, had).filter(k => !S.given?.has(k)), old = all.filter(k => !l.includes(k) && isOld(k)), wait = navigator.onLine === false ? [] : old.filter(k => !S.given?.has(k) && !(now - (WAITED.get(k) || 0) < 15e3));   // (waited for in vain a moment ago: not again)
   if (!l.length && !wait.length) { S.next = all; if (old.length) take(old, 1e4, came); return true; }
@@ -1094,7 +1098,7 @@ function subscribe() {
   if (HAS.rreq !== false && S.role !== 'driver') mk('live-rreq', on => on('return_requests', 'rreq'), false, 'rreq');   // an agent's request, and what became of it (0036)
   if (HAS.box !== false && isBoss()) mk('live-box', on => { on('cashboxes', 'boxes', 'boxrep'); on('cash_moves', 'moves', 'boxrep', ...fx); on('expense_categories', 'boxes'); }, false, 'box');
   if (HAS.shop !== false) mk('live-shop', on => { on('shop_requests', 'reqs'); }, false, 'shop');
-  if (HAS.iss !== false && isBoss()) mk('live-iss', on => on('cash_issues', 'iss'), false, 'iss');
+  if (HAS.iss !== false && isBoss()) mk('live-iss', on => on('cash_issues', 'iss', ...(S.role === 'rahbar' && HAS.oy !== false ? ['sal'] : [])), false, 'iss');   // (a fine is taken from the salary: 0040)
   if (HAS.eq !== false) mk('live-eq', on => on('equipment', 'eq'), false, 'eq');
   if (HAS.promo !== false) mk('live-promo', on => { on('promos', 'promo'); on('grants', 'promo'); }, false, 'promo');
   if (HAS.task !== false) mk('live-task', on => on('tasks', 'tasks', 'kpi'), false, 'task');
@@ -1316,7 +1320,7 @@ async function phShot() {
   cam.close(); st.live = false; st.photo = { blob, bits, url: URL.createObjectURL(blob) }; phRender(); st.onChange?.();
 }
 async function uploadPhoto(photo, k) {
-  const path = `${S.me.id}/${today()}/${crypto.randomUUID()}.jpg`;
+  const path = `${S.me.id}/${today()}/${newId()}.jpg`;
   const up = await trueKey(k, 'upload photos').storage.from('photos').upload(path, photo.blob, { contentType: 'image/jpeg', upsert: false });
   if (up.error) throw new Error('Rasm yuklanmadi: ' + errText(up.error));
   return path;
@@ -1353,4 +1357,4 @@ changing({
 // for the tests: what is read for whom
 const theMap = () => ({ own: ownNeed(), page: pageNeed(), spare: spare(), open: S.need, stale: ALL.filter(isOld) });
 
-export { theMap, wOpen, wCheck, forFile, noFile, wHalf, okDrop, sb, place, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, priceSure, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, write, wAnswer, wMine, wAgo, wTold, wWhen, wSum, wItems, wWho, wDay, wSome, wSame, wPick, wSaw, wasIn, wFresh, wCell, wCells, noDup, sameN, NOANS, toast, ask, openSheet, closeSheet, redraw, afresh, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, dayBad, dayFld, dayOk, fileSheet, NET, newer, MO, TMP, load, readIn, freshen, renew, isOld, guard, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, SEEN, drawerClose, gpsLine, phRender, uploadPhoto, badQ, qtyOk };
+export { theMap, wOpen, wCheck, forFile, noFile, wHalf, okDrop, sb, place, logErr, sheet, sbox, isBoss, isRahbar, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, priceOf, priceSure, optMin, optOf, optPick, hasLL, depot, km, distM, radius, parseLoc, ymap, errText, noTbl, q, all, fn, newId, write, wAnswer, wMine, wAgo, wTold, wWhen, wSum, wItems, wWho, wDay, wSome, wSame, wPick, wSaw, wasIn, wFresh, wCell, wCells, noDup, sameN, NOANS, toast, ask, openSheet, closeSheet, redraw, afresh, shHead, busy, simPos, geoErr, geo, track, cam, stamp, toBlob, fillPhotos, lmap, pin, debtOf, staffBy, fmq, fmBytes, isClosed, closedNote, untold, dayBad, dayFld, dayOk, fileSheet, NET, newer, MO, TMP, load, readIn, freshen, renew, isOld, guard, saved, tmpOrder, tmpOf, tmpWait, ready, netDraw, ALL, boot, start, render, SEEN, drawerClose, gpsLine, phRender, uploadPhoto, badQ, qtyOk };

@@ -5,6 +5,7 @@ import { badge, pShort, orderSheet } from './orders.js';
 import { pastOf } from './promos.js';
 import { boxName, IST, issDiff, issFine, isBox, isMol, isGoods, noCost, kamOf, kamTxt, issCarry, issSince, whoOf, issWhere, issOf, moveWhy, fixBits, dfSum } from './cash.js';
 import { supName, minT } from './stock.js';
+import { oyM, payOf } from './oylik.js';
 /* reference lists: territories, shop categories, price types and their prices, reasons (office) */
 // key → table, its name in the app, its rows, the shops using a row (reasons are kept as text, so any can go)
 const REF = {
@@ -186,7 +187,9 @@ async function watchTick() {   // (every 10 minutes and when the owner comes bac
   if (S.view === 'panel' && sheet.hidden && watchAlert() !== was) render();
 }
 const DOCN = { payments: "To'lov", expenses: 'Xarajat', handovers: 'Pul topshirish', cash_moves: "Kassalar o'rtasida o'tkazma", receipts: 'Kirim (ombor)',
-  supplier_payments: "Ta'minotchiga to'lov", write_offs: 'Hisobdan chiqarish', stock_counts: "Ombor sanog'i", cash_issues: 'Farq', short_docs: 'Omborga qaytgan mol qabuli' };
+  supplier_payments: "Ta'minotchiga to'lov", write_offs: 'Hisobdan chiqarish', stock_counts: "Ombor sanog'i", cash_issues: 'Farq', short_docs: 'Omborga qaytgan mol qabuli', salary_kechim: 'Qarzdan kechish (ish haqi)', staff_work: 'Ish kunlari' };
+// what the nightly check has found of the salaries (0040): where it is looked at
+const CHKGO = { jarima: ['ishhaqi', '«Ish haqi»'], jarima_ikki: ['ishhaqi', '«Ish haqi»'], jarima_asossiz: ['farq', '«Farqlar»'], ish_kunlari: ['xodim', '«Xodimlar»'] };
 function docLine(r) {
   const d = r.doc || {}, bits = [];
   if (d.date) bits.push(dFull(d.date));
@@ -194,6 +197,7 @@ function docLine(r) {
   if (d.staff_id) bits.push(sName(d.staff_id));
   if (d.supplier_id) bits.push(supName(d.supplier_id));
   if (d.category) bits.push(d.category);
+  if (r.tbl === 'salary_kechim') bits.push(monthName(d.month));
   if (d.method) bits.push(PM[d.method] || d.method);
   if (r.tbl === 'cash_moves') bits.push(`${d.from_id ? boxName(d.from_id) : 'tashqaridan'} → ${d.to_id ? boxName(d.to_id) : 'tashqariga'}`);
   if (r.tbl === 'cash_issues') bits.push(issWhere(d), isBox(d) ? `kutilgan ${fm(d.expected)}, sanalgan ${fm(d.actual)}` : isGoods(d) ? `kam: ${fm(d.expected - d.actual)}` : `topshirishi kerak edi ${fm(d.expected)}, topshirdi ${fm(d.actual)}`);
@@ -221,11 +225,11 @@ VIEWS.nazorat = {
       <section class="sec"><h2>Tungi tekshiruv</h2><p class="sub">Har kecha zaxira nusxadan keyin dastur o'zini o'zi tekshiradi: bir raqam turli yo'l bilan sanalganda teng chiqadimi, o'tgan oylar o'z-o'zidan o'zgarmadimi, bo'lishi mumkin bo'lmagan narsa (minus kassa, ikki marta yozilgan to'lov) yo'qmi. Natija ertalab Telegram'ingizga keladi va shu yerda turadi. Qizil — hisobda xato bo'lishi mumkin: xabarni dasturchiga yuboring. Sariq — ishda e'tibor kerak.</p><div id="nz_chk"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Zaxira nusxa</h2><div id="nz_bk">${bkHtml()}</div>
         <p class="sub">Nusxa har kecha 02:00 da GitHub'da (Distributsiya_zahira) olinadi va shu yerga xabar beradi. 36 soatdan eski bo'lsa, Panelda qizil ogohlantirish chiqadi: GitHub → Actions → «Kunlik zaxira»da xatoni ko'ring yoki «Run workflow» tugmasini bosing.</p></section>
-      <section class="sec"><h2>Tuzatishlar</h2><p class="sub">Topshirilgan pul, xarajat, pul harakati yoki ta'minotchiga to'lov o'zgartirilganda, do'kon yoki ta'minotchi qarzi tuzatilganda, kirimdan mol qaytarilganda yoki kirim tuzatilganda shu yerda qoladi: kim, qachon, nima edi, nima bo'ldi, nega. Hech kim o'zgartira olmaydi.</p>
+      <section class="sec"><h2>Tuzatishlar</h2><p class="sub">Topshirilgan pul, xarajat, pul harakati yoki ta'minotchiga to'lov o'zgartirilganda, do'kon yoki ta'minotchi qarzi tuzatilganda, kirimdan mol qaytarilganda yoki kirim tuzatilganda, xodimning ish kunlari tuzatilganda shu yerda qoladi: kim, qachon, nima edi, nima bo'ldi, nega. Hech kim o'zgartira olmaydi.</p>
         <div class="tools"><label class="fld"><span>Kun</span><input type="date" id="nz_d" value="${esc(S.f.nz.d || today())}" max="${today()}"></label></div><div id="nz_fix"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Pul olindi va kiritildi</h2><p class="sub">Yuqorida tanlangan kuni kassadan olingan va kassaga kiritilgan pul: kim, qachon, qancha, nega. Kassadan kassaga o'tkazilgani va sanoqdagi farqlar («Farqlar»da) kirmaydi. Ro'yxat faqat ochilganda o'qiladi.</p>
         <details class="pctl" id="nz_mv"${MVD.open ? ' open' : ''}><summary>Ro'yxat</summary><div id="nz_mvl"><p class="mut">Yuklanmoqda…</p></div></details></section>
-      <section class="sec"><h2>O'chirilgan yozuvlar</h2><p class="sub">To'lov, xarajat, pul topshirish, kassa va ombor hujjatlari o'chirilganda shu yerda butunligicha qoladi: kim, qachon, nimani, nega. Hech kim o'zgartira olmaydi.</p><div id="nz_del"><p class="mut">Yuklanmoqda…</p></div></section>
+      <section class="sec"><h2>O'chirilgan yozuvlar</h2><p class="sub">To'lov, xarajat, pul topshirish, kassa va ombor hujjatlari o'chirilganda, kechilgan qarz qaytarilganda shu yerda butunligicha qoladi: kim, qachon, nimani, nega. Hech kim o'zgartira olmaydi.</p><div id="nz_del"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Arxiv tarixi</h2><p class="sub">Do'kon yoki xodim arxivga olinganda va qaytarilganda: kim, qachon, nega. Hech kim o'zgartira olmaydi.</p>${alogHtml()}</section>
       <section class="sec"><h2>Rasmsiz yetkazilganlar</h2><p class="sub">Ofis yetkazishni dostavshikning rasmisiz yopsa, sababi bilan shu yerda turadi (oxirgi 60 kun). Dostavshik rasm olishi majburiy: bu yerda ko'p bo'lsa, sababini so'rang.</p><div id="nz_np"><p class="mut">Yuklanmoqda…</p></div></section>
       <section class="sec"><h2>Limitdan oshgan va arzon buyurtmalar</h2><p class="sub">Ofis do'kon limitidan oshirib yoki do'kon narxidan past yozgan buyurtmalar, sababi bilan (sanasi oxirgi 60 kunda). Ro'yxat faqat ochilganda o'qiladi.</p>
@@ -324,7 +328,7 @@ async function chkFill() {
         const r = R.get(i.k), ls = i.l || [];
         return `<div class="iss-al iss-${isRed(i) ? 'new' : 'explained'}"><b>${isRed(i) ? '🔴' : '🟡'} ${esc(r.m)}</b> — ${i.n < 0 ? 'tekshiruv ishlamadi' : `${i.n} ta`}
           <br><small class="mut">${esc(r.izoh)}</small>${ls.length ? `<ul style="margin:8px 0 0;padding-left:20px">${ls.map(x => `<li style="word-break:break-word">${esc(x)}</li>`).join('')}</ul>` : ''}
-          ${i.n > ls.length ? `<p class="mut" style="margin:4px 0 0">… va yana ${i.n - ls.length} ta</p>` : ''}${i.k !== 'sanoq_farqi' ? '' : D.late?.length ? `<p style="margin:8px 0 0"><a class="btn sm pri" href="#ombor">Javob berish: «Ombor» (${D.late.length})</a></p>` : ls.some(x => /mashinada edimi yoki omborda, aytilmagan/.test(x)) ? '<p style="margin:8px 0 0">Savollarga javob berilgan: keyingi tungi tekshiruvda bu qatorlar yo\'qoladi.</p>' : ''}</div>`;
+          ${i.n > ls.length ? `<p class="mut" style="margin:4px 0 0">… va yana ${i.n - ls.length} ta</p>` : ''}${i.k !== 'sanoq_farqi' ? '' : D.late?.length ? `<p style="margin:8px 0 0"><a class="btn sm pri" href="#ombor">Javob berish: «Ombor» (${D.late.length})</a></p>` : ls.some(x => /mashinada edimi yoki omborda, aytilmagan/.test(x)) ? '<p style="margin:8px 0 0">Savollarga javob berilgan: keyingi tungi tekshiruvda bu qatorlar yo\'qoladi.</p>' : ''}${CHKGO[i.k] && i.n > 0 ? `<p style="margin:8px 0 0"><a class="btn sm" href="#${CHKGO[i.k][0]}">${CHKGO[i.k][1]}ni ochish</a></p>` : ''}</div>`;
       }).join('')
       + `<p class="sub">Telegram: ${tgSent(last)}.</p>`;
   }
@@ -475,8 +479,14 @@ buttons({
     const line = x => { const d = issDiff(x), who = [x.driver_id ? sName(x.driver_id) : isMol(x) && whoOf(x), x.agent_id && sName(x.agent_id), x.taker_id && 'qabul qildi ' + sName(x.taker_id)].filter(Boolean).join(', ');
       return `• ${dFull(x.date)}, ${issWhere(x)}: ${noCost(x) ? "tannarx yo'q" : !d ? isGoods(x) ? "mol hisobi to'liq" : 'pul olib kelingan' : `${d > 0 ? 'ortiqcha' : isBox(x) || isGoods(x) && !isMol(x) ? 'kamomad' : x.lost_id ? "yo'qolgan" : isMol(x) ? 'mol hali mashinada,' : 'hali yetishmaydi'} ${fm(Math.abs(d))}`}${who ? ' — ' + who : ''} (${IST[x.status][1].toLowerCase()}${issFine(x) ? `, jarima ${fm(issFine(x))} — ${sName(x.fine_staff)}` : ''})`; };
     const top = [...mi].sort((a, b) => issDiff(a) - issDiff(b)).slice(0, 8);
-    const iw = mi.length ? `\n\nFarqlar, ${monthName(m)}: kamomad ${sh || "yo'q"}; ortiqcha ${fm(ov)} so'm${fines ? `, jarimalar ${fm(fines)} so'm` : ''}.\n${top.map(line).join('\n')}${mi.length > top.length ? `\n… yana ${mi.length - top.length} ta — «Farqlar»da` : ''}${w.length ? `\nDiqqat: ${w.length} ta farq hal qilinmagan (${r} qizil, ${w.length - r} sariq). Yopilgandan keyin ham sabab, jarima va «hal qilindi» yoziladi.` : ''}` : '', io = old.length ? `\n\nOldingi oylardan hali ochiq: ${old.length} ta (bu oy jamiga kirmaydi).\n${old.slice(0, 4).map(x => `${line(x).replace(/\)$/, '')}, ${issSince(x)})`).join('\n')}${old.length > 4 ? `\n… yana ${old.length - 4} ta — «Farqlar»da` : ''}` : '';
-    if (!(await ask(`${monthName(m)} yopilsinmi? Shundan keyin bu oyning buyurtma, to'lov, xarajat, kirim va tashriflarini hech kim o'zgartira olmaydi, orqa sana bilan yozuv ham qo'shib bo'lmaydi. Kerak bo'lsa, oyni qayta ochishingiz mumkin.${iw}${io}`))) return;
+    // the salaries of the month (0040): what is taken and what is owed on stays so once it is closed
+    let pw = ''; if (oyM(m)) {
+      let l; try { l = (await q(sb.rpc('salary_report', { m }))).map(x => ({ ...payOf(x), id: x.staff_id })); } catch (e) { throw new Error(`Ish haqi hisobi yuklanmadi, ${monthName(m)} yopilmadi: birozdan keyin yana bosing. (${e.message})`); }
+      const T = k => sum(l, x => x[k]), dl = l.filter(x => x.debt > 0.004).sort((a, b) => b.debt - a.debt), rest = sum(l.filter(x => x.rest > 0.5), x => x.rest);
+      if (T('all') || T('held') || dl.length) pw = `\n\nIsh haqi, ${monthName(m)}: hisoblandi ${dfSum(T('all'))}, ushlandi ${dfSum(T('held'))} so'm${rest ? `, hali to'lanmagan ${dfSum(rest)} so'm` : ''}. ${dl.length ? `Keyingi oyga qarz: ${dl.slice(0, 5).map(x => `${sName(x.id)} — ${dfSum(x.debt)}`).join(', ')}${dl.length > 5 ? ` va yana ${dl.length - 5} kishi` : ''}. ` : ''}Yopilgach, bu oy ushlangani, jarimalari va ish kunlari o'zgarmaydi.`;
+    }
+    const iw = mi.length ? `\n\nFarqlar, ${monthName(m)}: kamomad ${sh || "yo'q"}; ortiqcha ${fm(ov)} so'm${fines ? `, jarimalar ${fm(fines)} so'm${HAS.oy ? " (farq kuni bo'yicha)" : ''}` : ''}.\n${top.map(line).join('\n')}${mi.length > top.length ? `\n… yana ${mi.length - top.length} ta — «Farqlar»da` : ''}${w.length ? `\nDiqqat: ${w.length} ta farq hal qilinmagan (${r} qizil, ${w.length - r} sariq). Yopilgandan keyin ham sabab, jarima va «hal qilindi» yoziladi${HAS.oy ? " (yangi jarima yozilgan oyning ish haqidan ushlanadi)" : ''}.` : ''}` : '', io = old.length ? `\n\nOldingi oylardan hali ochiq: ${old.length} ta (bu oy jamiga kirmaydi).\n${old.slice(0, 4).map(x => `${line(x).replace(/\)$/, '')}, ${issSince(x)})`).join('\n')}${old.length > 4 ? `\n… yana ${old.length - 4} ta — «Farqlar»da` : ''}` : '';
+    if (!(await ask(`${monthName(m)} yopilsinmi? Shundan keyin bu oyning buyurtma, to'lov, xarajat, kirim va tashriflarini hech kim o'zgartira olmaydi, orqa sana bilan yozuv ham qo'shib bo'lmaydi. Kerak bo'lsa, oyni qayta ochishingiz mumkin.${iw}${io}${pw}`))) return;
     await write('mclose', { id: m }, async (x, r, was) => { if (!was) toast(`${monthName(m)} yopildi`); await saved('closed'); await archFill(true); }); }),
   arOpen: (m, b) => busy(b, async () => { const old = SEEN.arch?.months.find(r => r.month === m);
     if (!(await ask(`${monthName(m)} qayta ochilsinmi? Bu oyning yozuvlarini yana o'zgartirish mumkin bo'ladi.`))) return;
@@ -538,7 +548,7 @@ loaders({
   // closed months are read-only; sizes and per-month counts only for the owner, and only on the Settings screen
   closed: async () => { D.closed = new Set((await q(sb.from('closed_months').select('month'))).map(r => r.month)); },
   arch: async () => { if (S.role !== 'rahbar') return; D.arch = await q(sb.rpc('archive_info')); },
-  settings: async () => { D.settings = (await q(sb.from('settings').select('*').eq('id', 1).maybeSingle())) || {}; HAS.road = 'road_k' in D.settings; },
+  settings: async () => { D.settings = (await q(sb.from('settings').select('*').eq('id', 1).maybeSingle())) || {}; HAS.road = 'road_k' in D.settings; HAS.oy = !!D.settings.fines_from && !D.settings.oylik_orqaga; },
   // reference lists: territories, shop categories, price types and their prices
   // (until the database update is run these tables do not exist: the app then works as before, without them)
   ref: async () => {

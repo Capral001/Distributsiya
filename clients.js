@@ -1,4 +1,4 @@
-import { $, $$, esc, fm, fmi, amt, sum, today, tkDay, dFull, hm, tm, opts, RST, DAYS, DAYN, isoDay, daysTxt, PM, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing } from './base.js';
+import { $, $$, esc, fm, fmi, amt, sum, lastOf, today, tkDay, dFull, hm, tm, opts, RST, DAYS, DAYN, isoDay, daysTxt, PM, shiftMonth, S, D, HAS, M, VIEWS, buttons, writes, loaders, typing, changing } from './base.js';
 import { sb, forFile, sbox, isBoss, sName, cName, isMine, cAddr, cDays, terrNames, ptOf, hasLL, parseLoc, ymap, errText, noTbl, q, all, newId, write, wPick, wCell, wCells, wasIn, noDup, wWho, toast, ask, openSheet, closeSheet, shHead, busy, geoErr, geo, cam, stamp, toBlob, fillPhotos, lmap, debtOf, staffBy, fmq, fileSheet, NET, newer, load, readIn, freshen, saved, ready, render, SEEN } from './core.js';
 import { ST, telA, roomOf, roomTxt } from './orders.js';
 import { llOf, ynav } from './routes.js';
@@ -233,7 +233,7 @@ const hsDel = d => d.orders.filter(o => o.st === 'delivered');
 function hsSum(d) {
   const del = hsDel(d), s = sum(del, o => o.t), ds = [...new Set(del.map(o => o.d))].sort();
   return { n: del.length, q: sum(del, o => sum(o.i, i => i.q)), b: sum(del, o => sum(o.i, i => i.b)), s, avg: del.length ? s / del.length : 0,
-    gap: ds.length > 1 ? Math.round((Date.parse(ds.at(-1)) - Date.parse(ds[0])) / 864e5 / (ds.length - 1)) : null };
+    gap: ds.length > 1 ? Math.round((Date.parse(lastOf(ds)) - Date.parse(ds[0])) / 864e5 / (ds.length - 1)) : null };
 }
 // what it takes: every product of the delivered orders, the most first; the last time and the last price
 function hsAsrt(d) {

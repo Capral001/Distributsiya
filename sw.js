@@ -3,8 +3,8 @@
 // downloaded whole, past the browser's own memory (GitHub lets it keep a file for 10 minutes), every file is checked by
 // its sum, and only then it takes the place of the old one. Data requests to the server are never cached.
 // A release: a new number here and in VER (base.js); the sums are written by testlar/run.py, never by hand.
-const CACHE = 'dist-v47';
-const FILES = { 'app.css': '11b0b983', 'app.js': '664a2202', 'base.js': '577e6bd1', 'cash.js': '6ed61f13', 'clients.js': '118a4022', 'config.js': 'df095078', 'core.js': 'f2f1defc', 'equip.js': 'f1a9c084', 'icon-180.png': 'dbd1002a', 'icon-192.png': '028c9665', 'icon-512.png': 'b4cc05c1', 'icon.svg': '1c30f029', 'index.html': '61e4c77a', 'manifest.webmanifest': '2710a365', 'orders.js': 'b4bf427c', 'plan.js': '4b653007', 'promos.js': 'd9d3cca1', 'reports.js': '6503888d', 'returns.js': 'c803b8c8', 'routes.js': '9cc113fa', 'sanoq.js': 'b5b22b24', 'sdimport.js': '60957258', 'settings.js': 'dc7147b0', 'staff.js': 'a6be18b2', 'stock.js': '100d593e', 'xlsx.js': 'f3db1135', 'xlsxread.js': '41d9d6a2' };
+const CACHE = 'dist-v48';
+const FILES = { 'app.css': 'b649328f', 'app.js': 'd2b6c034', 'base.js': '9e8cd565', 'cash.js': '13973324', 'clients.js': 'e82f1d22', 'config.js': 'df095078', 'core.js': 'b1847045', 'equip.js': 'f1a9c084', 'icon-180.png': 'dbd1002a', 'icon-192.png': '028c9665', 'icon-512.png': 'b4cc05c1', 'icon.svg': '1c30f029', 'index.html': '61e4c77a', 'manifest.webmanifest': '2710a365', 'orders.js': 'b4bf427c', 'oylik.js': 'b0605c79', 'plan.js': '4b653007', 'promos.js': 'd9d3cca1', 'reports.js': '431a2f7f', 'returns.js': 'c803b8c8', 'routes.js': '2e8375e5', 'sanoq.js': '971e70be', 'sdimport.js': '60957258', 'settings.js': '93e8da4e', 'staff.js': '70bf5cac', 'stock.js': '100d593e', 'xlsx.js': 'f3db1135', 'xlsxread.js': 'bb4c264a' };
 const NAME = CACHE + '-' + Object.values(FILES).join(''); // where this version is kept: other files, another place
 
 const sumOf = async buf => [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].slice(0, 4).map(x => x.toString(16).padStart(2, '0')).join('');

@@ -54,7 +54,7 @@ nav#nav a:focus-visible,.ddb:focus-visible{outline:2px solid #fff;outline-offset
 /* the phone: ☰ opens the whole list from the left */
 .burger{display:none;align-items:center;justify-content:center;width:42px;height:42px;margin-left:-6px;border:0;border-radius:10px;background:none;color:#fff;cursor:pointer}
 .burger:focus-visible{outline:2px solid #fff}
-#drawer{position:fixed;inset:0;background:rgba(10,12,24,.45);z-index:60}
+#drawer{position:fixed;top:0;right:0;bottom:0;left:0;background:rgba(10,12,24,.45);z-index:60}
 #dbox{position:absolute;left:0;top:0;bottom:0;width:min(320px,86vw);background:var(--bg);color:var(--ink);overflow-y:auto;padding:0 10px calc(20px + env(safe-area-inset-bottom));box-shadow:8px 0 30px rgba(0,0,0,.25)}
 .dh{display:flex;align-items:center;justify-content:space-between;gap:8px;position:sticky;top:0;background:var(--bg);padding:14px 6px 10px;border-bottom:1px solid var(--line);margin-bottom:6px}
 .dh .x{border:0;background:none;font-size:30px;line-height:1;width:44px;height:44px;cursor:pointer;color:var(--mut)}
@@ -103,7 +103,7 @@ tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 .b-new{background:var(--infobg);color:var(--info)}.b-confirmed{background:var(--warnbg);color:var(--warn)}.b-onway{background:var(--warnbg);color:var(--warn)}
 .b-delivered,.ok{background:var(--okbg);color:var(--ok)}.b-cancelled,.bad{background:var(--badbg);color:var(--bad)}.warn{background:var(--warnbg);color:var(--warn)}
 .red{color:var(--bad)}.grn{color:var(--ok)}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:0;border-block:2px solid var(--ink);margin-bottom:28px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:0;border-top:2px solid var(--ink);border-bottom:2px solid var(--ink);margin-bottom:28px}
 .kpi{padding:16px 18px 18px;border-right:1px solid var(--line)}
 .kpi:last-child{border-right:0}
 .kpi span{font-size:14px;color:var(--mut);font-weight:500}
@@ -112,7 +112,7 @@ tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 .kpi small b,.kpi small span{display:inline;font-size:inherit;margin:0;letter-spacing:0}
 .kpi small{display:block}
 .bar{height:8px;background:var(--soft);border-radius:8px;position:relative;margin-top:10px;overflow:visible}
-.bar i{position:absolute;inset:0 auto 0 0;background:var(--acc);border-radius:8px;max-width:100%}
+.bar i{position:absolute;top:0;bottom:0;left:0;background:var(--acc);border-radius:8px;max-width:100%}
 .bar i.ok{background:var(--ok)}.bar i.warn{background:var(--warn)}.bar i.bad{background:var(--bad)}
 .bar em{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink);opacity:.55}
 .sec{margin-bottom:34px}
@@ -150,12 +150,12 @@ tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 .bulk .btn{min-height:38px}.bulk .btn:not(.pri){color:var(--ink)}
 .sumline{display:flex;gap:6px 22px;flex-wrap:wrap;margin-bottom:10px;font-size:15px;color:var(--mut)}
 .sumline b{color:var(--ink)}
-#sheet{position:fixed;inset:0;z-index:50;background:rgba(10,12,30,.5);display:flex;align-items:flex-start;justify-content:center;padding:0 12px;overflow:auto}
+#sheet{position:fixed;top:0;right:0;bottom:0;left:0;z-index:50;background:rgba(10,12,30,.5);display:flex;align-items:flex-start;justify-content:center;padding:0 12px;overflow:auto}
 #sheet[hidden],#ask[hidden]{display:none}
 #sbox{margin:4vh 0;background:var(--bg);border-radius:16px;width:min(680px,100%);box-shadow:0 20px 60px rgba(0,0,0,.3);display:flex;flex-direction:column;max-height:none}
 .sh-h{display:flex;align-items:center;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);border-radius:16px 16px 0 0;z-index:2}
 .sh-h h2{margin-right:auto}
-.x{border:0;background:var(--soft);width:44px;height:44px;border-radius:22px;font-size:24px;cursor:pointer;line-height:1}
+.x{border:0;background:var(--soft);flex:none;width:44px;height:44px;border-radius:22px;font-size:24px;cursor:pointer;line-height:1}
 .sh-b{padding:16px 18px;display:grid;gap:14px}
 .sh-f{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:14px 18px;border-top:1px solid var(--line);position:sticky;bottom:0;background:var(--bg);border-radius:0 0 16px 16px}
 #wr_note{flex:0 0 100%;margin:0;max-height:30vh;overflow:auto}
@@ -188,7 +188,7 @@ tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 .note{background:var(--soft);border-radius:12px;padding:12px 14px;font-size:14px}
 .hist{display:grid}
 .hist div{display:grid;grid-template-columns:70px minmax(0,1fr) auto;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
-#ask{position:fixed;inset:0;z-index:60;background:rgba(10,12,30,.5);display:flex;align-items:center;justify-content:center;padding:16px}
+#ask{position:fixed;top:0;right:0;bottom:0;left:0;z-index:60;background:rgba(10,12,30,.5);display:flex;align-items:center;justify-content:center;padding:16px}
 #ask>div{background:var(--bg);border-radius:16px;padding:20px;width:min(420px,100%);display:grid;gap:16px}
 #ask .r{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}#ask .r .btn{white-space:normal;max-width:100%}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:70;display:grid;gap:8px;width:min(520px,calc(100% - 24px))}
@@ -199,7 +199,7 @@ tfoot td{font-weight:700;border-top:2px solid var(--line);border-bottom:0}
 .gate .plist button{font-size:16px}
 .tag{font-size:12px;font-weight:600;color:var(--mut);border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-left:6px;white-space:nowrap}
 @media(max-width:600px){h1{font-size:28px}main{padding-top:16px}.brand{font-size:17px}.kpi{border-right:0;border-bottom:1px solid var(--line)}.kpi:last-child{border-bottom:0}.bulk{top:calc(62px + var(--nb,0px))}}
-@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut);font-size:13px}.stack td:empty{display:none}.stack td.n{text-align:start}.stack tfoot tr{border:0}}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-top:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:left;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut);font-size:13px}.stack td:empty{display:none}.stack td.n{text-align:start}.stack tfoot tr{border:0}}
 .num{display:inline-grid;place-items:center;min-width:30px;height:30px;border-radius:15px;background:var(--acc);color:var(--onacc);font-weight:700;font-size:14px;padding:0 7px;flex:none}
 .num.x{background:var(--soft);color:var(--mut)}
 .map{display:block;width:100%;height:auto;max-height:72vh;background:var(--soft);border-radius:14px}
@@ -262,6 +262,12 @@ table.imp select{min-height:36px;padding:2px 6px}
 table.pnl tr.b td { font-weight: 700; border-top: 1px solid var(--line, #ccc); }
 table.pnl td:first-child { white-space: normal; }
 
+/* the pay of a month (0040, oylik.js): the small line under a sum is a long one; on a phone each person is a card — the name, what he gets, the rest, the buttons */
+.sal td.n small{display:inline-block;max-width:190px;white-space:normal}.sal .s-who>.tools{margin:6px 0 0}
+.sal1 td.n{width:1%;vertical-align:top}
+.sh-b .tools>.btn{white-space:normal;max-width:100%;padding-top:5px;padding-bottom:5px}
+@media(max-width:600px){.sal .s-who{display:contents}.sal .s-who::before{content:none}.sal tbody tr>*{order:2}.sal .s-who>div{order:0;margin-bottom:4px}.sal .s-who>.tools{order:3;margin:8px 0 0}.sal .s-net{order:1}.sal .s-net b{font-size:17px}.sal td.n small{max-width:none}}
+
 /* stage 7: cash differences — red: no reason yet, yellow: waits for the owner, green: decided */
 .cnt.bad{background:var(--bad);color:#fff}
 #askT{white-space:pre-line}
@@ -319,7 +325,7 @@ tr.grp td{font-weight:600;background:var(--soft)}
 /* 7b (21.12.2026): on a phone the office's order filters fold away behind «Filtrlar»; a long big button wraps instead of
    being cut; a sheet's total gets its own row on a narrow phone, so its buttons stay on one row */
 .ftog{display:none}
-.btn.big{white-space:normal;line-height:1.25;padding-block:8px;text-align:center}
+.btn.big{white-space:normal;line-height:1.25;padding-top:8px;padding-bottom:8px;text-align:center}
 @media(max-width:600px){.ftog{display:inline-flex}.tools.folded .fold{display:none}}
 @media(max-width:480px){.sh-f .tot{flex:1 0 100%;margin-right:0}.sh-f .tot:empty{display:none}.sh-f .btn{flex:1 0 auto;padding:0 12px}}
 /* stage 29: the agent's «Xarita» — his shops as dots (the right half red with a debt), his own dot, the list of the nearest, today's way; a shop's history */
